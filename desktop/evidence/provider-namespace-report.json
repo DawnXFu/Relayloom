@@ -1,0 +1,205 @@
+{
+  "generated_at": "2026-11-22T18:36:24+08:00",
+  "kernel": {
+    "path": "verge-mihomo.exe",
+    "version": "Mihomo Meta v1.19.33 windows amd64 with go1.26.10 Wed Oct 21 16:40:00 UTC 2026",
+    "sha256": "0b4c7353057a78de8a09db445351aadec7d72a4f48adc7d99691f3c5ff74d3da"
+  },
+  "fixture": {
+    "path": "backend/tests/fixtures/providers/proxies_section.yaml",
+    "sha256": "89c502b210c487039c3aedc19705fabe71d9109db0e5a55db6b065658ac79c86",
+    "runtime_fixture_sha256": "e0808157998c15995b1a16e39ea1c1e5f641a73b092395455a4276546bf2f09d"
+  },
+  "checks": [
+    {
+      "id": "zero-device-config-version-api",
+      "ok": true,
+      "detail": {
+        "devices": 0,
+        "config_revision": 1,
+        "version_config_revision": 1,
+        "source_order_matches": true,
+        "backend_closed_before_kernel": true
+      }
+    },
+    {
+      "id": "config-declares-stable-paths",
+      "ok": true,
+      "detail": {
+        "s0b4be69b9de1067f": "./providers/s0b4be69b9de1067f.yaml",
+        "sba14cfc06d87b6ed": "./providers/sba14cfc06d87b6ed.yaml"
+      }
+    },
+    {
+      "id": "config-namespaces-by-source-name",
+      "ok": true,
+      "detail": [
+        "[机场A] ",
+        "[机场B] "
+      ]
+    },
+    {
+      "id": "config-groups-expand-providers",
+      "ok": true,
+      "detail": {
+        "PROXY": [
+          "s0b4be69b9de1067f",
+          "sba14cfc06d87b6ed"
+        ],
+        "AUTO": [
+          "s0b4be69b9de1067f",
+          "sba14cfc06d87b6ed"
+        ]
+      }
+    },
+    {
+      "id": "config-has-no-per-device-node",
+      "ok": true,
+      "detail": "device_nodes absent"
+    },
+    {
+      "id": "config-overrides-source-filters",
+      "ok": true,
+      "detail": {
+        "机场A": {
+          "region": "HK",
+          "excluded": "YAML-HK-01"
+        },
+        "机场B": {
+          "region": "JP",
+          "excluded": "YAML-JP-01"
+        }
+      }
+    },
+    {
+      "id": "mihomo-rule-order-and-reject-tail",
+      "ok": true,
+      "detail": {
+        "markers": [
+          "RULE-SET,foreign-domain,PROXY",
+          "RULE-SET,cn-domain,DIRECT",
+          "RULE-SET,cn-ip,DIRECT",
+          "GEOIP,CN,DIRECT",
+          "NOT,((GEOIP,CN)),PROXY",
+          "MATCH,REJECT"
+        ],
+        "positions": [
+          161,
+          162,
+          163,
+          164,
+          165,
+          166
+        ]
+      }
+    },
+    {
+      "id": "mihomo-reject-fallback",
+      "ok": true,
+      "detail": {
+        "groups": 12,
+        "fallback_values": [
+          "REJECT"
+        ]
+      }
+    },
+    {
+      "id": "kernel-caches-subscriptions-at-declared-path",
+      "ok": true,
+      "detail": {
+        "s0b4be69b9de1067f.yaml": 594,
+        "sba14cfc06d87b6ed.yaml": 594
+      }
+    },
+    {
+      "id": "kernel-exposes-namespaced-nodes",
+      "ok": true,
+      "detail": {
+        "机场A": {
+          "vehicleType": "HTTP",
+          "count": 1,
+          "names": [
+            "[机场A] YAML-HK-02"
+          ]
+        },
+        "机场B": {
+          "vehicleType": "HTTP",
+          "count": 1,
+          "names": [
+            "[机场B] YAML-JP-02"
+          ]
+        }
+      }
+    },
+    {
+      "id": "kernel-applies-config-filter-overrides",
+      "ok": true,
+      "detail": {
+        "机场A": [
+          "[机场A] YAML-HK-02"
+        ],
+        "机场B": [
+          "[机场B] YAML-JP-02"
+        ]
+      }
+    },
+    {
+      "id": "groups-list-provider-and-inline-nodes",
+      "ok": true,
+      "detail": {
+        "PROXY": [
+          "AUTO",
+          "自建-1",
+          "[机场A] YAML-HK-02",
+          "[机场B] YAML-JP-02"
+        ],
+        "AUTO": [
+          "REJECT",
+          "自建-1",
+          "[机场A] YAML-HK-02",
+          "[机场B] YAML-JP-02"
+        ]
+      }
+    },
+    {
+      "id": "kernel-groups-retain-reject-fallback",
+      "ok": true,
+      "detail": {
+        "no_direct_members": true,
+        "auto_has_reject": true
+      }
+    },
+    {
+      "id": "kernel-refreshes-provider-after-backend-closed",
+      "ok": true,
+      "detail": {
+        "http_status": 204,
+        "initial_fetches": 1,
+        "later_fetches": 2,
+        "refreshed_names": [
+          "[机场B] YAML-JP-02",
+          "[机场B] YAML-JP-03"
+        ]
+      }
+    },
+    {
+      "id": "kernel-rule-tail-reject",
+      "ok": true,
+      "detail": {
+        "type": "Match",
+        "proxy": "REJECT"
+      }
+    }
+  ],
+  "config_sha256": "f790a75e57cb8a5caf49f5c17547a9ac72a4fae78b36bab90747d29a81e47d2f",
+  "node_names": [
+    "[机场A] YAML-HK-02",
+    "[机场B] YAML-JP-02",
+    "自建-1"
+  ],
+  "kernel_log_error_count": 0,
+  "provider_fetch_failure_count": 0,
+  "passed": true,
+  "failed_checks": [],
+  "note": "The TestClient and workspace close before Mihomo starts. The initial fetch and a second controller-triggered provider refresh are read from the running kernel, its provider cache and the loopback HTTP request count. Rule URLs and DNS are replaced only in the isolated runtime fixture; generated rule order and provider filters remain intact. No subscription URL, token or node credential is recorded."
+}

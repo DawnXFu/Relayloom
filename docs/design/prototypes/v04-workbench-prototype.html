@@ -1,0 +1,1291 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relayloom · 织路台 — 本地代理配置工作台原型</title>
+<!-- PROTOTYPE: Refined V04 visual prototype (Variant A sidebar default, Variant B top-bar split) switchable via ?variant=A|B -->
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f1f3f8;
+  --sidebar: #f7f8fb;
+  --card: #ffffff;
+  --subtle: #f7f8fc;
+  --line: #e3e6ef;
+  --line-strong: #cfd5e3;
+  --fg: #181c26;
+  --muted: #646e82;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --success: #18794e;
+  --success-bg: #eefbf3;
+  --warn: #ad5700;
+  --warn-bg: #fff8eb;
+  --danger: #c62828;
+  --danger-bg: #fef2f2;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, .04), 0 2px 6px rgba(15, 23, 42, .03);
+  --shadow-md: 0 2px 8px rgba(15, 23, 42, .06), 0 1px 2px rgba(15, 23, 42, .04);
+  --radius: 10px;
+  font: 13px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--fg); background: var(--bg); }
+button, input, select { font: inherit; color: inherit; }
+
+/* Unified Button Hierarchy */
+button {
+  cursor: pointer;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--card);
+  padding: 5px 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background .12s, border-color .12s, color .12s;
+}
+button:hover:not(:disabled) { background: var(--subtle); border-color: #bcc3d0; }
+button:disabled { cursor: default; opacity: .4; }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+button.quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px 8px;
+}
+button.quiet:hover:not(:disabled) { background: #eceef3; color: var(--fg); border-color: transparent; }
+button.link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+button.link-btn:hover:not(:disabled) { text-decoration: underline; background: transparent; }
+button.danger-quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 4px 8px; }
+button.danger-quiet:hover:not(:disabled) { background: var(--danger-bg); color: var(--danger); }
+button.sm { padding: 4px 9px; font-size: 12px; }
+svg.ico { width: 15px; height: 15px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Restrained Status Indicators */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill::before { content: ''; width: 5.5px; height: 5.5px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: var(--success); background: var(--success-bg); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
+.pill.danger { color: var(--danger); background: var(--danger-bg); }
+.pill.muted { color: var(--muted); background: #eff1f5; }
+
+/* Shell A: Sidebar + Compact Fluid Workspace */
+.shell-a { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
+.sidebar-a {
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 6px;
+  font-weight: 600;
+  font-size: 13.5px;
+  letter-spacing: -.01em;
+}
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 5px rgba(79, 70, 229, .22);
+}
+.brand-text { display: grid; line-height: 1.15; }
+.brand-sub { font-size: 10.5px; font-weight: 500; color: var(--muted); }
+.nav-a { display: grid; gap: 3px; }
+.nav-a button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 8px;
+}
+.nav-a button:hover { background: rgba(255, 255, 255, .7); color: var(--fg); }
+.nav-a button[aria-current="page"] {
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 600;
+  border-color: var(--line);
+  box-shadow: var(--shadow-sm);
+}
+.nav-a button[aria-current="page"] svg.ico { color: var(--accent); }
+.nav-dot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.sidebar-foot {
+  margin-top: auto;
+  display: grid;
+  gap: 6px;
+}
+.settings-card {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  transition: transform .12s, box-shadow .12s, border-color .12s;
+}
+.settings-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+  border-color: rgba(79, 70, 229, .25);
+  background: var(--card);
+}
+.settings-ico {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.settings-meta { min-width: 0; flex: 1; display: grid; gap: 1px; }
+.settings-title { font-size: 12.5px; font-weight: 600; color: var(--fg); }
+.settings-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Shell B: Top Segmented Bar + Main + Right Rail */
+.shell-b { display: flex; flex-direction: column; min-height: 100vh; }
+.topbar-b {
+  height: 48px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.seg-nav {
+  display: inline-flex;
+  background: var(--sidebar);
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+.seg-nav button {
+  border: 0;
+  background: transparent;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.seg-nav button[aria-current="page"] {
+  background: var(--card);
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .06);
+}
+.split-b {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 24px 84px;
+  align-items: start;
+}
+.rail-b { position: sticky; top: 68px; display: grid; gap: 12px; }
+
+/* Top Utility Bar (A) & Fluid Compact Canvas */
+.topbar-a {
+  height: 42px;
+  background: rgba(255, 255, 255, .86);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.crumb { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.crumb strong { color: var(--fg); font-weight: 600; }
+.main-a { width: 100%; max-width: 1100px; margin: 0 auto; padding: 18px 24px 80px; }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
+/* Page Header */
+.pagehead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.pagehead h1 { margin: 0 0 2px; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.pagehead p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.section-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 16px 0 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.section-label:first-of-type { margin-top: 0; }
+
+/* Layered Spatial Card System (Clean & Restrained) */
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.card-elevated {
+  background: var(--card);
+  border: 1px solid #d9def0;
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+}
+.summary-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+.summary-cell {
+  padding: 13px 16px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.summary-cell:last-child { border-right: 0; }
+.summary-cell.accent-tint { background: linear-gradient(180deg, #f8f9ff 0%, #ffffff 100%); }
+.summary-k { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.summary-v { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.summary-sub { font-size: 12px; color: var(--muted); }
+.badge-box {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-weight: 700;
+  font-size: 12px;
+}
+.badge-box.json { background: #ecfeff; color: #0e7490; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mono { font-family: Consolas, ui-monospace, monospace; font-size: 11.5px; color: var(--muted); }
+
+/* 3-Column Summary Bar (Calm, Zero Clutter) */
+.summary-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 20px;
+}
+.summary-cell {
+  padding: 13px 16px;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.summary-cell:last-child { border-right: 0; }
+.summary-k { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.summary-v { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.summary-sub { font-size: 12px; color: var(--muted); }
+
+/* CC Switch style 2-line row (Unified across Resources & Publish) */
+.list-row {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.list-row:last-child { border-bottom: 0; }
+.row-body { min-width: 0; flex: 1; }
+.row-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13.5px; font-weight: 600; }
+.row-meta { margin-top: 3px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.row-note { margin-top: 5px; font-size: 12px; color: var(--warn); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* magpie style compact Policy row (~42px) */
+.policy-row {
+  min-height: 42px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+.policy-row:last-child { border-bottom: 0; }
+.policy-idx { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.policy-main { min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.policy-name { font-weight: 600; font-size: 13px; }
+.policy-match { font-size: 12px; color: var(--muted); }
+
+/* Click-to-edit current value pill (magpie pattern) */
+.picker-wrap { position: relative; }
+.value-btn {
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--subtle);
+  color: var(--fg);
+}
+.value-btn:hover, .value-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.picker-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  min-width: 164px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .12);
+  padding: 4px;
+  z-index: 40;
+  display: grid;
+  gap: 2px;
+}
+.picker-opt {
+  width: 100%;
+  justify-content: space-between;
+  border: 0;
+  background: transparent;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  border-radius: 5px;
+}
+.picker-opt:hover { background: var(--subtle); }
+.picker-opt[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Right Rail Cards (Variant B) */
+.rail-card { padding: 13px 15px; }
+.rail-head { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+.rail-item { padding: 7px 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rail-item:first-of-type { border-top: 0; padding-top: 2px; }
+
+/* Inline Status Banner (only for urgent service block) */
+.alert-bar {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  border: 1px solid #f0d7b5;
+  color: var(--warn);
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.status-bar { min-height: 20px; margin-top: 14px; font-size: 12px; color: var(--muted); }
+
+/* Dialog */
+dialog {
+  color: var(--fg);
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 20px;
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100vh - 28px);
+  overflow: auto;
+  box-shadow: 0 20px 50px rgba(16, 24, 40, .18);
+}
+dialog::backdrop { background: rgba(15, 23, 42, .32); }
+dialog h2 { margin: 0 0 10px; font-size: 15.5px; font-weight: 600; }
+.field { display: grid; gap: 5px; margin: 12px 0; }
+.field span, legend { font-weight: 600; font-size: 12.5px; }
+select, input[type="text"] {
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  padding: 6px 9px;
+  background: var(--card);
+}
+.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; }
+fieldset { border: 0; padding: 0; margin: 8px 0 0; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+.code {
+  display: block;
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font: 12px/1.5 Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+/* Floating Prototype Control Bar (Keeps App Canvas Clean) */
+.proto-bar {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: #181b22;
+  color: #f4f5f7;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+  font-size: 12px;
+}
+.proto-bar button, .proto-bar select {
+  background: #272b36;
+  color: #f4f5f7;
+  border: 1px solid #393f4e;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+.proto-bar button:hover, .proto-bar select:hover { background: #363c4b; border-color: #50586d; }
+.proto-divider { width: 1px; height: 14px; background: #343946; margin: 0 2px; }
+.proto-label { padding: 0 4px; font-weight: 500; white-space: nowrap; }
+
+@media (max-width: 860px) {
+  .shell-a { display: block; }
+  .sidebar-a { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 10px 14px; gap: 8px; }
+  .sidebar-foot { margin-top: 4px; }
+  .nav-a { grid-template-columns: repeat(4, 1fr); }
+  .nav-a button { justify-content: center; padding: 6px 4px; }
+  .topbar-a { padding: 0 14px; }
+  .main-a { padding: 14px 12px 84px; }
+  .grid-2 { grid-template-columns: 1fr; }
+  .summary-bar { grid-template-columns: 1fr; }
+  .summary-cell { border-right: 0; border-bottom: 1px solid var(--line); }
+  .summary-cell:last-child { border-bottom: 0; }
+  .split-b { grid-template-columns: 1fr; padding: 14px 14px 88px; }
+  .rail-b { position: static; }
+  .topbar-b { padding: 8px 12px; height: auto; flex-wrap: wrap; }
+  .policy-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .policy-row .policy-order { grid-column: 2 / 4; justify-self: start; }
+  .proto-bar { max-width: calc(100vw - 16px); overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<div class="proto-bar" role="region" aria-label="原型控制条">
+  <button type="button" data-proto="prev" aria-label="上一个布局">←</button>
+  <span class="proto-label" id="proto-label">A · 侧栏分组</span>
+  <button type="button" data-proto="next" aria-label="下一个布局">→</button>
+  <span class="proto-divider" aria-hidden="true"></span>
+  <select id="proto-scenario" aria-label="切换演示场景">
+    <option value="partial-failure">场景：部分失败（默认）</option>
+    <option value="first-fail">场景：首次发布失败</option>
+    <option value="published">场景：全部成功</option>
+    <option value="empty">场景：空工作区</option>
+  </select>
+  <button type="button" data-action="toggle-port" id="proto-port-btn">模拟端口占用</button>
+</div>
+
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+
+<script>
+const byId = id => document.getElementById(id);
+const dialog = byId('dialog');
+const VARIANTS = { A: 'A · 侧栏分组', B: 'B · 顶栏双栏' };
+const variantKeys = Object.keys(VARIANTS);
+const pageTitles = { overview: '概览', resources: '资源', policy: '策略', publish: '发布' };
+const formats = { yaml: 'Mihomo YAML', json: 'sing-box JSON' };
+const keys = Object.keys(formats);
+
+const ICONS = {
+  brand: '<svg class="ico" viewBox="0 0 24 24" style="width:16px;height:16px;stroke-width:2"><path d="M3 7h4.5L11 12l-3.5 5H3"/><path d="M21 7h-5l-4 5 4 5h5"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/></svg>',
+  overview: '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>',
+  resources: '<svg class="ico" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>',
+  policy: '<svg class="ico" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>',
+  publish: '<svg class="ico" viewBox="0 0 24 24"><path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/></svg>',
+  settings: '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  arrow: '<svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
+  cloud: '<svg class="ico" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+  file: '<svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  server: '<svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>'
+};
+
+const sources = {
+  url: { name: '机场 A', type: 'HTTPS 订阅', nodes: ['美国 01', '日本 01'], note: '已忽略原配置中的规则和分组' },
+  file: { name: '机场 B', type: 'YAML 文件', nodes: ['美国 01', '日本 02'], note: '已跳过 1 个不受支持的 AnyTLS 节点' },
+  link: { name: '自建节点', type: '节点链接', nodes: ['自建美国'], note: '' }
+};
+const routes = [
+  { id: 'ai', name: 'AI 服务', match: 'OpenAI、Claude', exit: 'AI 出口' },
+  { id: 'video', name: '视频服务', match: 'video.pcs.test', exit: '视频出口' },
+  { id: 'ads', name: '测试广告', match: 'ads.pcs.test', exit: 'REJECT' },
+  { id: 'lan', name: '本地网段', match: '192.168.0.0/16', exit: 'DIRECT' }
+];
+const exits = ['AI 出口', '视频出口', 'DIRECT', 'REJECT'];
+const defaultPolicy = (jsonRule = true) => ({
+  order: routes.map(r => ({ ...r })),
+  fallback: 'AI 出口',
+  jsonRule
+});
+
+function initial(scenario = 'partial-failure') {
+  const state = {
+    scenario,
+    imports: [],
+    definition: null,
+    targets: {},
+    issued: 0,
+    service: 'running',
+    closePreference: 'ask',
+    message: ''
+  };
+  if (scenario === 'empty') return state;
+
+  state.imports = Object.keys(sources);
+  if (scenario === 'partial-failure') {
+    state.definition = { ...defaultPolicy(false), revision: 2 };
+    state.targets = {
+      yaml: { token: 1, attempt: 'success', pending: null, artifact: { revision: 2, time: '10:08:12' } },
+      json: { token: 2, attempt: 'failed', pending: null, artifact: { revision: 1, time: '10:00:00' } }
+    };
+    state.issued = 2;
+  } else if (scenario === 'published') {
+    state.definition = { ...defaultPolicy(true), revision: 1 };
+    state.targets = {
+      yaml: { token: 1, attempt: 'success', pending: null, artifact: { revision: 1, time: '10:00:00' } },
+      json: { token: 2, attempt: 'success', pending: null, artifact: { revision: 1, time: '10:00:00' } }
+    };
+    state.issued = 2;
+  } else if (scenario === 'first-fail') {
+    state.definition = { ...defaultPolicy(false), revision: 1 };
+    state.targets = {
+      yaml: { token: 1, attempt: 'success', pending: null, artifact: { revision: 1, time: '10:05:00' } },
+      json: { token: 2, attempt: 'failed', pending: null, artifact: null }
+    };
+    state.issued = 2;
+  }
+  return state;
+}
+
+function reduce(previous, action) {
+  const state = structuredClone(previous);
+  const { type, key } = action;
+  switch (type) {
+    case 'import':
+      if (!state.imports.includes(key)) state.imports.push(key);
+      state.message = `已导入${sources[key].name}的 ${sources[key].nodes.length} 个节点。`;
+      break;
+    case 'save':
+      state.definition = { ...action.draft, revision: (state.definition?.revision ?? 0) + 1 };
+      for (const target of Object.values(state.targets)) {
+        target.attempt = 'pending';
+        target.pending = state.definition.revision;
+      }
+      state.message = Object.keys(state.targets).length
+        ? `编辑版本 v${state.definition.revision} 已保存，正在重新生成。`
+        : `编辑版本 v${state.definition.revision} 已保存。`;
+      break;
+    case 'add':
+      if (!state.definition) return previous;
+      for (const format of action.formats) {
+        state.targets[format] ??= {
+          token: ++state.issued,
+          attempt: 'pending',
+          pending: state.definition.revision,
+          artifact: null
+        };
+      }
+      state.message = '正在生成所选格式，校验通过后发布。';
+      break;
+    case 'finish': {
+      const target = state.targets[key];
+      if (target?.token !== action.token || target.pending !== action.revision) return previous;
+      target.pending = null;
+      if (key === 'json' && !state.definition.jsonRule) {
+        target.attempt = 'failed';
+        state.message = 'sing-box 校验失败。' + (target.artifact ? `原地址仍交付 v${target.artifact.revision}。` : '尚未发布。');
+        break;
+      }
+      target.attempt = 'success';
+      target.artifact = { revision: action.revision, time: action.time };
+      const failedElsewhere = Object.values(state.targets).some(item => item.attempt === 'failed');
+      state.message = `${formats[key]} 已发布 v${action.revision}。` + (failedElsewhere ? '另一格式仍需修复。' : '');
+      break;
+    }
+    case 'rotate':
+      if (!state.targets[key]?.artifact) return previous;
+      state.targets[key].token = ++state.issued;
+      state.message = `${formats[key]} 地址已更换，请在客户端更新。`;
+      break;
+    case 'remove':
+      delete state.targets[key];
+      state.message = `${formats[key]} 已移除，旧地址已失效。`;
+      break;
+    case 'preference':
+      state.closePreference = action.preference;
+      state.message = '已保存窗口关闭行为。';
+      break;
+    case 'service':
+      state.service = action.service;
+      state.closePreference = action.preference ?? state.closePreference;
+      state.message = {
+        running: '本机订阅服务可用。',
+        tray: '已隐藏到托盘，本机订阅仍可刷新。',
+        stopped: '工作台已退出模拟，本机订阅不可达。',
+        blocked: '原订阅端口被占用，工作台仍可编辑。'
+      }[state.service];
+      break;
+  }
+  return state;
+}
+
+function delivery(state, key) {
+  const target = state.targets[key];
+  if (!target) return { label: '未添加', tone: 'muted' };
+  if (!target.artifact) return { label: '未发布', tone: 'danger' };
+  const { revision, time } = target.artifact;
+  if (['stopped', 'blocked'].includes(state.service)) {
+    return { label: `订阅不可达 · 已存 v${revision}`, tone: 'warn', revision, time };
+  }
+  if (target.attempt === 'pending') return { label: `生成中 · 仍可取 v${revision}`, tone: 'muted', revision, time };
+  return target.attempt === 'failed'
+    ? { label: `校验失败 · 仍可取 v${revision}`, tone: 'warn', revision, time }
+    : { label: `可取 v${revision}`, tone: 'ok', revision, time };
+}
+
+function getInitialVariant() {
+  const q = new URLSearchParams(location.search).get('variant');
+  return variantKeys.includes(q) ? q : 'A';
+}
+
+let variant = getInitialVariant();
+let state = initial('partial-failure');
+let page = 'overview';
+let draft = state.definition
+  ? structuredClone({ order: state.definition.order, fallback: state.definition.fallback, jsonRule: state.definition.jsonRule })
+  : defaultPolicy();
+let openPicker = null;
+let run = 0;
+const timers = new Map();
+
+const pill = (label, tone = 'muted') => `<span class="pill ${tone}">${label}</span>`;
+const btn = (label, action, cls = '', key = '', extra = '') =>
+  `<button type="button" class="${cls}" data-action="${action}"${key ? ` data-key="${key}"` : ''}${extra}>${label}</button>`;
+const heading = (title, copy, action = '') =>
+  `<div class="pagehead"><div><h1 tabindex="-1">${title}</h1><p>${copy}</p></div><div class="tools">${action}</div></div>`;
+
+function notify(msg) {
+  const el = byId('status');
+  if (el) el.textContent = msg;
+}
+
+function hasUnsavedChanges() {
+  if (!state.definition) return true;
+  return JSON.stringify(draft) !== JSON.stringify({
+    order: state.definition.order,
+    fallback: state.definition.fallback,
+    jsonRule: state.definition.jsonRule
+  });
+}
+
+function setVariant(next) {
+  variant = next;
+  openPicker = null;
+  if (typeof history !== 'undefined' && history.replaceState) {
+    const url = new URL(location.href);
+    url.searchParams.set('variant', variant);
+    history.replaceState(null, '', url);
+  }
+  render();
+}
+
+function navigate(next, focus = true) {
+  page = next;
+  openPicker = null;
+  render();
+  if (focus) byId('root').querySelector('h1')?.focus();
+}
+
+function dispatch(action) {
+  const prev = state;
+  state = reduce(state, action);
+  if (state === prev) return;
+  render();
+  notify(state.message);
+  for (const [key, target] of Object.entries(state.targets)) {
+    if (target.pending === null) continue;
+    const job = { key, token: target.token, revision: target.pending };
+    const id = `${run}/${key}/${job.token}/${job.revision}`;
+    if (timers.has(id)) continue;
+    timers.set(id, setTimeout(() => {
+      timers.delete(id);
+      if (!id.startsWith(`${run}/`)) return;
+      dispatch({ type: 'finish', ...job, time: new Date().toLocaleTimeString('zh-CN', { hour12: false }) });
+    }, key === 'yaml' ? 450 : 750));
+  }
+}
+
+function serviceBadge() {
+  const map = {
+    running: ['本机订阅可用', 'ok'],
+    tray: ['托盘运行中', 'ok'],
+    stopped: ['订阅已停止', 'muted'],
+    blocked: ['订阅端口被占用', 'warn']
+  };
+  return pill(...map[state.service]);
+}
+
+function failedTargets() {
+  return keys.filter(k => state.targets[k]?.attempt === 'failed');
+}
+
+function renderSummaryBar() {
+  const failed = failedTargets();
+  const yamlD = delivery(state, 'yaml');
+  const jsonD = delivery(state, 'json');
+  const clientLine = [
+    `Mihomo ${yamlD.revision ? 'v' + yamlD.revision : '未发布'}`,
+    `sing-box ${jsonD.revision ? (state.targets.json?.attempt === 'failed' ? '仍可取 v' + jsonD.revision : 'v' + jsonD.revision) : '未发布'}`
+  ].join(' · ');
+
+  return `<section class="card-elevated summary-bar" aria-label="关键状态">
+    <div class="summary-cell accent-tint">
+      <span class="summary-k">编辑保存状态</span>
+      <div class="summary-v">
+        ${state.definition ? pill(`已保存 v${state.definition.revision}`, 'ok') : pill('未保存', 'muted')}
+        ${hasUnsavedChanges() ? pill('有未保存修改', 'warn') : ''}
+      </div>
+      <span class="summary-sub">日常分流 · ${draft.order.length} 条规则</span>
+    </div>
+    <div class="summary-cell">
+      <span class="summary-k">客户端还能取到</span>
+      <div class="summary-v">${clientLine}</div>
+      <span class="summary-sub">${failed.length ? '失败不会覆盖原地址上的有效配置' : '已发布格式均与当前编辑同步'}</span>
+    </div>
+    <div class="summary-cell">
+      <span class="summary-k">待处理与修复</span>
+      ${state.service === 'blocked'
+        ? `<div class="summary-v">${pill('端口被占用', 'warn')} ${btn('释放并重试 →', 'service', 'link-btn', 'running')}</div><span class="summary-sub">释放原端口后自动恢复原地址</span>`
+        : failed.length
+          ? `<div class="summary-v">${pill('sing-box 校验失败', 'warn')} ${btn('修复 AI 规则源 →', 'fix-json', 'link-btn')}</div><span class="summary-sub">AI 服务规则集缺少 sing-box 地址</span>`
+          : `<div class="summary-v">${pill('一切正常', 'ok')}</div><span class="summary-sub">无待修复项，可复制到客户端使用</span>`}
+    </div>
+  </section>`;
+}
+
+function renderPicker(ruleId, current, label) {
+  const isOpen = openPicker === ruleId;
+  return `<div class="picker-wrap">
+    <button type="button" class="value-btn" data-action="toggle-picker" data-key="${ruleId}" aria-expanded="${isOpen}" aria-label="${label}：当前 ${current}">${current} ▾</button>
+    ${isOpen ? `<div class="picker-menu" role="group" aria-label="选择${label}">
+      ${exits.map(ex => `<button type="button" class="picker-opt" data-action="pick-exit" data-rule="${ruleId}" data-key="${ex}" aria-pressed="${ex === current}"><span>${ex}</span>${ex === current ? '<span aria-hidden="true">✓</span>' : ''}</button>`).join('')}
+    </div>` : ''}
+  </div>`;
+}
+
+function renderTargetRow(k, showRemove = true) {
+  const t = state.targets[k];
+  const d = delivery(state, k);
+  const actions = t
+    ? `${t.attempt === 'failed' ? btn('修复规则源 →', 'fix-json', 'link-btn') : ''}
+       ${t.artifact ? btn('订阅地址', 'address', 'sm', k) + btn('产物', 'artifact', 'sm quiet', k) : ''}
+       ${showRemove ? btn('移除', 'remove', 'sm danger-quiet', k) : ''}`
+    : btn('添加格式', 'add-open', 'sm', k);
+
+  return `<div class="list-row">
+    <div class="badge-box ${k}">${k === 'yaml' ? 'M' : 'S'}</div>
+    <div class="row-body">
+      <div class="row-title">${formats[k]} ${pill(d.label, d.tone)}</div>
+      <div class="row-meta">
+        <span>${state.definition ? `策略 v${state.definition.revision}` : '策略未保存'}</span>
+        <span>·</span>
+        <span>${d.time ? `最近成功 ${d.time}` : '尚无成功产物'}</span>
+        ${t?.artifact ? `<span>· <span class="mono">.../${k}/${t.token}</span></span>` : ''}
+      </div>
+      ${t?.attempt === 'failed' ? `<div class="row-note"><span>原因：AI 服务规则集缺少 sing-box 规则地址${t.artifact ? `，原地址仍交付 v${t.artifact.revision}` : ''}</span></div>` : ''}
+    </div>
+    <div class="tools">${actions}</div>
+  </div>`;
+}
+
+function renderOverview() {
+  return heading('概览', '查看编辑保存状态、客户端可用配置与待修复项。', btn('导入代理', 'import-open', 'primary'))
+    + (variant === 'A' ? renderSummaryBar() : '')
+    + `<div class="section-label"><span>发布交付</span>${btn('前往发布页 →', 'go', 'link-btn', 'publish')}</div>
+       <div class="card">${keys.map(k => renderTargetRow(k, false)).join('')}</div>
+       <div class="section-label"><span>策略规则 · 日常分流</span>${btn('编辑全部规则 →', 'go', 'link-btn', 'policy')}</div>
+       <div class="card">${draft.order.map((r, i) => `
+         <div class="policy-row">
+           <span class="policy-idx">${i + 1}</span>
+           <div class="policy-main">
+             <span class="policy-name">${r.name}</span>
+             <span class="policy-match">${r.match}</span>
+             ${r.id === 'ai' && !draft.jsonRule ? `${pill('缺 sing-box 地址', 'warn')} ${btn('补齐 →', 'edit-rules', 'link-btn')}` : ''}
+           </div>
+           ${renderPicker(r.id, r.exit, r.name + '出口')}
+           <div></div>
+         </div>`).join('')}</div>`;
+}
+
+function renderResources() {
+  const iconMap = { url: ICONS.cloud, file: ICONS.file, link: ICONS.server };
+  const imported = state.imports.map(k => {
+    const s = sources[k];
+    return `<div class="list-row">
+      <div class="badge-box">${iconMap[k]}</div>
+      <div class="row-body">
+        <div class="row-title">${s.name} ${pill(s.type, 'muted')} ${pill(`${s.nodes.length} 个节点`, 'ok')}</div>
+        <div class="row-meta"><span>${s.nodes.join('、')}</span>${s.note ? `<span>· ${s.note}</span>` : ''}</div>
+      </div>
+      <div class="tools">${btn('刷新', 'import-apply', 'sm quiet', k)}</div>
+    </div>`;
+  }).join('');
+
+  return heading('资源', '代理来源、规则集与代理组共用同一份资源库。', btn('导入代理', 'import-open', 'primary'))
+    + `<div class="section-label"><span>代理来源（${state.imports.length}）</span></div>
+       <div class="card">${imported || '<div class="list-row"><span class="policy-match">还没有代理来源，点击右上角「导入代理」开始。</span></div>'}</div>
+       <div class="grid-2" style="margin-top:16px">
+         <div>
+           <div class="section-label" style="margin-top:0"><span>规则集</span></div>
+           <div class="card">
+             <div class="list-row">
+               <div class="row-body">
+                 <div class="row-title">AI 服务 ${!draft.jsonRule ? pill('缺 sing-box 地址', 'warn') : pill('地址完整', 'ok')}</div>
+                 <div class="row-meta"><span>OpenAI、Claude · 任一命中即匹配</span></div>
+               </div>
+               <div class="tools">${btn(!draft.jsonRule ? '补齐' : '编辑', 'edit-rules', !draft.jsonRule ? 'sm primary' : 'sm quiet')}</div>
+             </div>
+             <div class="list-row">
+               <div class="row-body">
+                 <div class="row-title">视频服务、测试广告、本地网段 ${pill('就绪', 'ok')}</div>
+                 <div class="row-meta"><span>video.pcs.test · ads.pcs.test · 192.168.0.0/16</span></div>
+               </div>
+             </div>
+           </div>
+         </div>
+         <div>
+           <div class="section-label" style="margin-top:0"><span>代理组</span></div>
+           <div class="card">
+             <div class="list-row"><div class="row-body"><div class="row-title">AI 出口 ${pill('手动选择', 'muted')}</div><div class="row-meta"><span>美国 01（机场 A）、自建美国</span></div></div></div>
+             <div class="list-row"><div class="row-body"><div class="row-title">视频出口 ${pill('自动测速', 'muted')}</div><div class="row-meta"><span>日本 01（机场 A）、日本 02（机场 B）</span></div></div></div>
+           </div>
+         </div>
+       </div>`;
+}
+
+function renderPolicy() {
+  const dirty = hasUnsavedChanges();
+  return heading('策略 · 日常分流', '从上往下首匹配；点击当前出口即可更改。',
+      (state.definition ? pill(`已保存 v${state.definition.revision}`, 'ok') : pill('未保存', 'muted'))
+      + (dirty ? pill('有未保存修改', 'warn') : '')
+      + btn('保存策略', 'save', 'primary'))
+    + (!state.imports.length ? `<div class="alert-bar"><span>请先导入至少一个代理来源。</span>${btn('导入代理', 'import-open', 'sm')}</div>` : '')
+    + `<div class="card-elevated">
+         ${draft.order.map((r, i) => `
+           <div class="policy-row">
+             <span class="policy-idx">${i + 1}</span>
+             <div class="policy-main">
+               <span class="policy-name">${r.name}</span>
+               <span class="policy-match">${r.match}</span>
+               ${r.id === 'ai' && !draft.jsonRule ? pill('缺 sing-box 地址', 'warn') : ''}
+               ${r.id === 'ai' ? btn(!draft.jsonRule ? '补齐规则地址 →' : '编辑规则源', 'edit-rules', 'link-btn') : ''}
+             </div>
+             ${renderPicker(r.id, r.exit, r.name + '出口')}
+             <div class="tools policy-order">
+               ${btn('↑', 'move-up', 'sm quiet', r.id, i === 0 ? ' disabled aria-label="上移' + r.name + '"' : ' aria-label="上移' + r.name + '"')}
+               ${btn('↓', 'move-down', 'sm quiet', r.id, i === draft.order.length - 1 ? ' disabled aria-label="下移' + r.name + '"' : ' aria-label="下移' + r.name + '"')}
+             </div>
+           </div>`).join('')}
+         <div class="policy-row">
+           <span class="policy-idx">兜底</span>
+           <div class="policy-main"><span class="policy-name">默认出口</span><span class="policy-match">上方规则均未命中时</span></div>
+           ${renderPicker('fallback', draft.fallback, '默认出口')}
+           <div></div>
+         </div>
+       </div>`;
+}
+
+function renderPublish() {
+  return heading('发布', '各格式独立校验。失败时原地址继续交付上次有效配置。',
+      state.definition ? btn('添加格式', 'add-open', 'primary') : btn('先保存策略', 'go', 'primary', 'policy'))
+    + (state.service === 'blocked'
+        ? `<div class="alert-bar"><span>订阅服务不可用：原端口被占用，释放后恢复原地址。</span>${btn('释放端口并重试', 'service', 'sm', 'running')}</div>`
+        : '')
+    + `<div class="section-label"><span>日常分流 · ${state.definition ? `策略已保存 v${state.definition.revision}` : '尚未保存策略'}</span></div>
+       <div class="card-elevated">${keys.map(k => renderTargetRow(k, true)).join('')}</div>`;
+}
+
+function renderRightRailB() {
+  const failed = failedTargets();
+  return `<aside class="rail-b" aria-label="交付与诊断面板">
+    <section class="card rail-card">
+      <div class="rail-head"><span>编辑保存状态</span>${state.definition ? pill(`已保存 v${state.definition.revision}`, 'ok') : pill('未保存', 'muted')}</div>
+      <div style="font-size:13px;font-weight:600">日常分流</div>
+      <div class="row-meta">${hasUnsavedChanges() ? '当前有未保存修改，保存后触发生成' : '工作区定义与已保存版本一致'}</div>
+    </section>
+    <section class="card rail-card">
+      <div class="rail-head"><span>客户端还能取到</span></div>
+      ${keys.map(k => {
+        const d = delivery(state, k);
+        const t = state.targets[k];
+        return `<div class="rail-item">
+          <div>
+            <div style="font-weight:600;font-size:12.5px">${formats[k]}</div>
+            <div class="row-meta">${d.time ? `最近成功 ${d.time}` : '尚无可用产物'}</div>
+          </div>
+          <div class="tools">${pill(d.label, d.tone)}${t?.artifact ? btn('地址', 'address', 'sm quiet', k) : ''}</div>
+        </div>`;
+      }).join('')}
+    </section>
+    <section class="card rail-card">
+      <div class="rail-head"><span>待处理与修复</span></div>
+      ${state.service === 'blocked'
+        ? `<div style="font-size:12.5px;margin-bottom:8px">原订阅端口被占用，客户端暂时无法拉取。</div>${btn('释放端口并重试', 'service', 'sm primary', 'running')}`
+        : failed.length
+          ? `<div style="font-size:12.5px;margin-bottom:8px">sing-box 校验失败：<strong>AI 服务</strong>缺少 sing-box 规则地址。</div>${btn('修复 AI 规则源', 'fix-json', 'sm primary')}`
+          : `<div style="font-size:12.5px;color:var(--muted)">当前无阻塞错误，所有已添加格式均可正常交付。</div>`}
+    </section>
+  </aside>`;
+}
+
+function renderPage() {
+  return { overview: renderOverview, resources: renderResources, policy: renderPolicy, publish: renderPublish }[page]();
+}
+
+function render() {
+  const root = byId('root');
+  const active = document.activeElement;
+  const previousFocus = root.contains(active) ? active : null;
+  const failedCount = failedTargets().length + (state.service === 'blocked' ? 1 : 0);
+  const navItems = [
+    ['overview', '概览', false],
+    ['resources', '资源', false],
+    ['policy', '策略', !draft.jsonRule],
+    ['publish', '发布', failedCount > 0]
+  ];
+  const prefLabels = { ask: '关闭时询问', tray: '隐藏到托盘', stopped: '直接退出' };
+  const topControls = `<div class="tools">${serviceBadge()}${btn(['tray', 'stopped'].includes(state.service) ? '打开工作台' : '关闭窗口', 'close-window', 'sm')}</div>`;
+
+  if (variant === 'A') {
+    byId('root').innerHTML = `<div class="shell-a">
+      <aside class="sidebar-a">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">${ICONS.brand}</span><div class="brand-text"><span>Relayloom</span><span class="brand-sub">织路台 · 配置工作台</span></div></div>
+        <nav class="nav-a" aria-label="主导航">
+          ${navItems.map(([id, label, warn]) => `<button type="button" data-page="${id}"${page === id ? ' aria-current="page"' : ''}>${ICONS[id]}<span>${label}</span>${warn ? '<span class="nav-dot" aria-label="需处理"></span>' : ''}</button>`).join('')}
+        </nav>
+        <div class="sidebar-foot">
+          <button type="button" class="settings-card" data-action="settings" aria-label="打开设置与托盘选项">
+            <span class="settings-ico" aria-hidden="true">${ICONS.settings}</span>
+            <span class="settings-meta">
+              <span class="settings-title">设置与托盘</span>
+              <span class="settings-sub">${prefLabels[state.closePreference]} · 127.0.0.1</span>
+            </span>
+            <span style="color:var(--muted);font-size:14px">›</span>
+          </button>
+        </div>
+      </aside>
+      <div>
+        <header class="topbar-a"><div class="crumb">工作区 <span>/</span> <strong>${pageTitles[page]}</strong></div>${topControls}</header>
+        <main class="main-a">${renderPage()}<div id="status" class="status-bar" role="status" aria-live="polite"></div></main>
+      </div>
+    </div>`;
+  } else {
+    byId('root').innerHTML = `<div class="shell-b">
+      <header class="topbar-b">
+        <div class="brand" style="padding:0"><span class="brand-mark" aria-hidden="true">${ICONS.brand}</span><span>Relayloom <span class="brand-sub">织路台</span></span></div>
+        <nav class="seg-nav" aria-label="主导航">
+          ${navItems.map(([id, label, warn]) => `<button type="button" data-page="${id}"${page === id ? ' aria-current="page"' : ''}>${label}${warn ? ' · !' : ''}</button>`).join('')}
+        </nav>
+        ${topControls}
+      </header>
+      <div class="split-b">
+        <main>${renderPage()}<div id="status" class="status-bar" role="status" aria-live="polite"></div></main>
+        ${renderRightRailB()}
+      </div>
+    </div>`;
+  }
+
+  byId('proto-label').textContent = VARIANTS[variant];
+  byId('proto-scenario').value = state.scenario;
+  byId('proto-port-btn').textContent = state.service === 'blocked' ? '恢复原端口' : '模拟端口占用';
+  if (state.message) notify(state.message);
+  if (previousFocus) {
+    const { action, key, rule, page: navPage } = previousFocus.dataset;
+    const replacement = previousFocus.tagName === 'BUTTON' && [...root.querySelectorAll('button:not(:disabled)')].find(button =>
+      button.dataset.action === action && button.dataset.key === key
+      && button.dataset.rule === rule && button.dataset.page === navPage
+    );
+    const picker = rule && root.querySelector(`[data-action="toggle-picker"][data-key="${rule}"]`);
+    (replacement || picker || root.querySelector('h1'))?.focus({ preventScroll: true });
+  }
+}
+
+function openDialog(title, content, actions = '') {
+  dialog.innerHTML = `<h2 id="dialog-title">${title}</h2>${content}<div class="dialog-actions">${btn('关闭', 'cancel')}${actions}</div>`;
+  if (!dialog.open) dialog.showModal();
+  else dialog.querySelector('button')?.focus();
+}
+
+function importDialog(key = 'url') {
+  const s = sources[key];
+  openDialog('导入代理样例',
+    `<label class="field"><span>导入方式</span><select id="import-mode">${Object.entries(sources).map(([id, item]) => `<option value="${id}"${id === key ? ' selected' : ''}>${item.type}</option>`).join('')}</select></label>
+     <div class="card" style="padding:12px 14px"><div class="row-title">${s.name} · 预览</div><div class="row-meta">节点：${s.nodes.join('、')}</div>${s.note ? `<div class="row-meta">${s.note}</div>` : ''}</div>`,
+    btn(state.imports.includes(key) ? '更新已导入来源' : '确认导入', 'import-apply', 'primary', key));
+}
+
+function addDialog(first) {
+  if (!state.definition) { navigate('policy'); notify('请先保存策略。'); return; }
+  const available = keys.filter(k => !state.targets[k]);
+  if (!available.length) { notify('两种格式均已添加。'); return; }
+  openDialog('选择发布格式',
+    `<fieldset><legend>日常分流</legend>${available.map(k => `<label class="check"><input type="checkbox" name="format" value="${k}"${first === k || (!first && k === available[0]) ? ' checked' : ''}>${formats[k]}</label>`).join('')}</fieldset>
+     <p class="row-meta" id="choice-message" role="status"></p>`,
+    btn('开始发布', 'add-apply', 'primary'));
+}
+
+function address(key) { return `https://subscription.example.invalid/${key}/${state.targets[key].token}`; }
+
+function resetScenario(scenario) {
+  run++;
+  for (const timer of timers.values()) clearTimeout(timer);
+  timers.clear();
+  state = initial(scenario);
+  draft = state.definition
+    ? structuredClone({ order: state.definition.order, fallback: state.definition.fallback, jsonRule: state.definition.jsonRule })
+    : defaultPolicy(true);
+  navigate(scenario === 'empty' ? 'resources' : 'overview');
+}
+
+function setService(service, preference) {
+  if (dialog.open) dialog.close();
+  dispatch({ type: 'service', service, preference });
+}
+
+function handle(action, key, targetEl) {
+  switch (action) {
+    case 'go': navigate(key); break;
+    case 'cancel': dialog.close(); break;
+    case 'import-open': importDialog(); break;
+    case 'import-apply': if (dialog.open) dialog.close(); navigate('resources'); dispatch({ type: 'import', key }); break;
+    case 'toggle-picker':
+      openPicker = openPicker === key ? null : key;
+      render();
+      break;
+    case 'pick-exit': {
+      const ruleId = targetEl?.dataset.rule;
+      if (ruleId === 'fallback') draft.fallback = key;
+      else {
+        const found = draft.order.find(r => r.id === ruleId);
+        if (found) found.exit = key;
+      }
+      openPicker = null;
+      render();
+      notify(`已暂存出口为「${key}」，点击「保存策略」生效。`);
+      break;
+    }
+    case 'move-up':
+    case 'move-down': {
+      const idx = draft.order.findIndex(r => r.id === key);
+      const next = idx + (action === 'move-up' ? -1 : 1);
+      if (next < 0 || next >= draft.order.length) return;
+      [draft.order[idx], draft.order[next]] = [draft.order[next], draft.order[idx]];
+      render();
+      break;
+    }
+    case 'fix-json':
+      navigate('policy');
+      handle('edit-rules');
+      break;
+    case 'edit-rules':
+      openDialog('编辑 AI 服务规则源',
+        `<p style="margin:0 0 8px">此规则集包含 OpenAI 和 Claude。补齐 sing-box 规则地址后保存策略即可同址更新。</p>
+         <label class="check"><input id="json-rule" type="checkbox"${draft.jsonRule ? ' checked' : ''}>提供 sing-box 规则地址</label>`,
+        btn('暂存编辑', 'edit-apply', 'primary'));
+      break;
+    case 'edit-apply':
+      draft.jsonRule = byId('json-rule').checked;
+      dialog.close();
+      navigate('policy');
+      notify('规则编辑已暂存，点击「保存策略」提交并重新生成。');
+      break;
+    case 'save':
+      if (!state.imports.length) { notify('请先导入至少一个代理来源。'); return; }
+      dispatch({ type: 'save', draft: structuredClone(draft) });
+      break;
+    case 'add-open': addDialog(key); break;
+    case 'add-apply': {
+      const selected = [...dialog.querySelectorAll('[name=format]:checked')].map(el => el.value);
+      if (!selected.length) { byId('choice-message').textContent = '请至少选择一种格式。'; return; }
+      dialog.close();
+      navigate('publish');
+      dispatch({ type: 'add', formats: selected });
+      break;
+    }
+    case 'address':
+      openDialog(`${formats[key]} 订阅地址`,
+        `<p style="margin:0 0 8px">${delivery(state, key).label} · 示例地址</p><code class="code">${address(key)}</code>`,
+        btn('更换地址', 'rotate', 'sm', key) + btn('复制地址', 'copy', 'primary', key));
+      break;
+    case 'copy': {
+      const link = address(key);
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(link).then(() => { if (dialog.open) dialog.close(); notify('已复制示例地址。'); }, () => {});
+      }
+      break;
+    }
+    case 'artifact': {
+      const art = state.targets[key].artifact;
+      openDialog(`${formats[key]} 有效产物`, `<p>配置版本 v${art.revision} · 最近成功 ${art.time}</p><p class="row-meta">客户端当前可拉取的完整产物摘要。</p>`);
+      break;
+    }
+    case 'rotate':
+    case 'remove':
+      openDialog(`确认${action === 'rotate' ? '更换地址' : '移除格式'}`,
+        `<p>${formats[key]} 的旧地址将立即失效。</p>`,
+        btn('确认', 'confirm-' + action, 'primary', key));
+      break;
+    case 'confirm-rotate':
+    case 'confirm-remove':
+      dialog.close();
+      dispatch({ type: action.slice(8), key });
+      break;
+    case 'service':
+      setService(key);
+      break;
+    case 'toggle-port':
+      setService(state.service === 'blocked' ? 'running' : 'blocked');
+      break;
+    case 'settings': {
+      const choices = { ask: '每次询问', tray: '直接隐藏到托盘', stopped: '直接退出' };
+      openDialog('设置',
+        `<label class="field"><span>关闭窗口时</span><select id="close-preference">${Object.entries(choices).map(([v, l]) => `<option value="${v}"${state.closePreference === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`,
+        btn('保存设置', 'settings-save', 'primary'));
+      break;
+    }
+    case 'settings-save':
+      dialog.close();
+      dispatch({ type: 'preference', preference: byId('close-preference').value });
+      break;
+    case 'close-window':
+      if (state.service === 'stopped' || state.service === 'tray') { setService('running'); break; }
+      if (state.closePreference !== 'ask') { setService(state.closePreference); break; }
+      openDialog('关闭窗口',
+        '<p>隐藏到托盘后，本机订阅仍可刷新。退出后，本机订阅不可达。</p><label class="check"><input type="checkbox" id="remember">记住我的选择</label>',
+        btn('退出', 'close-apply', '', 'stopped') + btn('隐藏到托盘', 'close-apply', 'primary', 'tray'));
+      break;
+    case 'close-apply':
+      setService(key, byId('remember').checked ? key : 'ask');
+      break;
+  }
+}
+
+document.addEventListener('click', event => {
+  const protoBtn = event.target.closest('[data-proto]');
+  if (protoBtn) {
+    const idx = variantKeys.indexOf(variant);
+    const delta = protoBtn.dataset.proto === 'next' ? 1 : -1;
+    setVariant(variantKeys[(idx + delta + variantKeys.length) % variantKeys.length]);
+    return;
+  }
+  const control = event.target.closest('button');
+  if (!control || control.disabled) {
+    if (openPicker && !event.target.closest('.picker-wrap')) { openPicker = null; render(); }
+    return;
+  }
+  if (control.dataset.page) navigate(control.dataset.page);
+  else if (control.dataset.action) handle(control.dataset.action, control.dataset.key ?? '', control);
+});
+
+document.addEventListener('change', event => {
+  const field = event.target;
+  if (field.id === 'import-mode') { importDialog(field.value); byId('import-mode')?.focus(); }
+  if (field.id === 'proto-scenario') resetScenario(field.value);
+});
+
+document.addEventListener('keydown', event => {
+  if (dialog.open) return;
+  const tag = event.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
+  if (event.key === 'Escape' && openPicker) { openPicker = null; render(); return; }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    const idx = variantKeys.indexOf(variant);
+    const delta = event.key === 'ArrowRight' ? 1 : -1;
+    setVariant(variantKeys[(idx + delta + variantKeys.length) % variantKeys.length]);
+  }
+});
+
+render();
+</script>
+</body>
+</html>

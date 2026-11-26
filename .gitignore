@@ -1,0 +1,9 @@
+
+# local
+backend/.venv/
+backend/tmp/
+desktop/node_modules/
+desktop/dist/
+backend/.pytest_cache/
+**/__pycache__/
+*.pyc

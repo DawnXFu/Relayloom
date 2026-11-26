@@ -1,0 +1,62 @@
+{
+  "date": "2026-10-20",
+  "issue": "https://github.com/DawnXFu/proxy-converter-stack/issues/26",
+  "backend_full_suite": {
+    "passed": 258,
+    "warnings": 1,
+    "note": "Full suite before adding preview parity assertion and explicit rule download proxy"
+  },
+  "backend_final_targeted": {
+    "passed": 33,
+    "warnings": 1,
+    "scope": "test_geo_template.py + test_generation.py; includes preview parity and provider download proxy"
+  },
+  "frontend_typecheck": "passed",
+  "frontend_build": "passed",
+  "shipped_json_files": 6,
+  "electron_isolated_selfcheck": {
+    "passed": 276,
+    "failed": 0,
+    "report": "tmp/dns-redesign/electron-report-native.json"
+  },
+  "mihomo": {
+    "version": "v1.19.29",
+    "synthetic_configs_accepted": [
+      "geo-split",
+      "proxy-first",
+      "domain-only",
+      "loyalsoldier-domain"
+    ]
+  },
+  "fault_injection": {
+    "scope": "Synthetic UDP upstream failure verifies Mihomo resolver-pool redundancy, not production DoH or real proxy connectivity. Production fake-IP retained; test hostname explicitly filtered to require upstream query.",
+    "results": [
+      {
+        "case": "one_blackhole_two_healthy",
+        "passed": true,
+        "ms": 1.42
+      },
+      {
+        "case": "two_unavailable_one_healthy",
+        "passed": true,
+        "ms": 1.28
+      }
+    ]
+  },
+  "legacy_cleanup": {
+    "verified_archive": "tmp/dns-redesign/legacy-data-before-cleanup.zip",
+    "archive_sha256": "7a9463bab9d40a7a27dd53ba95aa480a9bae95b84b3665b714ef4f4364cc9e62",
+    "archived_files": 31570,
+    "remaining": "runtime/input/links.txt.example",
+    "backend_runtime_removed": true,
+    "appdata_mutated": false
+  },
+  "limits": [
+    "Existing saved policies were not silently overwritten.",
+    "No Gmail/OpenCode real-webpage acceptance.",
+    "Single proxy node remains a shared failure point.",
+    "Fault injection used controlled UDP upstreams, not real DoH outages.",
+    "Domain-only remote providers require first download; proxy-first requires none.",
+    "No new portable ZIP or formal software release was produced."
+  ]
+}

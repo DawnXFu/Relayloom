@@ -1,0 +1,22 @@
+{
+  "note": [
+    "Fixed expected check-id manifest for the *startup-failure* run.",
+    "This run is pointed at a data directory whose instance lock is held by another process, so",
+    "the backend cannot start. It is a short run with its own complete list: the workbench checks",
+    "cannot exist here (there is no backend), and none of them is conditional — the workbench and",
+    "restart manifests require their own full lists, this one requires this list, and a missing or",
+    "extra id in any of them fails that run."
+  ],
+  "renderer": [
+    "startup-failure-surface",
+    "startup-failure-retry-keeps-failure",
+    "startup-failure-no-workbench-data"
+  ],
+  "main": [
+    "startup-failure-instance-locked",
+    "startup-failure-no-backend-child",
+    "startup-failure-log-file-written",
+    "logs-contain-no-secrets",
+    "check-manifest-complete"
+  ]
+}

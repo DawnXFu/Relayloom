@@ -1,0 +1,106 @@
+{
+  "command": "npm run selfcheck:owner",
+  "checks": [
+    {
+      "id": "snapshot:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "snapshot:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "parsing:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "parsing:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "compiling:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "compiling:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "validating:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "validating:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "rendering:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "rendering:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "staging:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "staging:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "committing:main-hard-kill-reclaims-owned-backend",
+      "status": "pass",
+      "detail": "Only Electron main was terminated; serving Python exited without a tree kill."
+    },
+    {
+      "id": "committing:recovery-interrupted-and-published",
+      "status": "pass",
+      "detail": "Restart reacquired data lock; interrupted task and diagnostics rendered; prior release and current manifest survived; no automatic submit; explicit resubmit succeeded; normal quit left no backend."
+    },
+    {
+      "id": "tray-failure-keeps-operable-window",
+      "status": "pass",
+      "detail": "Tray creation threw; warning rendered; real win.close() during generation kept window visible and refused shutdown; after cancellation reached terminal the app exited."
+    }
+  ],
+  "expected": [
+    "snapshot:main-hard-kill-reclaims-owned-backend",
+    "snapshot:recovery-interrupted-and-published",
+    "parsing:main-hard-kill-reclaims-owned-backend",
+    "parsing:recovery-interrupted-and-published",
+    "compiling:main-hard-kill-reclaims-owned-backend",
+    "compiling:recovery-interrupted-and-published",
+    "validating:main-hard-kill-reclaims-owned-backend",
+    "validating:recovery-interrupted-and-published",
+    "rendering:main-hard-kill-reclaims-owned-backend",
+    "rendering:recovery-interrupted-and-published",
+    "staging:main-hard-kill-reclaims-owned-backend",
+    "staging:recovery-interrupted-and-published",
+    "committing:main-hard-kill-reclaims-owned-backend",
+    "committing:recovery-interrupted-and-published",
+    "tray-failure-keeps-operable-window"
+  ],
+  "exit_code": 0,
+  "source": {
+    "commit": "399873a",
+    "dirty": true,
+    "worktree": "<worktree>"
+  },
+  "limitations": [
+    "Stage-boundary hard kills are covered; power loss during individual OS writes and the post-manifest/pre-task-state publication gap are not injected."
+  ]
+}

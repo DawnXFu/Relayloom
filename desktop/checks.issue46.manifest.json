@@ -1,0 +1,21 @@
+{
+  "note": [
+    "The sing-box acceptance run creates and saves a configuration through the workbench, selects only sing-box, verifies target success and the published singbox_json artifact, then saves that JSON through Electron's DownloadItem transport."
+  ],
+  "renderer": [
+    "issue46-config-saved-through-ui",
+    "issue46-singbox-selected-and-generated",
+    "issue46-electron-singbox-json-downloaded"
+  ],
+  "main": [
+    "main-scheme-path-normalization",
+    "run-dir-lock-reacquired",
+    "logs-contain-no-secrets",
+    "downloaditem-transport-telemetry",
+    "data-dirs-under-localappdata",
+    "no-legacy-runtime-references",
+    "shutdown-accepted-and-backend-exited",
+    "check-manifest-complete",
+    "single-instance-window-states"
+  ]
+}

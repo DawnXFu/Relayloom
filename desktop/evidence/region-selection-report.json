@@ -1,0 +1,63 @@
+{
+  "generated_at": "2026-11-18T13:08:31+00:00",
+  "kernel": {
+    "version": "Mihomo Meta v1.19.33 windows amd64 with go1.26.10 Wed Oct 21 16:40:00 UTC 2026",
+    "sha256": "0b4c7353057a78de8a09db445351aadec7d72a4f48adc7d99691f3c5ff74d3da"
+  },
+  "checks": [
+    {
+      "id": "ac2-filter-and-refresh",
+      "before": [
+        "[HK Airport] HK-fixed",
+        "[HK Airport] HK-omit`1-2",
+        "[HK Airport] 香港-备用"
+      ],
+      "after": [
+        "[HK Airport] HK-fixed",
+        "[HK Airport] HK-new",
+        "[HK Airport] HK-omit`1-2",
+        "[HK Airport] 香港-备用"
+      ]
+    },
+    {
+      "id": "ac4-offline-keeps-pin",
+      "now": "[HK Airport] HK-fixed",
+      "probe": {
+        "status": 502,
+        "node": null
+      }
+    },
+    {
+      "id": "ac4-delete-falls-back-to-own-auto",
+      "now": "AI-AUTO",
+      "first_probe": {
+        "status": 200,
+        "node": "fixed"
+      },
+      "probe": {
+        "status": 200,
+        "node": "backup"
+      },
+      "settle_seconds": 6.32
+    },
+    {
+      "id": "ac4-same-name-restores-pin",
+      "now": "[HK Airport] HK-fixed",
+      "probe": {
+        "status": 200,
+        "node": "fixed"
+      }
+    },
+    {
+      "id": "ac4-restart-with-provider-cache-and-pin",
+      "now": "[HK Airport] HK-fixed",
+      "probe": {
+        "status": 200,
+        "node": "fixed"
+      },
+      "subscription_status": 503,
+      "provider_cache_sha256": "9f933b12dce8135f0b2f8381d1e99f66a14205fb98ff760769783a84c745de9a"
+    }
+  ],
+  "generated_yaml_sha256": "9d3fce0bde9c0a33846270f7602759babd2d79295dec1e5b2597029e289f0b12"
+}

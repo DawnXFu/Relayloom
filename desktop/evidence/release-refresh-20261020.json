@@ -1,0 +1,44 @@
+{
+  "issue": 28,
+  "cause": "Downloads page only reread on entry/manual refresh; publication could finish while page remained open.",
+  "focused_regression": {
+    "command": "node desktop/scripts/check-release-refresh.mjs",
+    "before_fix": "FAIL current version stayed old after publication while page remained open",
+    "after_fix": "PASS",
+    "checks": [
+      "current mapping, badge and download advance without refresh",
+      "inactive polling stops",
+      "late responses ignored",
+      "offline data preserved",
+      "manual refresh recovers"
+    ]
+  },
+  "frozen_suite": {
+    "report": "desktop/evidence/release-refresh-frozen-20261020.json",
+    "status": "all checks passed",
+    "passed": 276,
+    "failed": 0
+  },
+  "package": {
+    "files_verified": 388,
+    "source_hashes_verified": 121,
+    "zip_crc": "passed",
+    "sha256": "dee31cf0ed5f5d5387e574532e2e803b245878b17e992ece7791a4f861dcd217"
+  },
+  "deployment": {
+    "program": "dist/portable/ProxyConverter/ProxyConverter.exe",
+    "main_pid": 33784,
+    "window_title": "Proxy Converter",
+    "backend_ready": true,
+    "data_retained": true,
+    "published_batches": 1,
+    "manifest_revision": 3,
+    "latest_batch_devices": 5,
+    "state_last_write_utc": "2026-10-20T10:33:01.784207+00:00",
+    "data_check_scope": "Published batch count, manifest revision and latest batch device count match the pre-replacement read. Startup rewrote state.json; byte-for-byte identity is not claimed."
+  },
+  "limits": [
+    "DOM/bridge validation, not OS input injection",
+    "No clean-machine acceptance or real proxy connectivity inferred"
+  ]
+}

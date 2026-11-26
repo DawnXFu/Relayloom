@@ -1,0 +1,34 @@
+{
+  "issue": 44,
+  "recorded_at": "2026-11-23",
+  "nodes_only_export": {
+    "target": "node_links",
+    "format": "one VLESS share URI per line",
+    "task_id": "g8601d4cd94bdce2e",
+    "version_id": "vf8762e5ae03c17e1",
+    "source_fetch_status": "fresh",
+    "snapshot_time": "2026-11-22T18:32:27.909106Z",
+    "vless_node_count": 1,
+    "artifact_bytes": 208,
+    "artifact_path": "tmp/issue44/nodes.txt",
+    "fixture_note": "The imported endpoint and credentials are synthetic test values under the reserved .invalid domain; connectivity was not tested."
+  },
+  "clients": [
+    {
+      "name": "v2rayN",
+      "version": "7.25.6 x64",
+      "package": "official Windows x64 archive; detached signature verified Good Signature from 2dust",
+      "result": "success",
+      "method": "Pasted the generated VLESS URI into the running client with Ctrl+V.",
+      "visible_imported_servers": 1,
+      "evidence_image": "desktop/evidence/issue44-v2rayN-import.png"
+    },
+    {
+      "name": "v2rayNG",
+      "version": "2.3.15 x86_64",
+      "package": "staged APK",
+      "result": "not_performed",
+      "blocker": "No adb executable, Android SDK, or emulator/device UI host was available in the environment. Installing an Android SDK/runtime would require setup and license acceptance; no APK inspection or generic parser result is claimed as a GUI import."
+    }
+  ]
+}

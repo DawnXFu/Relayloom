@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V04 发布流程走查</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.55 'Microsoft YaHei', system-ui, sans-serif; color: #172529; background: #f4f6f5; --accent: #086753; --line: #d8e1dd; }
+  * { box-sizing: border-box; }
+  body { max-width: 1060px; margin: auto; padding: 32px 20px; }
+  h1 { font-size: 2rem; margin: 0; }
+  h2 { font-size: 1.16rem; margin: 0 0 12px; }
+  header p { margin: 8px 0; color: #47565c; }
+  section { margin: 18px 0; padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: white; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { padding: 6px 12px; font: inherit; color: inherit; background: white; border: 1px solid #aebdb7; border-radius: 6px; cursor: pointer; }
+  button[aria-pressed=true], button.primary { color: white; background: var(--accent); border-color: var(--accent); }
+  button:disabled { opacity: .48; cursor: default; }
+  button:focus-visible { outline: 3px solid #137bb0; outline-offset: 2px; }
+  dl { display: grid; grid-template-columns: 150px 1fr; margin: 0 0 10px; gap: 4px 10px; }
+  dt { color: #45545a; } dd { margin: 0; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th, td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #ecf3f0; }
+  #message { border-left: 3px solid var(--accent); padding-left: 9px; margin-bottom: 0; }
+  #steps { margin: 0 0 12px; padding-left: 2ch; }
+  @media (max-width: 550px) { dl { grid-template-columns: 106px 1fr; } th, td { min-width: 105px; } }
+</style>
+<body>
+<header>
+  <h1>V04 发布流程走查</h1>
+  <p>这里用合成数据模拟工作台。试试看，保存策略之后，能否看出客户端何时能取到新配置，以及失败后该去哪修复？</p>
+</header>
+<main>
+  <section aria-labelledby="state-title">
+    <h2 id="state-title">当前工作区</h2>
+    <dl><dt>代理来源</dt><dd id="sources"></dd><dt>策略编辑</dt><dd id="policy"></dd><dt>订阅服务</dt><dd id="service"></dd></dl>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">发布格式</th><th scope="col">最近尝试</th><th scope="col">当前交付</th><th scope="col">订阅地址</th></tr></thead>
+      <tbody id="targets"></tbody>
+    </table></div>
+    <p id="message" role="status"></p>
+  </section>
+  <section aria-labelledby="guide-title">
+    <h2 id="guide-title">按场景走查</h2>
+    <div id="scenarios" class="buttons" role="group" aria-label="走查场景"></div>
+    <p id="description"></p>
+    <ol id="steps"></ol>
+    <div class="buttons"><button id="next" class="primary"></button><button id="reset">从头开始</button></div>
+  </section>
+  <section aria-labelledby="actions-title"><h2 id="actions-title">自由试操作</h2><div class="buttons" id="actions"></div></section>
+</main>
+<script>
+const formats = ['Mihomo YAML', 'sing-box JSON'];
+const imports = { url: '机场 A（HTTPS）', file: '机场 B（YAML 文件）', link: '自建节点（链接）' };
+const actions = {
+  url: '导入机场 A', file: '导入机场 B', link: '导入自建节点',
+  policy: '组合代理组与规则，保存策略', yaml: '添加 Mihomo', json: '添加 sing-box',
+  commit: '生成、校验并提交', edit: '保存规则调整', fail: '模拟 sing-box 校验失败',
+  fix: '修复规则并保存', latest: '客户端在原地址刷新', tray: '关闭窗口并隐藏到托盘',
+  exit: '退出工作台', reopen: '重新打开工作台', damage: '模拟 JSON 产物损坏',
+  recover: '恢复并验证 JSON 产物', port: '模拟原端口被占用', release: '释放端口并重试',
+  rotate: '确认更换 JSON 地址'
+};
+
+function initial() {
+  return { sources: [], revision: 0, clock: 0, service: '可访问',
+    targets: [null, null], message: '导入样例来源，或选择下方的一个场景。' };
+}
+
+function finished(state) {
+  return initialSteps.reduce(apply, state);
+}
+
+function apply(previous, action) {
+  const state = structuredClone(previous);
+  const json = state.targets[1];
+  const pending = state.targets.filter(target => target?.attempt === '正在生成');
+  switch (action) {
+    case 'url': case 'file': case 'link':
+      if (!state.sources.includes(action)) state.sources.push(action);
+      state.message = {
+        url: '预览确认：机场 A 的分组和规则已忽略。',
+        file: '预览确认：机场 B 的 AnyTLS 节点无法导入。与机场 A 同名的节点按来源显示。',
+        link: '预览确认：已保存自建节点。'
+      }[action];
+      break;
+    case 'policy':
+      if (state.sources.length < 3 || state.revision) return { ...state, message: '先导入三个样例来源，再创建策略。' };
+      state.revision = 1;
+      state.message = '已保存 AI、视频、广告、本地网段的匹配顺序及默认出口。';
+      break;
+    case 'yaml': case 'json': {
+      if (!state.revision) return { ...state, message: '请先保存策略。' };
+      const index = action === 'yaml' ? 0 : 1;
+      state.targets[index] ??= { attempt: '正在生成', artifact: null, address: 1, damaged: false };
+      state.message = `${formats[index]} 已列入发布；成功生成后可以取到配置。`;
+      break;
+    }
+    case 'edit': case 'fix':
+      if (!state.revision) return { ...state, message: '请先创建策略。' };
+      state.revision++;
+      for (const target of state.targets.filter(Boolean)) target.attempt = '正在生成';
+      state.message = '策略已保存。正在生成的目标继续提供已有的有效配置。';
+      break;
+    case 'commit': case 'fail':
+      if (action === 'fail' && json?.attempt !== '正在生成') return { ...state, message: '先添加 sing-box 或保存编辑，触发生成。' };
+      if (!pending.length) return { ...state, message: '当前没有待生成目标。' };
+      for (const target of pending) {
+        if (action === 'fail' && target === json) {
+          target.attempt = '校验失败';
+          continue;
+        }
+        target.attempt = '发布成功';
+        target.damaged = false;
+        target.artifact = { revision: state.revision, published: ++state.clock };
+      }
+      state.message = action === 'fail'
+        ? 'sing-box › AI 规则集：测试规则未通过校验。请打开规则检查，修复后保存。'
+        : '各成功目标已提交完整配置，原地址可刷新。';
+      break;
+    case 'latest':
+      state.message = state.targets.map((target, index) => `${formats[index]}：${delivery(state, target)}`).join('；');
+      break;
+    case 'tray': case 'exit': case 'reopen': case 'port': case 'release':
+      state.service = { tray: '托盘运行', exit: '已退出', reopen: '可访问', port: '原端口被占用', release: '可访问' }[action];
+      state.message = {
+        tray: '隐藏到托盘，客户端仍可在原地址刷新。',
+        exit: '已退出，本机订阅不可达；客户端可能继续使用已下载的配置。',
+        reopen: '工作台已打开，沿用现有订阅地址。',
+        port: '原端口被占用，仍可打开工作台处理问题。',
+        release: '原端口已恢复，在原地址重试。'
+      }[action];
+      break;
+    case 'damage': case 'recover':
+      if (!json?.artifact) return { ...state, message: '先成功发布 sing-box JSON。' };
+      json.damaged = action === 'damage';
+      state.message = json.damaged ? 'sing-box 产物无法验证，交付暂停。请恢复数据并校验。' : 'sing-box 产物验证通过，原地址恢复。';
+      break;
+    case 'rotate':
+      if (!json?.artifact) return { ...state, message: '先成功发布 sing-box JSON。' };
+      json.address++;
+      state.message = 'JSON 旧地址立即失效。此操作不可撤销，请在客户端改用新地址。';
+      break;
+  }
+  return state;
+}
+
+function delivery(state, target) {
+  if (!target?.artifact) return '未发布';
+  if (target.damaged) return '交付暂停';
+  if (state.service === '已退出' || state.service === '原端口被占用') return '订阅不可达';
+  const { revision, published } = target.artifact;
+  return `提供配置 ${revision}（最近成功：第 ${published} 次提交）`;
+}
+
+const initialSteps = ['url', 'file', 'link', 'policy', 'yaml', 'commit', 'json', 'commit', 'latest'];
+const scenarios = [
+  { name: '首次发布', about: '从空工作区开始。先发布 YAML，再添加 JSON，观察两种地址和各自的交付状态。', start: initial, steps: initialSteps },
+  { name: '单格式更新失败', about: '两个格式已有有效产物。保存后模拟 JSON 校验失败，刷新一次，再修复。', start: () => finished(initial()), steps: ['edit', 'fail', 'latest', 'fix', 'commit', 'latest'] },
+  { name: '首发失败', about: '策略已保存，JSON 还没有成功发布。观察失败时能否取得配置。', start: () => initialSteps.slice(0, 4).reduce(apply, initial()), steps: ['json', 'fail', 'latest', 'fix', 'commit', 'latest'] },
+  { name: '关闭窗口', about: '先隐藏到托盘，再退出。分别观察客户端能否刷新。', start: () => finished(initial()), steps: ['tray', 'latest', 'exit', 'latest', 'reopen', 'latest'] },
+  { name: '损坏与端口恢复', about: '先模拟 JSON 文件损坏，再模拟订阅端口冲突，对比影响范围。', start: () => finished(initial()), steps: ['damage', 'latest', 'recover', 'port', 'latest', 'release', 'latest', 'rotate'] }
+];
+</script>
+<script>
+const byId = id => document.getElementById(id);
+const makeButton = (label, callback) => {
+  const button = document.createElement('button');
+  button.textContent = label;
+  button.onclick = callback;
+  return button;
+};
+let selected = 0;
+let position = 0;
+let state = initial();
+const tabs = scenarios.map((scenario, index) => makeButton(scenario.name, () => start(index)));
+byId('scenarios').append(...tabs);
+byId('actions').append(...Object.entries(actions).map(([action, label]) => makeButton(label, () => {
+  state = apply(state, action);
+  position = null;
+  render();
+})));
+byId('reset').onclick = () => start(selected);
+byId('next').onclick = () => {
+  state = apply(state, scenarios[selected].steps[position]);
+  position++;
+  render();
+};
+
+function start(index) {
+  selected = index;
+  position = 0;
+  state = scenarios[index].start();
+  render();
+}
+
+function render() {
+  byId('sources').textContent = state.sources.map(key => imports[key]).join('、') || '尚未导入';
+  byId('policy').textContent = state.revision ? `已保存 · 编辑版本 ${state.revision}` : '尚未创建';
+  byId('service').textContent = state.service;
+  byId('message').textContent = state.message;
+  byId('targets').replaceChildren(...formats.map((format, index) => {
+    const target = state.targets[index];
+    const row = document.createElement('tr');
+    const label = document.createElement('th');
+    label.scope = 'row';
+    label.textContent = format;
+    row.append(label);
+    for (const text of [target?.attempt ?? '未添加', delivery(state, target), target?.artifact ? `示例地址 ${index + 1}-${target.address}` : '待首次发布']) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      row.append(cell);
+    }
+    return row;
+  }));
+  tabs.forEach((tab, index) => tab.setAttribute('aria-pressed', String(index === selected)));
+  const scenario = scenarios[selected];
+  byId('description').textContent = scenario.about;
+  byId('steps').replaceChildren(...scenario.steps.map((action, index) => {
+    const item = document.createElement('li');
+    item.textContent = actions[action];
+    if (index === position) {
+      item.style.fontWeight = 'bold';
+      item.setAttribute('aria-current', 'step');
+    }
+    return item;
+  }));
+  const next = byId('next');
+  next.textContent = position === null ? '从头开始可恢复走查' : actions[scenario.steps[position]] ?? '场景已走完';
+  next.disabled = position === null || position === scenario.steps.length;
+}
+
+render();
+</script>
+</body>
+</html>

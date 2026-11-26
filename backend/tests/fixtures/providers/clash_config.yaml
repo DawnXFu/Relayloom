@@ -1,0 +1,26 @@
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: info
+proxies:
+  - name: CLASH-SG-01
+    type: vmess
+    server: sg.clash.example.invalid
+    port: 443
+    uuid: 11111111-2222-3333-4444-555555555555
+    alterId: 0
+    cipher: auto
+    tls: true
+  - name: CLASH-DE-01
+    type: trojan
+    server: de.clash.example.invalid
+    port: 8443
+    password: fixture-password-not-real
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - CLASH-SG-01
+      - CLASH-DE-01
+rules:
+  - MATCH,PROXY

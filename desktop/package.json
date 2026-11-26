@@ -1,0 +1,40 @@
+{
+  "name": "proxy-converter-desktop",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Proxy Converter desktop app (Electron + Vite + React over the local FastAPI backend)",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "start": "electron .",
+    "selfcheck": "node scripts/selfcheck.mjs",
+    "selfcheck:issue40": "node scripts/selfcheck.mjs --issue40",
+    "selfcheck:issue43": "node scripts/selfcheck.mjs --issue43",
+    "selfcheck:issue46": "node scripts/selfcheck.mjs --issue46",
+    "selfcheck:version-mismatch": "node scripts/selfcheck.mjs --version-mismatch",
+    "contract:gen": "openapi-typescript ../contracts/openapi.yaml -o src/api/generated/openapi-types.ts",
+    "contract:check": "npm run contract:gen && git diff --exit-code -- src/api/generated/openapi-types.ts",
+    "selfcheck:owner": "node scripts/selfcheck-owner.mjs",
+    "package:dev": "uv run --project ../backend --frozen --with pyinstaller==6.22.3 python scripts/build-portable.py --development"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "antd": "^6.6.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^44.9.0",
+    "openapi-typescript": "^7.13.0",
+    "resedit": "^3.1.1",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.4"
+  }
+}

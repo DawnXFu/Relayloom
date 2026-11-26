@@ -1,0 +1,843 @@
+{
+  "version": "geo-split-mihomo-v5",
+  "groups": [
+    {
+      "name": "PROXY",
+      "type": "select",
+      "members": [
+        "AUTO",
+        "source_nodes"
+      ],
+      "default_member": "AUTO"
+    },
+    {
+      "name": "AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    },
+    {
+      "name": "AI",
+      "type": "select",
+      "members": [
+        "AI-AUTO",
+        "source_nodes"
+      ],
+      "default_member": "AI-AUTO"
+    },
+    {
+      "name": "AI-AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    },
+    {
+      "name": "STREAMING",
+      "type": "select",
+      "members": [
+        "STREAMING-AUTO",
+        "source_nodes"
+      ],
+      "default_member": "STREAMING-AUTO"
+    },
+    {
+      "name": "STREAMING-AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    },
+    {
+      "name": "SOCIAL",
+      "type": "select",
+      "members": [
+        "SOCIAL-AUTO",
+        "source_nodes"
+      ],
+      "default_member": "SOCIAL-AUTO"
+    },
+    {
+      "name": "SOCIAL-AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    },
+    {
+      "name": "DEV",
+      "type": "select",
+      "members": [
+        "DEV-AUTO",
+        "source_nodes"
+      ],
+      "default_member": "DEV-AUTO"
+    },
+    {
+      "name": "DEV-AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    },
+    {
+      "name": "GAME",
+      "type": "select",
+      "members": [
+        "GAME-AUTO",
+        "source_nodes"
+      ],
+      "default_member": "GAME-AUTO"
+    },
+    {
+      "name": "GAME-AUTO",
+      "type": "url_test",
+      "members": [
+        "source_nodes"
+      ],
+      "test_url": "https://www.gstatic.com/generate_204",
+      "interval_seconds": 300
+    }
+  ],
+  "ordered_rules": [
+    {
+      "type": "domain",
+      "value": "localhost",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "lan",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "local",
+      "target": "DIRECT"
+    },
+    {
+      "type": "ip_cidr",
+      "value": "127.0.0.0/8",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "10.0.0.0/8",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "172.16.0.0/12",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "192.168.0.0/16",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "169.254.0.0/16",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "100.64.0.0/10",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "::1/128",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "fc00::/7",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "fe80::/10",
+      "target": "DIRECT",
+      "no_resolve": true
+    },
+    {
+      "type": "domain_suffix",
+      "value": "deepseek.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "doubao.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "doubao.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "kimi.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "qianwen.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "tongyi.aliyun.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "yuanbao.tencent.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "hunyuan.tencent.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "yiyan.baidu.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "chatglm.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "bigmodel.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "xinghuo.xfyun.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "ying.baichuan-ai.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "ai.360.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "coze.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "metaso.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "bot.n.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "hailuoai.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "vidu.cn",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "klingai.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "klingai.kuaishou.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "jimeng.jianying.com",
+      "target": "DIRECT"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "chatgpt.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "openai.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "oaistatic.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "oaiusercontent.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "claude.ai",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "anthropic.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "grok.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "x.ai",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "gemini.google.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "aistudio.google.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "generativelanguage.googleapis.com",
+      "target": "AI"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "netflix.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "nflxvideo.net",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "youtube.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "youtu.be",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "googlevideo.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "ytimg.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "spotify.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "scdn.co",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "disneyplus.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "hulu.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "twitch.tv",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "primevideo.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "hbomax.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "crunchyroll.com",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "abema.tv",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "nicovideo.jp",
+      "target": "STREAMING"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "twitter.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "x.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "facebook.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "instagram.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "cdninstagram.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "whatsapp.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "whatsapp.net",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "telegram.org",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "t.me",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "telegram.me",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "discord.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "discord.gg",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "reddit.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "redd.it",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "linkedin.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "threads.net",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "snapchat.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "pinterest.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "tumblr.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "tiktok.com",
+      "target": "SOCIAL"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "github.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "githubusercontent.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "githubassets.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "github.io",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "npmjs.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "npmjs.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "pypi.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "pythonhosted.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "docker.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "docker.io",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "gitlab.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "bitbucket.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "stackoverflow.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "stackexchange.com",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "crates.io",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "rust-lang.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "golang.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "go.dev",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "nuget.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "rubygems.org",
+      "target": "DEV"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "epicgames.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "unrealengine.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "battle.net",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "blizzard.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "riotgames.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "leagueoflegends.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "ea.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "origin.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "ubisoft.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "uplay.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "playstation.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "playstation.net",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "xbox.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "xboxlive.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "nintendo.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "nintendo.net",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "rockstargames.com",
+      "target": "GAME"
+    },
+    {
+      "type": "domain_suffix",
+      "value": "take2games.com",
+      "target": "GAME"
+    },
+    {
+      "type": "ip_cidr",
+      "value": "0.0.0.0/8",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "192.0.2.0/24",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "198.51.100.0/24",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "203.0.113.0/24",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "224.0.0.0/4",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr",
+      "value": "240.0.0.0/4",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "100::/64",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "2001:db8::/32",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "ip_cidr6",
+      "value": "ff00::/8",
+      "target": "REJECT",
+      "no_resolve": true
+    },
+    {
+      "type": "rule_set",
+      "value": "foreign-domain",
+      "target": "PROXY"
+    },
+    {
+      "type": "rule_set",
+      "value": "cn-domain",
+      "target": "DIRECT"
+    },
+    {
+      "type": "rule_set",
+      "value": "cn-ip",
+      "target": "DIRECT"
+    },
+    {
+      "type": "geoip",
+      "value": "CN",
+      "target": "DIRECT"
+    },
+    {
+      "type": "geoip",
+      "value": "!CN",
+      "target": "PROXY"
+    },
+    {
+      "type": "match",
+      "target": "REJECT"
+    }
+  ],
+  "dns_intent": {
+    "default_resolvers": [
+      "https://1.1.1.1/dns-query",
+      "https://8.8.8.8/dns-query",
+      "https://9.9.9.9/dns-query"
+    ],
+    "private_domains": [
+      "localhost",
+      "*.lan",
+      "*.local",
+      "localhost.ptlogin2.qq.com",
+      "dns.msftncsi.com",
+      "www.msftncsi.com",
+      "time.*.com"
+    ],
+    "proxy_resolution": "client_supported_proxy",
+    "ipv6": true
+  },
+  "rule_sources": [
+    {
+      "id": "foreign-domain",
+      "behavior": "domain",
+      "mihomo_url": "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/proxy.txt",
+      "update_seconds": 86400,
+      "source_ref": "loyalsoldier/clash-rules/proxy"
+    },
+    {
+      "id": "cn-domain",
+      "behavior": "domain",
+      "mihomo_url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.yaml",
+      "update_seconds": 86400,
+      "source_ref": "metacubex/geosite/cn"
+    },
+    {
+      "id": "cn-ip",
+      "behavior": "ipcidr",
+      "mihomo_url": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.yaml",
+      "update_seconds": 86400,
+      "source_ref": "metacubex/geoip/cn"
+    }
+  ]
+}
