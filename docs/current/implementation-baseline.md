@@ -143,6 +143,6 @@ backend/.venv/Scripts/python.exe desktop/scripts/kernel-handshake/run.py
 
 ## 文档与决策维护
 
-当前实现以本 README、[桌面说明](../../desktop/README.md)、[后端说明](../../backend/README.md) 为入口。规格与任务正文/状态以 [#14](https://github.com/DawnXFu/relayloom/issues/14) 和 [任务索引](../../docs/implementation/README.md) 为准。docs/design/ 与早期 review 材料保留日期和历史状态，不作为当前运行入口。
+当前实现以本 README、[桌面说明](../../desktop/README.md)、[后端说明](../../backend/README.md) 为入口。规格与任务正文/状态以 [#14](https://github.com/DawnXFu/relayloom/issues/14) 和 [任务索引](../../docs/implementation/PLAN.md) 为准。docs/design/ 与早期 review 材料保留日期和历史状态，不作为当前运行入口。
 
 README 记录当前是什么；commit 正文按需说明背景、选择及原因、影响和验证；软件 Release 汇总用户可见变化、取舍、兼容/迁移、验证与限制，并链接相关 commit/Issue。模块边界、关键流程或运行入口改变时同步更新本 README。不新增独立 ADR、Wiki 或重复规格正文。

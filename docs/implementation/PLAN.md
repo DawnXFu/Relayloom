@@ -2,7 +2,7 @@
 
 更新于 2026-11-26 · 基线见[决策 0010](../decisions/0010-new-project-baseline.md)，阶段见[状态](../governance/STATUS.md)
 
-本文件取代旧仓库的 MVP 阶段计划书。已完成项只作基线，不再重复勾选；未完成项按依赖排列，完成后在本文件补证据链接。
+本文件是本项目的唯一实施计划。已完成项只作基线，不再重复勾选；未完成项按依赖排列，完成后在本文件补证据链接。需求见 [PRD](../product/PRD.md)，首版范围见 [MVP](../product/MVP.md)。
 
 ## 已完成
 
@@ -11,7 +11,7 @@
 | 数据层与启动安全 | 状态事务、实例锁、密钥盒、[启动预检](../design/startup-preflight.md) | `backend/tests/test_i01_preflight.py` |
 | 对象与引用派生 | `core/references.py`：对象、引用、反向查找、悬空引用 | `backend/tests/test_i01_references.py` |
 | 删除保护 | 被配置引用的来源、被配置或版本引用的策略修订拒绝删除（409） | 同上；契约 `contracts/openapi.yaml` |
-| 旧格式迁移剥离 | 迁移模块、副本清单与相关测试移除；schema 1 拒绝并保持原样 | [0010](../decisions/0010-new-project-baseline.md) |
+| 旧产品内容剥离 | 迁移模块、副本清单、旧构建证据与旧自检脚本移除；状态只认一种格式 | [0010](../decisions/0010-new-project-baseline.md)、[0011](../decisions/0011-rename-everything-to-relayloom.md) |
 
 ## 待办
 

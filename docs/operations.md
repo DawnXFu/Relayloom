@@ -1,5 +1,5 @@
-# 历史操作资料
+# 运行与操作
 
-2026-10-17：旧网页/CLI/Sub-Store 已退出当前产品。当前运行见 [根 README](../README.md) 和 [桌面说明](../desktop/README.md)。
+开发环境、启动命令与检查项见[桌面 README](../desktop/README.md)与[后端 README](../backend/README.md)。产品运行形态与边界见 [PRD](product/PRD.md) 第 1 节。
 
-原始说明保存在 Git：`git show dcf16ed:docs/operations.md`。此处不再提供可误认为当前入口的旧启动命令。真实旧数据没有随源码清退删除或迁移。
+生产运行方式尚未确定（平台、安装包与发布流程见[计划书](implementation/PLAN.md)与[状态](governance/STATUS.md)）；在确定前不提供可被误认为正式发布的运行说明。

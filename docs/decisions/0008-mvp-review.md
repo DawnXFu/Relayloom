@@ -4,7 +4,7 @@
 
 1. 首批优先验证 Windows 工作台、Clash Verge Rev、Hiddify，单列上游 sing-box。保留 URL、文件、节点链接三种入口。格式优先 Clash YAML、sing-box JSON、URI 列表和 Base64 封装，协议优先 VLESS、Hysteria 2、AnyTLS。正式支持范围以逐版本、逐参数实测为准。
 2. 正常更新和重启沿用原地址，可为单个格式换地址，旧地址立即失效。删除整份发布撤销全部所属地址，重新发布分配新地址。重启还原策略、引用及最近有效文件，首次生成失败显示未发布。
-3. 批准[终审补充条款](../research/compat-20261125/README.md)及[节点更新决定](0003-subscription-update.md)对应的验收场景。通过判定以实际可观察的行为为依据。
+3. 批准[终审补充条款（旧仓库归档）及[节点更新决定](0003-subscription-update.md)对应的验收场景。通过判定以实际可观察的行为为依据。
 
 ## 真实客户端验收（用户执行，待测）
 
