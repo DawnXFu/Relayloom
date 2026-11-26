@@ -19,9 +19,10 @@
 
 ## 当前回归基线
 
-- 后端：`backend/.venv/Scripts/python.exe -m pytest backend/tests -q`，结果见最近一次运行记录。
-- 桌面：`npm --prefix desktop run typecheck`。
+- 后端：`cd backend && .venv/Scripts/python.exe -m pytest tests -q` → **394 passed, 2 skipped**（2026-11-26，迁移与副本测试移除后）。
+- 桌面：`npm --prefix desktop run typecheck` → 退出码 0（2026-11-26）。
 - 契约：`backend/tests/test_contract.py` 校验 `contracts/openapi.yaml` 与实现一致。
+- 遗留警告：Starlette 测试客户端引用 `anyio.abc.BlockingPortal` 弃用别名，属上游问题。
 
 ## 下一步
 
