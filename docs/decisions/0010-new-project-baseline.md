@@ -1,6 +1,6 @@
 # 决策 0010：另立新仓库作为产品基线
 
-日期：2026-11-26 · 状态：已确认（用户指示新建项目并按产品命名）
+日期：2026-11-26 · 状态：已确认（用户指示新建项目，按产品名 Relayloom 命名）
 
 ## 背景
 
@@ -8,7 +8,7 @@
 
 ## 决定
 
-1. 本项目在 `E:\Users\dawnxfu\01_Projects\20_Tools\2026-11-26_Proxy-Converter-Stack` 独立建立，旧仓库保持只读归档，仅作追溯。
+1. 本项目在 `E:\Users\dawnxfu\01_Projects\20_Tools\2026-11-26_Relayloom` 独立建立，旧仓库保持只读归档，仅作追溯。
 2. 继承的对象是**代码与仍然成立的文档**，不是旧仓库的需求、计划与验收：`backend/src`、`desktop`、`contracts`、产品与治理文档、决策 0001–0009。
 3. 放弃旧格式迁移路径：删除 `storage/legacy_migration.py`、`storage/copy_manifest.py`、迁移与副本测试，以及 `Workspace` 的 `before_state_load`/`initial_state` 钩子。`state.json` 只接受 schema 2，遇到其它 schema 直接拒绝且不改动文件（`StateSchemaUnsupported`）。
 4. I01 的剩余范围随之收窄为：启动预检（拒绝不安全目录）、对象/引用派生、删除保护。迁移中断恢复与全量迁移校验不再作为交付项。

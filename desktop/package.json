@@ -2,7 +2,7 @@
   "name": "proxy-converter-desktop",
   "private": true,
   "version": "0.2.0",
-  "description": "Proxy Converter desktop app (Electron + Vite + React over the local FastAPI backend)",
+  "description": "Relayloom desktop app (Electron + Vite + React over the local FastAPI backend)",
   "main": "electron/main.cjs",
   "scripts": {
     "build": "vite build",

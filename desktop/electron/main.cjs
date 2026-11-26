@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Electron main process for the Proxy Converter desktop app.
+ * Electron main process for the Relayloom desktop app.
  *
  * What this file is: the product's main process. It starts the bundled backend
  * on loopback (port 0), verifies the instance identity handshake before any
@@ -2103,7 +2103,7 @@ let backendSpawnCount = 0;
 
 /** The one user-visible message for a data directory that is already in use. */
 const INSTANCE_LOCKED_MESSAGE =
-  '另一个实例正在使用数据目录：请先退出正在运行的 Proxy Converter（或结束占用该数据目录的进程），然后重试。';
+  '另一个实例正在使用数据目录：请先退出正在运行的 Relayloom（或结束占用该数据目录的进程），然后重试。';
 
 function failBackend(code, message) {
   readyFailure = { code, message };
@@ -2739,7 +2739,7 @@ function createWindow() {
     height: 860,
     show: true,
     backgroundColor: '#f7f8fa',
-    title: 'Proxy Converter',
+    title: 'Relayloom',
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: '#687182', height: 52 },
     webPreferences: {
@@ -2864,7 +2864,7 @@ function createTray() {
   try {
     if (EXPERIMENT && process.env.PC_EXPERIMENT_TRAY_FAIL === '1') throw new Error('Synthetic tray creation failure');
     tray = new Tray(ASSET_TRAY);
-    tray.setToolTip('Proxy Converter');
+    tray.setToolTip('Relayloom');
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '打开工作台', click: () => showWindow() },

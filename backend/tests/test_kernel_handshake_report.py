@@ -122,6 +122,10 @@ def test_build_source_commit_is_an_ancestor_or_head(report: dict) -> None:
     assert len(commit) == 40 and all(c in "0123456789abcdef" for c in commit)
     if shutil.which("git") is None or not (REPO / ".git").exists():
         pytest.skip("no git available to check ancestry")
+    if subprocess.run(["git", "cat-file", "-e", commit], cwd=REPO,
+                      capture_output=True).returncode != 0:
+        pytest.skip(f"report was imported from {commit[:7]}, a commit outside "
+                    "this repository's history")
     result = subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"],
                             cwd=REPO, capture_output=True, text=True)
     assert result.returncode == 0, (

@@ -78,7 +78,7 @@ function Logo() {
       >
         <RadarChartOutlined />
       </span>
-      <span style={{ fontSize: 13, fontWeight: 650, letterSpacing: '-0.4px' }}>Proxy Converter</span>
+      <span style={{ fontSize: 13, fontWeight: 650, letterSpacing: '-0.4px' }}>Relayloom</span>
     </button>
   );
 }
