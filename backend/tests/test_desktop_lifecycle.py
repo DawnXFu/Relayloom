@@ -2,7 +2,7 @@
 
 Covers the *proposal-grade* additions the experiment needs:
 
-- an additive, default-off runtime bearer token (``PC_RUNTIME_TOKEN``) that
+- an additive, default-off runtime bearer token (``RL_RUNTIME_TOKEN``) that
   gates every ``/api/v1/*`` request except ``/api/v1/health`` and every
   ``/desktop/v1/*`` request; empty/whitespace tokens count as *unset* and the
   comparison is constant-time over bytes (a non-ASCII header is a clean 401);
@@ -45,10 +45,10 @@ from conftest import (
 from fastapi.testclient import TestClient
 from test_placeholders import assert_error
 
-from proxy_converter.application.exit_gate import ExitGate
-from proxy_converter.shared.errors import ApiError, ErrorCode
-from proxy_converter.web.app import create_app
-from proxy_converter.web.settings import Settings
+from relayloom.application.exit_gate import ExitGate
+from relayloom.shared.errors import ApiError, ErrorCode
+from relayloom.web.app import create_app
+from relayloom.web.settings import Settings
 
 TOKEN = "pc-runtime-token-synthetic-0001"
 OTHER_TOKEN = "pc-runtime-token-synthetic-0002"
@@ -557,7 +557,7 @@ def test_settings_treats_blank_tokens_as_unset() -> None:
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t \n"])
 def test_blank_configured_token_unmounts_the_surface(secured, blank) -> None:
-    """B2: PC_RUNTIME_TOKEN="" used to count as configured and a bare
+    """B2: RL_RUNTIME_TOKEN="" used to count as configured and a bare
     ``Authorization: Bearer`` header opened the gate. Blank means *unset*."""
     client, app = secured(token=blank)
     assert app.state.desktop_surface_mounted is False
@@ -760,7 +760,7 @@ def test_thread_start_failure_frees_the_slot_and_reports_failed(
     csrf = login(client)
     device = seed_source(client, csrf)
 
-    import proxy_converter.application.generation as generation_module
+    import relayloom.application.generation as generation_module
 
     monkeypatch.setattr(
         generation_module,

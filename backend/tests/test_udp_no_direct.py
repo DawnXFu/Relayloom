@@ -1,8 +1,7 @@
 """#34: a UDP flow must never fall back to DIRECT.
 
 The kernel run that produces the numbers behind this guard lives in
-``desktop/scripts/kernel-handshake/check-udp-leak.py`` (evidence:
-``desktop/evidence/udp-leak.json``). This module is the static half: whatever the
+the archived kernel probe from the previous project. This module is the static half: whatever the
 artifact says about UDP, there is no rule, group member or group fallback that
 can hand a leaked datagram to DIRECT.
 

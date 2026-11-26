@@ -44,7 +44,7 @@ C-02 的第三方预置沿用 0009：旧随包快照与内置广告名单已移�
 
 ### sing-box 域名 DoH 引导差距
 
-已存档的隔离产物探针经现行 API 生成并下载配置，逐份核对 SHA-256。Mihomo `v1.19.33 -t` 退出 `0`。上游 sing-box `v1.14.2 check` 对工作台报生成成功的域名 DoH JSON 退出 `1`，报 `missing domain resolver for domain server address`。同策略经 API 重生成仅把 DoH 上游换成回环 IP，确认 JSON 只有 `dns` 段变化，`check` 退出 `0`。现行适配器写出域名 DoH 服务器、TLS 名称及路由级 `default_domain_resolver`，DNS 服务器本身仍缺引导解析。回环 IP 仅作静态检查对照；工作台原样 JSON 的固定版失败应成为 I05 阻断样例。 [产物实测与命令](../../research/compat-20261125/c02-rule-formats.md#工作台下载产物与固定版检查) · [适配器](../../../backend/src/proxy_converter/adapters/singbox.py#L384)
+已存档的隔离产物探针经现行 API 生成并下载配置，逐份核对 SHA-256。Mihomo `v1.19.33 -t` 退出 `0`。上游 sing-box `v1.14.2 check` 对工作台报生成成功的域名 DoH JSON 退出 `1`，报 `missing domain resolver for domain server address`。同策略经 API 重生成仅把 DoH 上游换成回环 IP，确认 JSON 只有 `dns` 段变化，`check` 退出 `0`。现行适配器写出域名 DoH 服务器、TLS 名称及路由级 `default_domain_resolver`，DNS 服务器本身仍缺引导解析。回环 IP 仅作静态检查对照；工作台原样 JSON 的固定版失败应成为 I05 阻断样例。 [产物实测与命令](../../research/compat-20261125/c02-rule-formats.md#工作台下载产物与固定版检查) · [适配器](../../../backend/src/relayloom/adapters/singbox.py#L384)
 
 候选修正验收应保留 DoH 主机名和 TLS 校验，验证独立、符合策略的引导路径可达且无依赖循环，用最终生成字节过 `check` 并实际启动请求；覆盖 NXDOMAIN、超时、代理节点域名与引导失败。发布层补测同一稳定 URL 的旧字节保持、首次失败未发布及另一目标独立成功。已有缺少规则 URL 的隔离证据来自历史版本下载。本轮初次复跑创建系统临时工作区时遇到 `WinError 5`。改在仓库内建立与正式数据隔离的临时目录，调用同一探针的生成与校验函数后，复现 `0 / 1 / 0`；API 下载摘要、缺规则 URL 的单目标隔离及历史 JSON 保留断言均通过。临时产物已清理。 [探针](../../research/compat-20261125/probe_rule_artifacts.py) · [I05～I07 任务卡](issues.md#i05-按目标编译并校验配置)
 

@@ -1,4 +1,4 @@
-# Proxy Converter Stack — MVP 交付规格
+# Relayloom — MVP 交付规格
 
 - 版本：v2.0
 - 依据：[PRD v2.0](PRD.md)、[0002 决策记录](../decisions/0002-product-v2-mvp.md)

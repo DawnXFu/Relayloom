@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from proxy_converter.storage import releases as release_fs
+from relayloom.storage import releases as release_fs
 
 from conftest import SYNTH_NODE_URI, h, hw
 from test_generation import (

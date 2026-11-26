@@ -18,8 +18,8 @@ from conftest import (
 )
 from test_placeholders import assert_error
 
-from proxy_converter.web.app import create_app
-from proxy_converter.web.settings import Settings
+from relayloom.web.app import create_app
+from relayloom.web.settings import Settings
 from fastapi.testclient import TestClient
 
 # ---------------------------------------------------------------------------
@@ -202,12 +202,12 @@ def test_build_plan_exposes_groups_rules_sources() -> None:
     """The compiled PublicPlan is what mihomo / Shadowrocket adapters will
     consume: groups keep order, source_nodes stays symbolic, rule_set rules
     carry source links, the final rule is match."""
-    from proxy_converter.core.policy import (
+    from relayloom.core.policy import (
         SOURCE_NODES,
         build_plan,
         validate_policy,
     )
-    from proxy_converter.core.policy_seed import default_policy_document
+    from relayloom.core.policy_seed import default_policy_document
 
     document = default_policy_document()
     report = validate_policy(document)
@@ -335,8 +335,8 @@ def test_url_test_group_requires_test_url(session) -> None:
 
 def test_url_test_health_check_fields_compile_to_plan() -> None:
     """tolerance / timeout / max_failed_times ride on the url_test group."""
-    from proxy_converter.core.policy import build_plan, validate_policy
-    from proxy_converter.core.policy_seed import default_policy_document
+    from relayloom.core.policy import build_plan, validate_policy
+    from relayloom.core.policy_seed import default_policy_document
 
     document = default_policy_document()
     auto = next(g for g in document["groups"] if g["name"] == "AUTO")

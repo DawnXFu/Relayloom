@@ -27,11 +27,11 @@ def build():
  staging=Path(tempfile.mkdtemp(prefix='pc-portable-'))
  version=json.loads((app/'package.json').read_text(encoding='utf-8'))['version']
  assert tomllib.loads((repo/'backend/pyproject.toml').read_text(encoding='utf-8'))['project']['version']==version, 'Product/backend versions differ'
- label=f'ProxyConverter-{version}'+(f'-dev-{commit[:7]}' if args.development else '')+'-win-x64'
+ label=f'Relayloom-{version}'+(f'-dev-{commit[:7]}' if args.development else '')+'-win-x64'
  package=staging/label; package.mkdir()
  # A synthetic old-runtime fixture lives inside this build's own staging.
  # Recursive repository packaging would leak it; allowlist assembly must not.
- sentinel=('PC_PACKAGE_GUARD_'+uuid.uuid4().hex).encode()
+ sentinel=('RL_PACKAGE_GUARD_'+uuid.uuid4().hex).encode()
  guards=[staging/'legacy-fixture/runtime/private.key',staging/'legacy-fixture/backend/runtime/state.json']
  for p in guards:p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(sentinel)
  guard_hashes={str(p):digest(p) for p in guards}
@@ -40,20 +40,20 @@ def build():
  run([node,app/'node_modules/typescript/bin/tsc','--noEmit'],app)
  run([node,app/'node_modules/vite/bin/vite.js','build'],app)
  frozen=staging/'frozen'
- run([sys.executable,'-m','PyInstaller','--noconfirm','--onedir','--console','--noupx','--name','proxy-converter-backend','--paths',repo/'backend/src','--distpath',frozen,'--workpath',staging/'pyinstaller-work','--specpath',staging,app/'backend/launch.py'],repo)
+ run([sys.executable,'-m','PyInstaller','--noconfirm','--onedir','--console','--noupx','--name','relayloom-backend','--paths',repo/'backend/src','--distpath',frozen,'--workpath',staging/'pyinstaller-work','--specpath',staging,app/'backend/launch.py'],repo)
  # Copy only dependency-produced runtime and explicit application resources.
  electron=app/'node_modules/electron/dist'
  if not (electron/'electron.exe').is_file(): raise SystemExit('Install the locked Electron binary first')
  for item in electron.iterdir():
   if item.name in {'resources','version'}: continue
-  destination=package/('ProxyConverter.exe' if item.name=='electron.exe' else item.name)
+  destination=package/('Relayloom.exe' if item.name=='electron.exe' else item.name)
   if item.is_dir(): shutil.copytree(item,destination)
   else: shutil.copy2(item,destination)
  # electron.exe keeps Electron's own version resource (ProductName=Electron,
  # FileVersion=44.10.0, OriginalFilename=electron.exe), so a renamed copy reads as
  # the old framework build in Windows Properties. Stamp the product identity in
  # before any manifest digest is taken.
- run([node,app/'scripts/stamp-exe-version.mjs','--exe',package/'ProxyConverter.exe','--product','Proxy Converter','--description','Proxy Converter Stack desktop workbench','--version',version,'--build-id',commit[:7]]+(['--development'] if args.development else []),repo)
+ run([node,app/'scripts/stamp-exe-version.mjs','--exe',package/'Relayloom.exe','--product','Relayloom','--description','Relayloom desktop workbench','--version',version,'--build-id',commit[:7]]+(['--development'] if args.development else []),repo)
 
  target=package/'resources/app'; target.mkdir(parents=True)
  for name in ['electron','dist']:
@@ -63,8 +63,8 @@ def build():
  # Test-only manifests are inert resources: normal launch exposes no probes.
  for name in ['checks.manifest.json','checks.restart.manifest.json','checks.startup.manifest.json']:
   shutil.copy2(app/name,target/name)
- (target/'package.json').write_text(json.dumps({'name':'proxy-converter-desktop','version':version,'main':'electron/main.cjs'},indent=2),encoding='utf-8')
- shutil.copytree(frozen/'proxy-converter-backend',target/'backend')
+ (target/'package.json').write_text(json.dumps({'name':'relayloom-desktop','version':version,'main':'electron/main.cjs'},indent=2),encoding='utf-8')
+ shutil.copytree(frozen/'relayloom-backend',target/'backend')
  (target/'contracts').mkdir(); shutil.copy2(repo/'contracts/openapi.yaml',target/'contracts/openapi.yaml')
  licenses=package/'licenses'; licenses.mkdir()
  dependencies=[]
@@ -80,7 +80,7 @@ def build():
  for dist in meta.distributions():
   name=dist.metadata['Name']; normalized=name.lower().replace('_','-')
   # The editable first-party project is not a third-party dependency notice.
-  if normalized=='proxy-converter-backend': continue
+  if normalized=='relayloom-backend': continue
   # Freezer hooks can embed build helpers (for example setuptools).
   # Include the entire installed build environment's notices conservatively,
   # including vendored notices, rather than omit their runtime imports.
@@ -127,9 +127,9 @@ def build():
  source_files={p.relative_to(repo).as_posix():digest(p) for base in [repo/'backend/src',app/'src',app/'electron',app/'backend',repo/'contracts'] for p in base.rglob('*') if p.is_file() and p.suffix in {'.py','.cjs','.yaml','.ts','.tsx','.css','.json','.html'}}
  source_files['desktop/assets/tray-32.png']=digest(app/'assets/tray-32.png')
  source_files.update({p.relative_to(repo).as_posix():digest(p) for p in [app/'package-lock.json',repo/'backend/uv.lock',app/'package.json',app/'vite.config.mts',app/'index.html',app/'tsconfig.json',app/'scripts/build-portable.py',app/'scripts/stamp-exe-version.mjs',repo/'backend/pyproject.toml']})
- manifest={'build_node':subprocess.check_output([node,'--version'],text=True).strip(),'vite':json.loads((app/'node_modules/vite/package.json').read_text(encoding='utf-8'))['version'],'source_files_sha256':source_files,'product':'Proxy Converter Stack','version':version,'development':args.development,'source_commit':commit,'source_dirty':dirty,'python':sys.version.split()[0],'pyinstaller':meta.version('pyinstaller'),'electron':json.loads((app/'node_modules/electron/package.json').read_text())['version'],'dependencies':dependencies,'acceptance':'Local development artifact only; no clean-machine acceptance or formal release inferred.'}
+ manifest={'build_node':subprocess.check_output([node,'--version'],text=True).strip(),'vite':json.loads((app/'node_modules/vite/package.json').read_text(encoding='utf-8'))['version'],'source_files_sha256':source_files,'product':'Relayloom','version':version,'development':args.development,'source_commit':commit,'source_dirty':dirty,'python':sys.version.split()[0],'pyinstaller':meta.version('pyinstaller'),'electron':json.loads((app/'node_modules/electron/package.json').read_text())['version'],'dependencies':dependencies,'acceptance':'Local development artifact only; no clean-machine acceptance or formal release inferred.'}
  (package/'BUILD-MANIFEST.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
- (package/'README.txt').write_text('Proxy Converter Stack - local development verification build\n\nRun ProxyConverter.exe on Windows 11 x64.\nClose hides to the tray; choose Exit to stop the app. Active generation blocks normal exit.\nData stays under %LOCALAPPDATA%/ProxyConverterStack/ and is not imported from old web/CLI data.\nKeep state, private key and releases together when backing up.\nThird-party notices are in licenses/ and LICENSES.chromium.html.\nThis is not a formal release or a clean-machine acceptance result.\n',encoding='utf-8')
+ (package/'README.txt').write_text('Relayloom - local development verification build\n\nRun Relayloom.exe on Windows 11 x64.\nClose hides to the tray; choose Exit to stop the app. Active generation blocks normal exit.\nData stays under %LOCALAPPDATA%/Relayloom/ and is not imported from old web/CLI data.\nKeep state, private key and releases together when backing up.\nThird-party notices are in licenses/ and LICENSES.chromium.html.\nThis is not a formal release or a clean-machine acceptance result.\n',encoding='utf-8')
  files={p.relative_to(package).as_posix():{'bytes':p.stat().st_size,'sha256':digest(p)} for p in package.rglob('*') if p.is_file()}
  (package/'FILES-SHA256.json').write_text(json.dumps(files,indent=2)+'\n',encoding='utf-8')
  archive=staging/(label+'.zip')

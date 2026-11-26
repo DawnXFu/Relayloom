@@ -15,7 +15,7 @@ shape those semantics rely on:
 The behavioural guarantees (deleted node -> AUTO, same-name node returns ->
 restored, subscription-cache reload keeps the selection, a fresh client does
 not inherit it) are proven against a real kernel in
-``desktop/scripts/kernel-handshake/check-fixed-selection.py``; the conclusions
+the archived kernel probe from the previous project; the conclusions
 live in README.
 """
 from __future__ import annotations

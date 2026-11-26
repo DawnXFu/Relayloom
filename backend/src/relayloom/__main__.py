@@ -1,4 +1,4 @@
-"""python -m proxy_converter — start the API server on the configured port."""
+"""python -m relayloom — start the API server on the configured port."""
 
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ def main() -> int:
 
     uvicorn.run(
         app,
-        host=os.environ.get("PC_HOST", "127.0.0.1"),
-        port=int(os.environ.get("PC_PORT", "17680")),
+        host=os.environ.get("RL_HOST", "127.0.0.1"),
+        port=int(os.environ.get("RL_PORT", "17680")),
     )
     return 0
 

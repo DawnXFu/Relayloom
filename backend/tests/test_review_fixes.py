@@ -41,10 +41,10 @@ from test_generation import (
 from test_placeholders import assert_error
 from test_policy import doc, validate_doc
 
-from proxy_converter.storage import releases as release_fs
-from proxy_converter.storage.workspace import CorruptStateError, Workspace
-from proxy_converter.web.app import create_app
-from proxy_converter.web.session import SessionStore
+from relayloom.storage import releases as release_fs
+from relayloom.storage.workspace import CorruptStateError, Workspace
+from relayloom.web.app import create_app
+from relayloom.web.session import SessionStore
 
 
 # ---------------------------------------------------------------------------
@@ -125,7 +125,7 @@ def test_vless_uri_with_password_is_rejected(session) -> None:
 
 
 def test_vless_uri_with_password_is_rejected_at_parser() -> None:
-    from proxy_converter.core.nodes import NodeParseError, parse_vless_uri
+    from relayloom.core.nodes import NodeParseError, parse_vless_uri
 
     uri = (
         f"vless://{SYNTH_UUID}:p@ss@node.example.invalid:443"
@@ -218,7 +218,7 @@ def test_capability_revision_change_fails_commit(rig, monkeypatch) -> None:
     task_id = post_gen(client, csrf, request).json()["data"]["id"]
     wait_stage(client, task_id, {"publishing"})
 
-    import proxy_converter.application.generation as gen_mod
+    import relayloom.application.generation as gen_mod
 
     monkeypatch.setattr(
         gen_mod, "CAPABILITY_REVISION", gen_mod.CAPABILITY_REVISION + 1
@@ -360,8 +360,8 @@ def test_session_store_evicts_oldest_beyond_cap() -> None:
 # the public /capabilities document must describe the same output format set.
 
 def test_capability_sources_agree() -> None:
-    from proxy_converter.adapters import TARGETS
-    from proxy_converter.shared.capabilities import (
+    from relayloom.adapters import TARGETS
+    from relayloom.shared.capabilities import (
         TARGET_RULES,
         capabilities_document,
         output_formats,

@@ -2910,7 +2910,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Revision, busy, commit or idempotency conflict */
+            /** @description Revision, busy, commit or idempotency conflict; SOURCE_IN_USE when saved configurations still reference the source */
             409: {
                 headers: {
                     [name: string]: unknown;

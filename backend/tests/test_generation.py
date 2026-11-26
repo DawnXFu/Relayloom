@@ -21,8 +21,8 @@ from conftest import (
 )
 from test_placeholders import assert_error
 
-from proxy_converter.web.app import create_app
-from proxy_converter.web.settings import Settings
+from relayloom.web.app import create_app
+from relayloom.web.settings import Settings
 
 TERMINAL = {"succeeded", "failed", "cancelled", "interrupted", "partial"}
 

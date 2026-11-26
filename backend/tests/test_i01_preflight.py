@@ -11,10 +11,10 @@ import json
 
 import pytest
 
-from proxy_converter.application.exit_gate import ExitGate
-from proxy_converter.application.generation import GenerationService
-from proxy_converter.storage.secrets_store import SecretBox
-from proxy_converter.storage.workspace import (
+from relayloom.application.exit_gate import ExitGate
+from relayloom.application.generation import GenerationService
+from relayloom.storage.secrets_store import SecretBox
+from relayloom.storage.workspace import (
     CorruptStateError,
     SecretKeyUnavailableError,
     StateMissingError,

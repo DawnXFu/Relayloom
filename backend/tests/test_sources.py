@@ -314,7 +314,7 @@ def test_region_allowlists_reach_shared_artifacts(session) -> None:
 
 
 def test_refresh_failure_keeps_previous_nodes_and_reports_error(session) -> None:
-    from proxy_converter.core.subscriptions import SubscriptionParseError
+    from relayloom.core.subscriptions import SubscriptionParseError
 
     client, csrf = session
     source = create_subscription(client, csrf)

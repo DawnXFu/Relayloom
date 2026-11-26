@@ -18,7 +18,7 @@
  * labels are Chinese because the product's users are Chinese; identifiers stay
  * English.
  *
- * Runtime state lives under %LOCALAPPDATA%/ProxyConverterStack/ (data, logs,
+ * Runtime state lives under %LOCALAPPDATA%/Relayloom/ (data, logs,
  * profile) — never in the program directory; see the product-directory block
  * below and `productDirsCheck`.
  *
@@ -33,12 +33,12 @@
  *  - only the backend child this process spawned (pid + creation time) is ever
  *    terminated.
  *
- * Experiment-only seams (documented, never shipped): `PC_EXPERIMENT_SAVE_MODE`
- * (saved|cancel|fail|real) and `PC_EXPERIMENT_SAVE_AS_*` (which pre-set the
- * DownloadItem's save path), `PC_EXPERIMENT_DOWNLOAD_TIMEOUT_MS`, the `__probe`
+ * Experiment-only seams (documented, never shipped): `RL_EXPERIMENT_SAVE_MODE`
+ * (saved|cancel|fail|real) and `RL_EXPERIMENT_SAVE_AS_*` (which pre-set the
+ * DownloadItem's save path), `RL_EXPERIMENT_DOWNLOAD_TIMEOUT_MS`, the `__probe`
  * IPC namespace, the `desktop:experiment:report` channel, and a richer status
  * payload than the product needs. Every one of them is honoured only when the
- * process was started with `--pc-experiment=1`.
+ * process was started with `--rl-experiment=1`.
  */
 
 const { app, BrowserWindow, Tray, Menu, dialog, ipcMain, protocol, session, shell } =
@@ -60,16 +60,16 @@ const WORKTREE = path.resolve(ROOT, '..'); // repository root (dev checkout)
 const DIST = path.join(ROOT, 'dist');
 const ASSET_TRAY = path.join(ROOT, 'assets', 'tray-32.png');
 const LAUNCHER = path.join(ROOT, 'backend', 'launch.py');
-const FROZEN_BACKEND = path.join(ROOT, 'backend', 'proxy-converter-backend.exe');
+const FROZEN_BACKEND = path.join(ROOT, 'backend', 'relayloom-backend.exe');
 const frozenBackend = () => fs.existsSync(FROZEN_BACKEND) || app.isPackaged;
 
 /**
  * Experiment seam gate. Every seam below is honoured *only* when the process
- * was started with `--pc-experiment=1`: a normal launch must never be
+ * was started with `--rl-experiment=1`: a normal launch must never be
  * redirected to a synthetic data directory or a fake save mode by a stray
  * environment variable. The app must run correctly with none of them set.
  */
-const EXPERIMENT = process.argv.includes('--pc-experiment=1');
+const EXPERIMENT = process.argv.includes('--rl-experiment=1');
 
 // Which fixed check manifest (and report shape) this run produces:
 //  - `workbench`      : the three native-save runs (saved / cancel / fail)
@@ -79,7 +79,7 @@ const EXPERIMENT = process.argv.includes('--pc-experiment=1');
 //                       the startup failure surface
 // The three lists are fixed and complete per run kind: a missing id, an extra
 // id or a count mismatch fails the run (no conditional checks).
-const RUN_KIND = EXPERIMENT ? process.env.PC_EXPERIMENT_RUN_KIND || 'workbench' : 'workbench';
+const RUN_KIND = EXPERIMENT ? process.env.RL_EXPERIMENT_RUN_KIND || 'workbench' : 'workbench';
 const MANIFEST_FILES = {
   workbench: 'checks.manifest.json',
   issue40: 'checks.issue40.manifest.json',
@@ -97,7 +97,7 @@ const MANIFEST_FILES = {
 // handshake digest is computed from).
 const PACKAGED_CONTRACT = path.join(ROOT, 'contracts', 'openapi.yaml');
 const CONTRACT = frozenBackend() ? PACKAGED_CONTRACT :
-  process.env.PC_CONTRACT_PATH ||
+  process.env.RL_CONTRACT_PATH ||
   (fs.existsSync(PACKAGED_CONTRACT)
     ? PACKAGED_CONTRACT
     : path.join(WORKTREE, 'contracts', 'openapi.yaml'));
@@ -105,7 +105,7 @@ const CONTRACT = frozenBackend() ? PACKAGED_CONTRACT :
 /**
  * Product directories (spec §6 / proposal §11).
  *
- *   %LOCALAPPDATA%/ProxyConverterStack/
+ *   %LOCALAPPDATA%/Relayloom/
  *     data/     business state (state.json, instance.lock), private key,
  *               staging and published release payloads
  *     logs/     main.log and backend.log
@@ -118,17 +118,17 @@ const CONTRACT = frozenBackend() ? PACKAGED_CONTRACT :
  */
 function localAppDataRoot() {
   const base = process.env.LOCALAPPDATA || app.getPath('appData');
-  return path.join(base, 'ProxyConverterStack');
+  return path.join(base, 'Relayloom');
 }
 
 /** Where the product root resolves without any seam — asserted by the
  * `data-dirs-under-localappdata` check, so the default cannot drift. */
 const PRODUCT_ROOT_DEFAULT = localAppDataRoot();
 // Experiment seam: the self-check relocates the whole product root so a run
-// cannot touch real user data (PC_EXPERIMENT_DATA_DIR, experiment runs only).
+// cannot touch real user data (RL_EXPERIMENT_DATA_DIR, experiment runs only).
 const PRODUCT_ROOT =
-  EXPERIMENT && process.env.PC_EXPERIMENT_DATA_DIR
-    ? path.resolve(process.env.PC_EXPERIMENT_DATA_DIR)
+  EXPERIMENT && process.env.RL_EXPERIMENT_DATA_DIR
+    ? path.resolve(process.env.RL_EXPERIMENT_DATA_DIR)
     : PRODUCT_ROOT_DEFAULT;
 
 const DATA_DIR = path.join(PRODUCT_ROOT, 'data'); // the backend's run directory
@@ -186,31 +186,31 @@ const MIME = {
 // normal launch must never be redirected to a fake save mode or path by a
 // stray environment variable.
 const SAVE_MODE = (
-  EXPERIMENT ? process.env.PC_EXPERIMENT_SAVE_MODE || 'real' : 'real'
+  EXPERIMENT ? process.env.RL_EXPERIMENT_SAVE_MODE || 'real' : 'real'
 ).toLowerCase();
 // Experiment seam: the path/name the save dialog would have returned. Two
 // variables so one run can name the artifact (Unicode check) and the bundle
 // differently. Only relative, `..`-free values are accepted; they land under
 // <data>/saved (see resolveSaveTarget).
 const SAVE_AS = {
-  artifact: EXPERIMENT ? process.env.PC_EXPERIMENT_SAVE_AS_ARTIFACT || null : null,
-  bundle: EXPERIMENT ? process.env.PC_EXPERIMENT_SAVE_AS_BUNDLE || null : null,
+  artifact: EXPERIMENT ? process.env.RL_EXPERIMENT_SAVE_AS_ARTIFACT || null : null,
+  bundle: EXPERIMENT ? process.env.RL_EXPERIMENT_SAVE_AS_BUNDLE || null : null,
 };
-const HOLD_MS = EXPERIMENT ? process.env.PC_EXPERIMENT_HOLD_MS || '8000' : '0';
-const READY_TIMEOUT_MS = Number((EXPERIMENT && process.env.PC_EXPERIMENT_READY_TIMEOUT_MS) || 40000);
+const HOLD_MS = EXPERIMENT ? process.env.RL_EXPERIMENT_HOLD_MS || '8000' : '0';
+const READY_TIMEOUT_MS = Number((EXPERIMENT && process.env.RL_EXPERIMENT_READY_TIMEOUT_MS) || 40000);
 const SHUTDOWN_TIMEOUT_MS = Number(
-  (EXPERIMENT && process.env.PC_EXPERIMENT_SHUTDOWN_TIMEOUT_MS) || 15000,
+  (EXPERIMENT && process.env.RL_EXPERIMENT_SHUTDOWN_TIMEOUT_MS) || 15000,
 );
 // The launcher is the only caller of /desktop/v1/* and always sends this
 // Origin: the backend requires it exactly on that prefix (web/security
-// .gate_request) and the child is configured with it via PC_ALLOWED_ORIGIN.
-const ALLOWED_ORIGIN = frozenBackend() ? 'app://desktop' : process.env.PC_ALLOWED_ORIGIN || 'app://desktop';
+// .gate_request) and the child is configured with it via RL_ALLOWED_ORIGIN.
+const ALLOWED_ORIGIN = frozenBackend() ? 'app://desktop' : process.env.RL_ALLOWED_ORIGIN || 'app://desktop';
 
 function resolvePython() {
   if (frozenBackend()) return FROZEN_BACKEND;
   const candidates = [
-    EXPERIMENT ? process.env.PC_EXPERIMENT_PYTHON : null,
-    process.env.PC_PYTHON,
+    EXPERIMENT ? process.env.RL_EXPERIMENT_PYTHON : null,
+    process.env.RL_PYTHON,
     path.join(WORKTREE, 'backend', '.venv', 'Scripts', 'python.exe'),
     path.join(WORKTREE, 'backend', '.venv', 'bin', 'python'),
   ];
@@ -832,7 +832,7 @@ function asPagination(params) {
  * from the published artifact digest is therefore *not* reported as a success.
  */
 
-const DOWNLOAD_TIMEOUT_MS = Number(process.env.PC_EXPERIMENT_DOWNLOAD_TIMEOUT_MS || 60000);
+const DOWNLOAD_TIMEOUT_MS = Number(process.env.RL_EXPERIMENT_DOWNLOAD_TIMEOUT_MS || 60000);
 
 /**
  * Experiment seam: a regular file used as a fake parent directory. A save to
@@ -1034,7 +1034,7 @@ async function downloadRequestHeaders() {
 
 /**
  * The path a *real* user choice would have produced, in the automated modes.
- * `real` (no `--pc-experiment=1`) returns null so the item keeps its
+ * `real` (no `--rl-experiment=1`) returns null so the item keeps its
  * `setSaveDialogOptions` and the native dialog decides; the seam values are
  * honoured only in experiment mode and only accept a relative, `..`-free name.
  */
@@ -1052,7 +1052,7 @@ function experimentSaveTarget(kind, filename) {
   if (override) {
     if (path.isAbsolute(override) || override.split(/[\\/]/).includes('..')) {
       throw argError(
-        'PC_EXPERIMENT_SAVE_AS_* must be a relative path without ".."',
+        'RL_EXPERIMENT_SAVE_AS_* must be a relative path without ".."',
         'INVALID_SAVE_AS',
       );
     }
@@ -1571,12 +1571,12 @@ function installDownloadHandler() {
     }
 
     if (SAVE_MODE === 'cancel') {
-      // Experiment seam (`--pc-experiment=1` only): a real dialog click cannot
+      // Experiment seam (`--rl-experiment=1` only): a real dialog click cannot
       // be automated. The item is cancelled for real, and its `done` state is
       // still what the result is derived from. A leftover file at the candidate
       // path is pruned first, so "the cancelled download wrote nothing there" is
       // an observation and not a stale file from an earlier round.
-      attempt.note = 'cancelled by PC_EXPERIMENT_SAVE_MODE=cancel';
+      attempt.note = 'cancelled by RL_EXPERIMENT_SAVE_MODE=cancel';
       if (target && attempt.candidateExistedBefore) {
         try {
           fs.rmSync(target, { force: true });
@@ -1597,7 +1597,7 @@ function installDownloadHandler() {
     if (target) {
       if (SAVE_MODE === 'saved') fs.mkdirSync(path.dirname(target), { recursive: true });
       item.setSavePath(target);
-      attempt.note = `save path from PC_EXPERIMENT_SAVE_MODE=${SAVE_MODE}`;
+      attempt.note = `save path from RL_EXPERIMENT_SAVE_MODE=${SAVE_MODE}`;
       logMain('download-save-path', {
         id: attempt.id,
         mode: SAVE_MODE,
@@ -2185,7 +2185,7 @@ function describeEarlyExit(code, signal, tail) {
  * actually free; the window keeps showing the failure reason (and its retry
  * button simply re-reads the state) until the phase changes.
  */
-const STARTUP_RETRY_INTERVAL_MS = Number(process.env.PC_EXPERIMENT_STARTUP_RETRY_MS || 5000);
+const STARTUP_RETRY_INTERVAL_MS = Number(process.env.RL_EXPERIMENT_STARTUP_RETRY_MS || 5000);
 const STARTUP_RETRY_LIMIT = 24;
 let startupRetryTimer = null;
 let startupRetryCount = 0;
@@ -2265,19 +2265,19 @@ async function startBackend() {
 
   const env = {
     ...process.env,
-    PC_RUN_DIR: DATA_DIR,
-    PC_RUNTIME_TOKEN: backendToken,
-    PC_INSTANCE_ID: backendInstanceId,
-    PC_CONTRACT_PATH: CONTRACT,
-    PC_ALLOWED_HOSTS: '127.0.0.1',
-    PC_ALLOWED_ORIGIN: ALLOWED_ORIGIN,
-    PC_EXPERIMENT_HOLD_MS: HOLD_MS,
-    PC_EXPERIMENT_HOLD_STAGE: EXPERIMENT ? process.env.PC_EXPERIMENT_HOLD_STAGE || 'rendering' : 'rendering',
+    RL_RUN_DIR: DATA_DIR,
+    RL_RUNTIME_TOKEN: backendToken,
+    RL_INSTANCE_ID: backendInstanceId,
+    RL_CONTRACT_PATH: CONTRACT,
+    RL_ALLOWED_HOSTS: '127.0.0.1',
+    RL_ALLOWED_ORIGIN: ALLOWED_ORIGIN,
+    RL_EXPERIMENT_HOLD_MS: HOLD_MS,
+    RL_EXPERIMENT_HOLD_STAGE: EXPERIMENT ? process.env.RL_EXPERIMENT_HOLD_STAGE || 'rendering' : 'rendering',
     PYTHONPATH: frozenBackend() ? '' : path.join(WORKTREE, 'backend', 'src'),
     PYTHONHOME: '',
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONUNBUFFERED: '1',
-    PC_PARENT_PIPE: '1',
+    RL_PARENT_PIPE: '1',
   };
 
   const child = spawn(python, frozenBackend() ? [] : [LAUNCHER], {
@@ -2754,7 +2754,7 @@ function createWindow() {
       // Deterministic test timers even when another window occludes the app.
       // Normal product windows keep Chromium background throttling enabled.
       backgroundThrottling: !EXPERIMENT,
-      additionalArguments: EXPERIMENT ? ['--pc-experiment=1', `--pc-run-kind=${RUN_KIND}`] : [],
+      additionalArguments: EXPERIMENT ? ['--rl-experiment=1', `--pc-run-kind=${RUN_KIND}`] : [],
     },
   });
 
@@ -2862,7 +2862,7 @@ async function quitFromMenu() {
 
 function createTray() {
   try {
-    if (EXPERIMENT && process.env.PC_EXPERIMENT_TRAY_FAIL === '1') throw new Error('Synthetic tray creation failure');
+    if (EXPERIMENT && process.env.RL_EXPERIMENT_TRAY_FAIL === '1') throw new Error('Synthetic tray creation failure');
     tray = new Tray(ASSET_TRAY);
     tray.setToolTip('Relayloom');
     tray.setContextMenu(
@@ -3202,7 +3202,7 @@ const PROGRAM_DIR_SWEEP_EXCLUDES = new Set(['node_modules', 'dist', '.git', 'evi
  *
  * Two claims, both checked against real state rather than a flag:
  *
- *  1. the *default* resolution is `%LOCALAPPDATA%/ProxyConverterStack/` with
+ *  1. the *default* resolution is `%LOCALAPPDATA%/Relayloom/` with
  *     `data/`, `logs/` and `profile/` under it, and the effective resolution is
  *     the relocated product root the self-check passes in — never a directory
  *     inside the program directory;
@@ -3214,13 +3214,13 @@ const PROGRAM_DIR_SWEEP_EXCLUDES = new Set(['node_modules', 'dist', '.git', 'evi
 function productDirsCheck() {
   const problems = [];
   const localAppData = process.env.LOCALAPPDATA || '';
-  const expectedDefaultRoot = localAppData ? path.join(localAppData, 'ProxyConverterStack') : null;
+  const expectedDefaultRoot = localAppData ? path.join(localAppData, 'Relayloom') : null;
   if (expectedDefaultRoot && path.resolve(PRODUCT_ROOT_DEFAULT) !== path.resolve(expectedDefaultRoot)) {
     problems.push(
-      `the default product root is ${redact(PRODUCT_ROOT_DEFAULT)} instead of %LOCALAPPDATA%/ProxyConverterStack`,
+      `the default product root is ${redact(PRODUCT_ROOT_DEFAULT)} instead of %LOCALAPPDATA%/Relayloom`,
     );
   }
-  if (path.basename(PRODUCT_ROOT_DEFAULT) !== 'ProxyConverterStack') {
+  if (path.basename(PRODUCT_ROOT_DEFAULT) !== 'Relayloom') {
     problems.push(`the product root directory is named ${path.basename(PRODUCT_ROOT_DEFAULT)}`);
   }
   const defaults = {
@@ -3243,8 +3243,8 @@ function productDirsCheck() {
       problems.push(`the effective ${name} directory is outside the product root`);
     }
   }
-  if (process.env.PC_EXPERIMENT_DATA_DIR && path.resolve(PRODUCT_ROOT) !== path.resolve(process.env.PC_EXPERIMENT_DATA_DIR)) {
-    problems.push('PC_EXPERIMENT_DATA_DIR did not relocate the whole product root');
+  if (process.env.RL_EXPERIMENT_DATA_DIR && path.resolve(PRODUCT_ROOT) !== path.resolve(process.env.RL_EXPERIMENT_DATA_DIR)) {
+    problems.push('RL_EXPERIMENT_DATA_DIR did not relocate the whole product root');
   }
   if (path.resolve(app.getPath('userData')) !== path.resolve(PROFILE_DIR)) {
     problems.push(`Electron userData is ${redact(app.getPath('userData'))} instead of the profile directory`);
@@ -3288,7 +3288,7 @@ function productDirsCheck() {
     status: problems.length === 0 ? 'pass' : 'fail',
     detail:
       problems.length === 0
-        ? `default root %LOCALAPPDATA%/ProxyConverterStack (data/, logs/, profile/); effective root ${productRel(PRODUCT_ROOT) ||
+        ? `default root %LOCALAPPDATA%/Relayloom (data/, logs/, profile/); effective root ${productRel(PRODUCT_ROOT) ||
             '<product>'} carries data + logs + profile + the datastore, Electron userData == profile; program directory (${PROGRAM_DIR_RUNTIME_NAMES.length} runtime names + mtime sweep, build/deps/evidence excluded) untouched since launch`
         : problems.join('; '),
   };
@@ -3464,7 +3464,7 @@ async function duplicateLaunch(label) {
   const before = secondInstanceCount;
   const windowId = win.id;
   const spawnCount = backendSpawnCount;
-  const duplicate = spawn(process.execPath, frozenBackend() ? ['--pc-experiment=1'] : [ROOT, '--pc-experiment=1'], {
+  const duplicate = spawn(process.execPath, frozenBackend() ? ['--rl-experiment=1'] : [ROOT, '--rl-experiment=1'], {
     cwd: require('node:os').tmpdir(), env: process.env,
     windowsHide: true, stdio: 'ignore',
   });
@@ -3650,7 +3650,7 @@ async function writeSelfCheckReportInner(report) {
       logs: productRel(LOG_DIR),
       profile: productRel(PROFILE_DIR),
       product_root_default_is_localappdata: path.resolve(PRODUCT_ROOT_DEFAULT) ===
-        path.resolve(path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'ProxyConverterStack')),
+        path.resolve(path.join(process.env.LOCALAPPDATA || app.getPath('appData'), 'Relayloom')),
     },
     check_manifest: {
       expected_count: CHECK_MANIFEST.renderer.length + CHECK_MANIFEST.main.length,

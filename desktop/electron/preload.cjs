@@ -12,7 +12,7 @@
  * Results are discriminated unions and never throw across IPC:
  *   { ok: true, data }  |  { ok: false, error: { code, message, ... } }
  *
- * Experiment-only: when main is started with `--pc-experiment=1` (propagated
+ * Experiment-only: when main is started with `--rl-experiment=1` (propagated
  * to this preload through `additionalArguments`), an extra `__probe` namespace
  * is exposed whose only purpose is negative testing of the bridge. It is not
  * part of the proposed interface and will not ship.
@@ -25,7 +25,7 @@ const STATUS_CHANNEL = 'desktop:status';
 const REPORT_CHANNEL = 'desktop:experiment:report';
 
 const argv = typeof process !== 'undefined' && Array.isArray(process.argv) ? process.argv : [];
-const EXPERIMENT = argv.includes('--pc-experiment=1');
+const EXPERIMENT = argv.includes('--rl-experiment=1');
 /** Which fixed self-check script this run drives (`workbench`,
  * `restart` or `startup-failure`); main passes it through additionalArguments. */
 const RUN_KIND =

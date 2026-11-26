@@ -1,13 +1,13 @@
 # Issue tracker: GitHub
 
-仓库：`DawnXFu/proxy-converter-stack`。使用 `gh` CLI 管理 Issues。
+仓库：`DawnXFu/relayloom`。使用 `gh` CLI 管理 Issues。
 
 ## 操作约定
 
 - 每个实施任务一个 Issue，列出获批需求与设计的链接、需求 ID、验收 ID、范围和阻塞依赖。需要父 Issue 时，用它组织规格下的实施任务。
-- 创建：`gh issue create --repo DawnXFu/proxy-converter-stack --title <title> --body-file <file>`。多行正文用文件提交。
-- 读取：`gh issue view <number> --repo DawnXFu/proxy-converter-stack --json number,title,body,labels,comments`。
-- 列表：`gh issue list --repo DawnXFu/proxy-converter-stack --state open --json number,title,body,labels`。
+- 创建：`gh issue create --repo DawnXFu/relayloom --title <title> --body-file <file>`。多行正文用文件提交。
+- 读取：`gh issue view <number> --repo DawnXFu/relayloom --json number,title,body,labels,comments`。
+- 列表：`gh issue list --repo DawnXFu/relayloom --state open --json number,title,body,labels`。
 - 修改正文用 `gh issue edit --body-file`；标签用 `--add-label` / `--remove-label`。完成后记录证据再关闭。
 - 子任务优先使用 GitHub sub-issues；不可用时父 Issue 列任务清单，子 Issue 标记 `Part of #<parent>`。
 - 阻塞依赖优先使用 GitHub 原生关系；不可用时正文记录 `Blocked by: #<number>`。阻塞任务全部关闭后才可执行。

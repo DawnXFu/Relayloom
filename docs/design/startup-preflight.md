@@ -1,6 +1,6 @@
 # 启动预检审计
 
-`preflight(run_dir)` 在 `Workspace` 构造前运行，只读、不写任何文件。任一条不满足都拒绝启动，并保留目录原样，便于从备份恢复。实现见 `backend/src/proxy_converter/storage/workspace.py`，用例见 `backend/tests/test_i01_preflight.py`。
+`preflight(run_dir)` 在 `Workspace` 构造前运行，只读、不写任何文件。任一条不满足都拒绝启动，并保留目录原样，便于从备份恢复。实现见 `backend/src/relayloom/storage/workspace.py`，用例见 `backend/tests/test_i01_preflight.py`。
 
 | # | 现场 | 判定 | 拒绝异常 | 为什么不能自动修复 |
 |---|---|---|---|---|

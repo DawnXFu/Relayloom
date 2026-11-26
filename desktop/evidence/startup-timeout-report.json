@@ -1,8 +1,0 @@
-{
-  "timeout_observed": true,
-  "lock_after_timeout": "LOCK_FREE",
-  "status": "pass",
-  "scope": "local frozen startup timeout injection",
-  "build_manifest_sha256": "c36d9b5f584a39deca638f638abf5ead89c19242bf005426f7fc4285d8f8be4e",
-  "package_files_manifest_sha256": "ef50d23d9aa467d582e1caa914fa69c3123af468ca24840681e5e644d9713c1d"
-}

@@ -10,10 +10,10 @@ import uuid
 import pytest
 
 from conftest import SYNTH_NODE_URI, SYNTH_NODE_URI_2, SYNTH_UUID, h, hw
-from proxy_converter.adapters.singbox import emit_singbox
-from proxy_converter.application.sources import book_of
-from proxy_converter.core.nodes import parse_vless_uri
-from proxy_converter.core.policy import build_plan
+from relayloom.adapters.singbox import emit_singbox
+from relayloom.application.sources import book_of
+from relayloom.core.nodes import parse_vless_uri
+from relayloom.core.policy import build_plan
 from test_generation import add_inline_source, create_config_for_sources, wait_task
 from test_sources import SUB_A, create_subscription, set_fetch
 

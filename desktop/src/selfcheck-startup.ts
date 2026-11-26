@@ -60,7 +60,7 @@ export async function runStartupSelfCheck(onLog: (line: string) => void): Promis
   const bridge = window.desktop as DesktopBridge | undefined;
   const probe = window.__probe as ProbeBridge | undefined;
   if (!bridge || !probe) {
-    throw new Error('self-check requires the experiment bridge (--pc-experiment=1)');
+    throw new Error('self-check requires the experiment bridge (--rl-experiment=1)');
   }
 
   const startedAt = new Date().toISOString();

@@ -1,15 +1,15 @@
 /**
  * Replace the Electron framework identity in the packaged executable's version resource.
  *
- * The portable package renames electron.exe to ProxyConverter.exe but, before this
+ * The portable package renames electron.exe to Relayloom.exe but, before this
  * script existed, kept Electron's embedded version resource: Windows Properties showed
  * ProductName=Electron, FileVersion/ProductVersion=44.10.0 (the Chromium framework
  * version) and OriginalFilename=electron.exe, which made a freshly rebuilt package look
  * like the old one to a person checking the file properties.
  *
  * Usage:
- *   node scripts/stamp-exe-version.mjs --exe <file.exe> --product "Proxy Converter"
- *        --description "Proxy Converter Stack desktop workbench" --version 0.2.0
+ *   node scripts/stamp-exe-version.mjs --exe <file.exe> --product "Relayloom"
+ *        --description "Relayloom desktop workbench" --version 0.2.0
  *        --build-id <commit> [--development]
  *
  * FileVersion stays numeric (VS_FIXEDFILEINFO cannot carry text); the development

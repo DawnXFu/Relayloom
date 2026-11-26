@@ -107,7 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         workspace.close()
 
-    app = FastAPI(title="proxy-converter-stack backend", docs_url=None, redoc_url=None,
+    app = FastAPI(title="relayloom backend", docs_url=None, redoc_url=None,
                   lifespan=_lifespan)
     app.state.settings = settings
     app.state.sessions = SessionStore()

@@ -14,8 +14,8 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from proxy_converter.web.app import create_app
-from proxy_converter.web.settings import Settings
+from relayloom.web.app import create_app
+from relayloom.web.settings import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_TEMPLATES = REPO_ROOT / "desktop" / "src" / "features" / "policy" / "templates"
@@ -36,7 +36,7 @@ def personal_rules() -> list[dict]:
 
 def compose_personal(doc: dict) -> dict:
     """Splice the personal rule layer into a fixed template, like the desktop UI."""
-    from proxy_converter.core.policy import _is_private_literal
+    from relayloom.core.policy import _is_private_literal
 
     personal = personal_rules()
     key = lambda r: (r["type"], r.get("value"))  # noqa: E731

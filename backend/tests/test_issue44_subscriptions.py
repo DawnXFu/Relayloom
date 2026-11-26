@@ -10,7 +10,7 @@ from conftest import SYNTH_NODE_URI, SYNTH_UUID, h, hw
 from test_generation import create_config_for_sources, wait_task
 from test_sources import SUB_A, create_subscription, patch_source, set_fetch
 
-from proxy_converter.core.subscriptions import (
+from relayloom.core.subscriptions import (
     SubscriptionParseError,
     parse_subscription,
     parse_subscription_vless_nodes,

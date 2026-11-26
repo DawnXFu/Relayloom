@@ -1,8 +1,8 @@
-# Proxy Converter Stack
+# Relayloom
 
 ## 产品目标
 
-Proxy Converter Stack 的产品目标是开源、跨平台、本地优先的代理配置管理工作台，未来可自托管。用户维护代理来源、规则和策略，系统根据引用自动生成并校验各目标产物，经稳定订阅接口对外交付。完整产品边界、需求和验收条件见 [PRD v2.0](docs/product/PRD.md)与[产品章程](docs/governance/CHARTER.md)。
+Relayloom 的产品目标是开源、跨平台、本地优先的代理配置管理工作台，未来可自托管。用户维护代理来源、规则和策略，系统根据引用自动生成并校验各目标产物，经稳定订阅接口对外交付。完整产品边界、需求和验收条件见 [PRD v2.0](docs/product/PRD.md)与[产品章程](docs/governance/CHARTER.md)。
 
 产品需求基线已更新。首版范围与验收见 [MVP v2.0](docs/product/MVP.md)：导入代理、组合规则集和代理组、定义分流策略、自动维护最新有效产物。具体兼容矩阵与实施门禁尚待关闭，阶段见[项目状态](docs/governance/STATUS.md)。
 
@@ -20,7 +20,7 @@ Proxy Converter Stack 的产品目标是开源、跨平台、本地优先的代�
 - [后端开发和 API 入口](backend/README.md)
 - [安全与关键流程](docs/current/implementation-baseline.md#关键流程与约束)
 - [本机数据路径、备份边界和回归命令](docs/current/implementation-baseline.md#数据与验证)
-- [桌面验证边界](desktop/README.md#验证边界)与[版本化验收证据](desktop/evidence/)
+- [桌面说明](desktop/README.md)与[验证现状](desktop/README.md#验证现状)
 
 ## 文档与决策维护
 

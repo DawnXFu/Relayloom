@@ -103,8 +103,8 @@ def test_capability_output_format_is_the_emitter_vocabulary(contract: dict) -> N
     """
     from typing import get_args
 
-    from proxy_converter.shared.capabilities import TARGET_RULES
-    from proxy_converter.web.schemas import TargetCapability
+    from relayloom.shared.capabilities import TARGET_RULES
+    from relayloom.web.schemas import TargetCapability
 
     declared = contract["components"]["schemas"]["TargetCapability"]["properties"][
         "output_format"
@@ -122,8 +122,8 @@ def test_generation_target_schema_matches_registered_capabilities(
 ) -> None:
     from typing import get_args
 
-    from proxy_converter.shared.capabilities import output_formats
-    from proxy_converter.web.schemas import (
+    from relayloom.shared.capabilities import output_formats
+    from relayloom.web.schemas import (
         TargetId,
         TargetRun,
         TaskState,

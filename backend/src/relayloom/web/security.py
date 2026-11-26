@@ -35,7 +35,7 @@ budget.
   surface without configuring a token, so it can never be re-opened by
   omission;
 - Origin is required even though the launcher is not a browser: main
-  sends ``Origin: <PC_ALLOWED_ORIGIN>`` (default ``app://desktop``) on
+  sends ``Origin: <RL_ALLOWED_ORIGIN>`` (default ``app://desktop``) on
   every backend request, so an absent or foreign Origin is 403
   REQUEST_FORBIDDEN.
 """

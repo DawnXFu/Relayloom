@@ -14,7 +14,7 @@
 | [启动预检审计](design/startup-preflight.md) | 已实现，有用例 | 拒绝不安全运行目录的条件与顺序。 |
 | [设计基线](../DESIGN.md)、[原型](design/prototypes/v04-workbench-prototype.html) | Relayloom 视觉与交互基线 | 界面实现与走查依据。 |
 | [支持矩阵](design/v04-support-matrix.md) | Windows x64 首发 | 平台顺序、目标版本与性能预算。 |
-| [源代码](../backend/src/proxy_converter/)、[桌面](../desktop/src/)、[OpenAPI](../contracts/openapi.yaml) | 现行实现与 HTTP 契约 | 以被检查的提交认定当前行为。 |
+| [源代码](../backend/src/relayloom/)、[桌面](../desktop/src/)、[OpenAPI](../contracts/openapi.yaml) | 现行实现与 HTTP 契约 | 以被检查的提交认定当前行为。 |
 | [后端用法](../backend/README.md)、[桌面用法](../desktop/README.md) | 运行说明 | 安装、测试与构建入口。 |
 | [Issue 指南](agents/issue-tracker.md)、[分类标签](agents/triage-labels.md)、[术语](agents/domain.md) | 执行约定 | 任务领取、状态与验收证据格式。 |
 

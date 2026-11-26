@@ -6,7 +6,7 @@ from uuid import uuid4
 import yaml
 
 from conftest import SYNTH_NODE_URI, SYNTH_NODE_URI_2, h, hw
-from proxy_converter.core.regions import region_filter
+from relayloom.core.regions import region_filter
 from test_generation import add_inline_source, login, wait_task
 
 

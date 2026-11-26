@@ -1,5 +1,5 @@
 {
-  "name": "proxy-converter-desktop",
+  "name": "relayloom-desktop",
   "private": true,
   "version": "0.2.0",
   "description": "Relayloom desktop app (Electron + Vite + React over the local FastAPI backend)",

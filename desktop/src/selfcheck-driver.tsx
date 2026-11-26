@@ -3,7 +3,7 @@
 /**
  * Acceptance-harness driver (experiment runs only).
  *
- * When the app is started by `scripts/selfcheck.mjs` (`--pc-experiment=1`) the
+ * When the app is started by `scripts/selfcheck.mjs` (`--rl-experiment=1`) the
  * preload exposes `window.__probe`, and this component runs the fixed check set
  * for the run kind main selected:
  *

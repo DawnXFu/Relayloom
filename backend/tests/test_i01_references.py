@@ -12,7 +12,7 @@ import json
 
 import pytest
 
-from proxy_converter.core.references import (
+from relayloom.core.references import (
     KIND_CONFIG,
     KIND_POLICY_REVISION,
     KIND_SOURCE,
@@ -27,7 +27,7 @@ from proxy_converter.core.references import (
     references,
     snapshot,
 )
-from proxy_converter.storage.workspace import Workspace
+from relayloom.storage.workspace import Workspace
 from conftest import SYNTH_NODE_URI, h, hw
 
 

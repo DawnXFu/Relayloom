@@ -134,7 +134,7 @@ def fetch_subscription(url: str) -> str:
     request = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "clash.meta/proxy-converter-stack",
+            "User-Agent": "clash.meta/relayloom",
             "Accept": "text/yaml, application/json, text/plain, */*",
         },
     )

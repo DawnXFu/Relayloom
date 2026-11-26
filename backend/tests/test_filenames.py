@@ -9,7 +9,7 @@ from urllib.parse import quote, unquote
 import pytest
 
 from conftest import SYNTH_NODE_URI, SYNTH_NODE_URI_2, h
-from proxy_converter.adapters.common import safe_filename_stem
+from relayloom.adapters.common import safe_filename_stem
 from test_generation import gen_body, get_version, post_gen, source_with_nodes, wait_task
 
 _PARAMS = re.compile(r'(?P<key>filename\*?)=(?P<value>"(?:[^"\\]|\\.)*"|[^;]+)')

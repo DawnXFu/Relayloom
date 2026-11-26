@@ -23,10 +23,10 @@ class Settings:
     # Desktop experiment additions (ticket #15). Both default to None, so an
     # existing deployment keeps the reviewed session/CSRF gate unchanged.
     # ``runtime_token`` is generated per launch by the owning desktop process
-    # (PC_RUNTIME_TOKEN) and is required on every /api/v1/* request except
+    # (RL_RUNTIME_TOKEN) and is required on every /api/v1/* request except
     # /api/v1/health and on every /desktop/v1/* request.
     runtime_token: str | None = None
-    # Identity of the instance the launcher started (PC_INSTANCE_ID); echoed by
+    # Identity of the instance the launcher started (RL_INSTANCE_ID); echoed by
     # /desktop/v1/handshake so the launcher can verify it talks to the process
     # it owns instead of a foreign service on the port. Deliberately *not* on
     # /api/v1/health: that endpoint is part of the reviewed contract, which
@@ -34,7 +34,7 @@ class Settings:
     instance_id: str | None = None
 
     def __post_init__(self) -> None:
-        # An empty or whitespace-only PC_RUNTIME_TOKEN is *unset*, not "a token
+        # An empty or whitespace-only RL_RUNTIME_TOKEN is *unset*, not "a token
         # nobody can guess": treating "" as configured served the desktop
         # surface while accepting a bare `Authorization: Bearer` header with an
         # empty value. Normalized once here (strip, empty → None) so router
@@ -50,13 +50,13 @@ class Settings:
 
     @staticmethod
     def from_env() -> "Settings":
-        hosts = os.environ.get("PC_ALLOWED_HOSTS", "127.0.0.1")
+        hosts = os.environ.get("RL_ALLOWED_HOSTS", "127.0.0.1")
         return Settings(
-            allowed_origin=os.environ.get("PC_ALLOWED_ORIGIN", "http://127.0.0.1:17681"),
+            allowed_origin=os.environ.get("RL_ALLOWED_ORIGIN", "http://127.0.0.1:17681"),
             allowed_hosts=tuple(h.strip() for h in hosts.split(",") if h.strip()),
-            contract_path=os.environ.get("PC_CONTRACT_PATH"),
-            max_request_bytes=int(os.environ.get("PC_MAX_REQUEST_BYTES", "4194304")),
-            run_dir=os.environ.get("PC_RUN_DIR"),
-            runtime_token=os.environ.get("PC_RUNTIME_TOKEN"),
-            instance_id=os.environ.get("PC_INSTANCE_ID"),
+            contract_path=os.environ.get("RL_CONTRACT_PATH"),
+            max_request_bytes=int(os.environ.get("RL_MAX_REQUEST_BYTES", "4194304")),
+            run_dir=os.environ.get("RL_RUN_DIR"),
+            runtime_token=os.environ.get("RL_RUNTIME_TOKEN"),
+            instance_id=os.environ.get("RL_INSTANCE_ID"),
         )

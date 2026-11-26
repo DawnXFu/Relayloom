@@ -62,7 +62,7 @@ def test_geo_template_saves_and_generates_explicit_direct_overrides(session):
     # The default table (migration import) also lands in the artifact: the
     # domestic-AI set stays DIRECT.  #35 changes the old expectation here:
     # overseas AI used to be absent, and now it must reach the AI group.
-    from proxy_converter.core.policy import AI_HOSTS
+    from relayloom.core.policy import AI_HOSTS
 
     for domain in ("feishu.cn", "kling.ai", "vidu.com", "arxiv.org"):
         assert rules.index(f"DOMAIN-SUFFIX,{domain},DIRECT") < first_remote
@@ -173,7 +173,7 @@ def test_all_devices_require_valid_config_output_sources(session):
 
 
 def test_fresh_install_uses_shipped_smart_default():
-    from proxy_converter.core.policy_seed import default_policy_document
+    from relayloom.core.policy_seed import default_policy_document
     assert default_policy_document() == template()
     changed = default_policy_document()
     changed["groups"].clear()
@@ -205,8 +205,8 @@ def test_personal_layer_is_separate_and_lands_before_opaque_rules():
 
 
 def test_client_default_does_not_force_proxy_dns():
-    from proxy_converter.core.policy import build_plan
-    from proxy_converter.adapters.mihomo import _dns_section
+    from relayloom.core.policy import build_plan
+    from relayloom.adapters.mihomo import _dns_section
     document = template()
     document["dns_intent"]["proxy_resolution"] = "client_default"
     dns = _dns_section(build_plan(document))
@@ -217,8 +217,8 @@ def test_dns_preview_matches_backend_for_shipped_and_edited_policies(tmp_path):
     """The editor preview must track real adapter semantics, including edits."""
     import copy
     import subprocess
-    from proxy_converter.core.policy import build_plan
-    from proxy_converter.adapters.mihomo import _dns_section
+    from relayloom.core.policy import build_plan
+    from relayloom.adapters.mihomo import _dns_section
 
     documents = [json.loads(path.read_text("utf-8")) for path in
                  (REPO_ROOT / "desktop/src/features/policy/templates").glob("acl4ssr-*.json")]

@@ -6,8 +6,8 @@ import json
 from urllib.parse import parse_qs, urlsplit
 
 from conftest import h, hw
-from proxy_converter.core.node_links import mapping_to_share_uri, parse_share_uri
-from proxy_converter.core.subscriptions import parse_subscription_node_links
+from relayloom.core.node_links import mapping_to_share_uri, parse_share_uri
+from relayloom.core.subscriptions import parse_subscription_node_links
 from test_generation import create_config_for_sources, wait_task
 from test_sources import SUB_A, create_subscription, patch_source, set_fetch
 

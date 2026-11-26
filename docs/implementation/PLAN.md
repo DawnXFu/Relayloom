@@ -21,7 +21,7 @@
 | P2 | 手动连通测试 | P1 | 先定“测试是否影响任何状态”，再做端点与界面 |
 | P3 | 刷新变化提示 | P1 | 呈现形式待用户定；不阻断刷新 |
 | P4 | 桌面界面按基线推进 | P1–P3 的接口确定 | 布局 A、窄窗与键盘走查 |
-| P5 | 桌面端与旧 Issue 绑定的 selfcheck 剥离 | 无 | `evidence/`、`checks.*.manifest.json` 只保留仍可复现的部分 |
+| P5 | ~~桌面端与旧 Issue 绑定的 selfcheck 剥离~~ 已完成 | — | 旧 `evidence/`、`checks.*.manifest.json`、kernel-handshake 与 selfcheck 脚本已删除 |
 | P6 | 候选包与真实客户端验收 | P1–P5 | Windows x64 首发；逐项关联需求与验收 |
 
 ## 需要用户决定

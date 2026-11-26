@@ -22,7 +22,7 @@ from test_generation import (
 )
 from test_policy import save_doc
 
-from proxy_converter.core.personal import (
+from relayloom.core.personal import (
     DEFAULT_PERSONAL_RULES,
     compose_personal,
     conflicts_for,

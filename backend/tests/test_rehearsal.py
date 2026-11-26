@@ -13,7 +13,7 @@ from __future__ import annotations
 import yaml
 
 from conftest import h
-from proxy_converter.core.rehearsal import (
+from relayloom.core.rehearsal import (
     personal_rule_keys,
     rehearse,
     rehearsal_failure_message,
@@ -321,9 +321,9 @@ def test_generation_stage_conflict_check_raises() -> None:
     _stage_validate touches no instance state, hence the None self."""
     import pytest
 
-    from proxy_converter.adapters.models import ArtifactFailure
-    from proxy_converter.application.generation import GenerationService
-    from proxy_converter.core.policy import build_plan
+    from relayloom.adapters.models import ArtifactFailure
+    from relayloom.application.generation import GenerationService
+    from relayloom.core.policy import build_plan
     from test_personal_rules import generation_doc
 
     items = [
@@ -357,8 +357,8 @@ def test_rehearsal_stage_skips_non_unified_shell() -> None:
     """The gate keys on the rendered shell (provider trio + ``MATCH,REJECT``),
     not on ``document.version``: the pre-unified document carries the same three
     rule sources yet must not be judged against unified-scheme expectations."""
-    from proxy_converter.adapters.models import RenderedArtifact
-    from proxy_converter.application.generation import GenerationService
+    from relayloom.adapters.models import RenderedArtifact
+    from relayloom.application.generation import GenerationService
 
     legacy = base_config()
     legacy["rule-providers"] = {
@@ -382,7 +382,7 @@ def test_rehearsal_stage_skips_non_unified_shell() -> None:
 
 
 def base_artifact():
-    from proxy_converter.adapters.models import RenderedArtifact
+    from relayloom.adapters.models import RenderedArtifact
 
     config = base_config()
     config["rule-providers"] = {

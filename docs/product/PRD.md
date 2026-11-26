@@ -1,4 +1,4 @@
-# Proxy Converter Stack — 产品需求文档（PRD）
+# Relayloom — 产品需求文档（PRD）
 
 - 版本：v2.0
 - 状态：产品模型已获用户确认；首版业务范围见 [MVP v2.0](MVP.md)，技术兼容矩阵与实施门禁未关闭。
