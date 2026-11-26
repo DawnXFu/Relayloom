@@ -2,9 +2,9 @@
 
 ## 产品目标
 
-Relayloom 的产品目标是开源、跨平台、本地优先的代理配置管理工作台，未来可自托管。用户维护代理来源、规则和策略，系统根据引用自动生成并校验各目标产物，经稳定订阅接口对外交付。完整产品边界、需求和验收条件见 [PRD v1.0](docs/product/PRD.md)与[产品章程](docs/governance/CHARTER.md)。
+Relayloom 的产品目标是开源、跨平台、本地优先的代理配置管理工作台，未来可自托管。用户维护代理来源、规则和策略，系统根据引用自动生成并校验各目标产物，经稳定订阅接口对外交付。完整产品边界、需求和验收条件见 [PRD v2.1](docs/product/PRD.md)与[产品章程](docs/governance/CHARTER.md)。
 
-首版范围与验收见 [MVP v1.0](docs/product/MVP.md)：导入代理、组合规则集与代理组、定义分流策略、自动维护最新有效产物。具体兼容矩阵与实施门禁尚待关闭，阶段见[项目状态](docs/governance/STATUS.md)。
+首版范围与验收见 [MVP v2.1](docs/product/MVP.md)：导入代理、组合规则集与代理组、定义分流策略、自动维护最新有效产物。具体兼容矩阵与实施门禁尚待关闭，阶段见[项目状态](docs/governance/STATUS.md)。
 
 后续任务与完成记录统一见[计划书](docs/implementation/PLAN.md)。
 

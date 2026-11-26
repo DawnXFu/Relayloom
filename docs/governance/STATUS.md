@@ -1,6 +1,6 @@
 # 项目阶段状态
 
-更新于 2026-11-26 · [PRD v1.0](../product/PRD.md) · [MVP v1.0](../product/MVP.md) · [决策 0010](../decisions/0010-new-project-baseline.md) · [0011](../decisions/0011-rename-everything-to-relayloom.md)
+更新于 2026-11-26 · [PRD v2.1](../product/PRD.md) · [MVP v2.1](../product/MVP.md) · [决策 0010](../decisions/0010-new-project-baseline.md) · [0011](../decisions/0011-rename-everything-to-relayloom.md)
 
 | 阶段 | 状态 | 门禁与证据 |
 |---|---|---|

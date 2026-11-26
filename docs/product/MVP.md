@@ -1,7 +1,8 @@
 # Relayloom — MVP 交付规格
 
-- 版本：v1.0（首发基线）
-- 依据：[PRD v1.0](PRD.md)、[0012 订阅刷新语义](../decisions/0012-subscription-refresh-and-lifetime.md)、[0004 本地订阅交付](../decisions/0004-local-subscription-delivery.md)
+- 版本：v2.1（首发基线）
+- 前版：继承自旧仓库的 v2.0；本次按 0012 刷新语义与 C-01～C-07 门禁修订。
+- 依据：[PRD v2.1](PRD.md)、[0012 订阅刷新语义](../decisions/0012-subscription-refresh-and-lifetime.md)、[0004 本地订阅交付](../decisions/0004-local-subscription-delivery.md)
 - 状态：2026-11-26 经用户确认首版核心流程、功能范围、输出目标与验收矩阵；具体兼容能力与实施条件按第 6 节逐项验证。
 
 ## 1. 核心场景

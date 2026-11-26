@@ -4,8 +4,8 @@
 
 | 入口 | 类型与状态 | 适用范围与权威 |
 |---|---|---|
-| [PRD](product/PRD.md) | v1.0 产品需求基线 | 长期业务模型、编号需求与待确认事项。 |
-| [MVP](product/MVP.md) | v1.0 首版范围（2026-11-26 冻结） | 首版需求、验收矩阵及未关闭门禁。 |
+| [PRD](product/PRD.md) | v2.1 产品需求基线 | 长期业务模型、编号需求与待确认事项。 |
+| [MVP](product/MVP.md) | v2.1 首版范围（2026-11-26 冻结） | 首版需求、验收矩阵及未关闭门禁。 |
 | [产品章程](governance/CHARTER.md) | 汇集已确认原则 | 与 PRD 共同约束目标和产品边界。 |
 | [工作流程](governance/WORKFLOW.md)、[状态](governance/STATUS.md) | 治理规则与当前阶段 | 审批、范围、追溯与验收。 |
 | [计划书](implementation/PLAN.md) | 进行中，待评审 | 剩余工作项、依赖与验收归属。 |

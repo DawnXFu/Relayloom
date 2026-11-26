@@ -1,6 +1,7 @@
 # Relayloom — 产品需求文档（PRD）
 
-- 版本：v1.0（Relayloom 首发基线）
+- 版本：v2.1（Relayloom 首发基线）
+- 前版：继承自旧仓库的 v2.0；本次按 [0012](../decisions/0012-subscription-refresh-and-lifetime.md) 与去旧产品化修订，不回退版本号。
 - 状态：产品模型与首版范围已获用户确认；技术兼容矩阵与实施门禁见 [MVP](MVP.md) 第 6 节。
 - 依据：[0002 业务模型](../decisions/0002-product-v2-mvp.md)、[0004 本地订阅交付](../decisions/0004-local-subscription-delivery.md)、[0006 按需增减格式](../decisions/0006-independent-output-formats.md)、[0007 客户端更新远程规则](../decisions/0007-client-rule-updates.md)、[0009 退役随包规则快照](../decisions/0009-retire-bundled-rule-snapshots.md)、[0012 订阅刷新语义与对象生命周期](../decisions/0012-subscription-refresh-and-lifetime.md)。
 - 说明：需求编号（SRC/RS/POL/CFG/GEN/PUB/WS）沿用历史编号以便追溯，含义以本文件为准。旧项目的需求文档随旧仓库归档，不再约束本项目；本项目与旧项目之间没有数据、格式或迁移关系。
