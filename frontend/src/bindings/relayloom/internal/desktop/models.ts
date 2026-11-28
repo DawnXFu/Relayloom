@@ -211,6 +211,13 @@ export interface Result<T> {
     "error"?: Problem | null;
 }
 
+export interface RoutingDraft {
+    "id"?: string;
+    "name": string;
+    "expectedRevision"?: string;
+    "classifications": resources$0.Classification[] | null;
+}
+
 export interface RuleCopyRequest {
     "id": string;
     "name": string;

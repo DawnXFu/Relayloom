@@ -304,6 +304,13 @@ func (s *ResourcesService) previewRule(ctx context.Context, request RuleImpactRe
 			ids = append(ids, id)
 		}
 	}
+	if isSet {
+		policies, err := s.workspace.workspace.RoutingRuleDependents(ctx, request.ID)
+		if err != nil {
+			return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取分流策略引用。")
+		}
+		ids = append(ids, policies...)
+	}
 	slices.Sort(ids)
 	return success(GroupImpact{Token: token.String(), Dependents: ids})
 }
