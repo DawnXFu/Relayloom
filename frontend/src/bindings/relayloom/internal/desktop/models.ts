@@ -19,6 +19,11 @@ export interface ChangeEvent {
     "targetId"?: string;
 }
 
+export interface DNSDraft {
+    "policy": resources$0.DNSPolicy;
+    "expectedRevision"?: string;
+}
+
 export interface EntryRefresh {
     "entryId": string;
     "changeSeq"?: string;

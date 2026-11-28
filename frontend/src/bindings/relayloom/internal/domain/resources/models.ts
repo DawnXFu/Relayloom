@@ -8,6 +8,35 @@ export interface Classification {
     "isFinal": boolean;
 }
 
+export interface DNSMatch {
+    "ruleSetId": string;
+    "resolverId": string;
+}
+
+export interface DNSPolicy {
+    "id": string;
+    "name": string;
+    "revision": string;
+    "resolvers": DNSResolver[] | null;
+    "requirements": DNSRequirement[] | null;
+    "matches": DNSMatch[] | null;
+    "defaultResolverId": string;
+}
+
+export interface DNSRequirement {
+    "id": string;
+    "name": string;
+}
+
+export interface DNSResolver {
+    "id": string;
+    "name": string;
+    "protocol": string;
+    "address": string;
+    "bootstrapId"?: string;
+    "requirementId": string;
+}
+
 export interface Group {
     "id": string;
     "owner"?: string;

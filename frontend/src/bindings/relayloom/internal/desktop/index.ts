@@ -15,6 +15,7 @@ export {
 export type {
     Capabilities,
     ChangeEvent,
+    DNSDraft,
     EntryRefresh,
     EntryRemovalConfirmation,
     EntryRemovalPreview,

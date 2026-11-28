@@ -13,28 +13,56 @@ import * as resources$0 from "../domain/resources/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function CopyDNS(request: $models.RuleCopyRequest): $CancellablePromise<$models.Result<resources$0.DNSPolicy>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.CopyDNS", request);
+}
+
 export function CopyRouting(request: $models.RuleCopyRequest): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.CopyRouting", request);
+}
+
+export function CreateDNS(draft: $models.DNSDraft): $CancellablePromise<$models.Result<resources$0.DNSPolicy>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.CreateDNS", draft);
 }
 
 export function CreateRouting(draft: $models.RoutingDraft): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.CreateRouting", draft);
 }
 
+export function DeleteDNS(confirmation: $models.GroupConfirmation): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.DeleteDNS", confirmation);
+}
+
 export function DeleteRouting(confirm: $models.GroupConfirmation): $CancellablePromise<$models.Result<string>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.DeleteRouting", confirm);
+}
+
+export function GetDNS(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.DNSPolicy>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.GetDNS", request);
 }
 
 export function GetRouting(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.GetRouting", request);
 }
 
+export function ListDNS(): $CancellablePromise<$models.Result<resources$0.DNSPolicy[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.ListDNS");
+}
+
 export function ListRouting(): $CancellablePromise<$models.Result<resources$0.RoutingPolicy[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.ListRouting");
 }
 
+export function PreviewDeleteDNS(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.GroupImpact>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.PreviewDeleteDNS", request);
+}
+
 export function PreviewDeleteRouting(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.GroupImpact>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.PreviewDeleteRouting", request);
+}
+
+export function UpdateDNS(draft: $models.DNSDraft): $CancellablePromise<$models.Result<resources$0.DNSPolicy>> {
+    return $Call.ByName("relayloom/internal/desktop.PoliciesService.UpdateDNS", draft);
 }
 
 export function UpdateRouting(draft: $models.RoutingDraft): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {

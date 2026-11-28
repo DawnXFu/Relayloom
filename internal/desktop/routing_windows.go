@@ -23,8 +23,9 @@ type routingDelete struct {
 }
 
 type PoliciesService struct {
-	workspace *WorkspaceService
-	pending   *routingDelete
+	workspace  *WorkspaceService
+	pending    *routingDelete
+	pendingDNS *dnsDeletion
 }
 
 func NewPoliciesService(workspace *WorkspaceService) *PoliciesService {

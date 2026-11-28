@@ -3,6 +3,10 @@
 
 export type {
     Classification,
+    DNSMatch,
+    DNSPolicy,
+    DNSRequirement,
+    DNSResolver,
     Group,
     Ref,
     RemoteRule,
