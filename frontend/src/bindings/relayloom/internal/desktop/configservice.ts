@@ -29,6 +29,10 @@ export function Delete(request: $models.GroupConfirmation): $CancellablePromise<
     return $Call.ByName("relayloom/internal/desktop.ConfigService.Delete", request);
 }
 
+export function ExportArtifact(request: $models.ArtifactExport): $CancellablePromise<$models.Result<$models.FileAction>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ExportArtifact", request);
+}
+
 export function Get(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.Configuration>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.Get", request);
 }
