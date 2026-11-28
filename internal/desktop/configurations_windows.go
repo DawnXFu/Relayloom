@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
-	"relayloom/internal/infrastructure/kernel"
 )
 
 type ConfigDraft struct {
@@ -44,7 +43,7 @@ type ConfigService struct {
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
-	s := &ConfigService{workspace: workspace, validator: kernel.NewValidator(kernel.KernelConfig{})}
+	s := &ConfigService{workspace: workspace}
 	workspace.rebindDelivery = func(port int, seq string) {
 		if s.subscriptionActive {
 			s.bindSubscriptions(port, seq)

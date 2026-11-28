@@ -10,6 +10,7 @@ type State struct {
 	Sequence    int64
 	Digest      string
 	LastSuccess string
+	LastAttempt string
 	Artifact    []byte
 	Selected    map[string]string
 	Diagnostics []Diagnostic

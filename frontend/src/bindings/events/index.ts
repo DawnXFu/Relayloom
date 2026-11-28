@@ -19,6 +19,11 @@ export const DefinitionChanged = "definition.changed";
 export const DeliveryChanged = "delivery.changed";
 
 /**
+ * Name of the custom event "diagnostics.changed".
+ */
+export const DiagnosticsChanged = "diagnostics.changed";
+
+/**
  * Name of the custom event "source.refresh.changed".
  */
 export const SourceRefreshChanged = "source.refresh.changed";
@@ -27,6 +32,11 @@ export const SourceRefreshChanged = "source.refresh.changed";
  * Name of the custom event "target.generation.changed".
  */
 export const TargetGenerationChanged = "target.generation.changed";
+
+/**
+ * Name of the custom event "task.changed".
+ */
+export const TaskChanged = "task.changed";
 
 /**
  * Name of the custom event "workspace.changed".

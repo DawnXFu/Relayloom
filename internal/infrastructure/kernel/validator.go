@@ -64,17 +64,37 @@ func (v *Validator) Fingerprint(format string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-func (v *Validator) Validate(ctx context.Context, format string, payload []byte) (issues []generation.Diagnostic) {
+func (v *Validator) Validate(ctx context.Context, format string, payload []byte) []generation.Diagnostic {
+	return v.WithApprovedBinary(ctx, format, func(ctx context.Context, home, executable string) error {
+		configName := "config.json"
+		if format == "mihomo" {
+			configName = "config.yaml"
+		}
+		configPath := filepath.Join(home, configName)
+		if err := os.WriteFile(configPath, payload, 0600); err != nil {
+			return err
+		}
+		args := []string{"check", "-c", configPath}
+		if format == "mihomo" {
+			args = []string{"-t", "-d", home, "-f", configPath}
+		}
+		return run(ctx, home, executable, nil, args...)
+	})
+}
+
+// WithApprovedBinary runs an internal fixed-purpose operation on the verified
+// staged binary. The callback must finish and reap all children before return.
+func (v *Validator) WithApprovedBinary(ctx context.Context, format string, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
 	fail := func(code string) []generation.Diagnostic {
 		return []generation.Diagnostic{{Code: code, Field: "kernel"}}
 	}
 	var binary BinaryConfig
-	var versionFlag, configName string
+	var versionFlag string
 	switch format {
 	case "mihomo":
-		binary, versionFlag, configName = v.config.Mihomo, "-v", "config.yaml"
+		binary, versionFlag = v.config.Mihomo, "-v"
 	case "singbox":
-		binary, versionFlag, configName = v.config.SingBox, "version", "config.json"
+		binary, versionFlag = v.config.SingBox, "version"
 	default:
 		return fail("KERNEL_NOT_CONFIGURED")
 	}
@@ -131,15 +151,7 @@ func (v *Validator) Validate(ctx context.Context, format string, payload []byte)
 	if output.truncated || version == "" || !slices.Contains(versions, version) {
 		return fail("KERNEL_UNAPPROVED")
 	}
-	configPath := filepath.Join(home, configName)
-	if err := os.WriteFile(configPath, payload, 0600); err != nil {
-		return fail("KERNEL_VALIDATION_FAILED")
-	}
-	args := []string{"check", "-c", configPath}
-	if format == "mihomo" {
-		args = []string{"-t", "-d", home, "-f", configPath}
-	}
-	if err := run(ctx, home, executable, nil, args...); err != nil {
+	if err := operation(ctx, home, executable); err != nil {
 		return fail("KERNEL_VALIDATION_FAILED")
 	}
 	return nil
@@ -209,13 +221,19 @@ func parseVersion(format string, output []byte) string {
 }
 
 func run(ctx context.Context, home, executable string, stdout io.Writer, args ...string) error {
+	cmd := Command(ctx, home, executable, args...)
+	cmd.Stdout = stdout
+	return runIsolated(cmd)
+}
+
+func Command(ctx context.Context, home, executable string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, executable, args...)
-	cmd.Dir, cmd.Stdout = home, stdout
+	cmd.Dir = home
 	cmd.WaitDelay = time.Second
 	cmd.Env = []string{
 		"HOME=" + home, "USERPROFILE=" + home, "APPDATA=" + home, "LOCALAPPDATA=" + home,
 		"TEMP=" + home, "TMP=" + home, "TMPDIR=" + home, "XDG_CONFIG_HOME=" + home,
 		"XDG_CACHE_HOME=" + home, "XDG_DATA_HOME=" + home, "XDG_STATE_HOME=" + home,
 	}
-	return runIsolated(cmd)
+	return cmd
 }

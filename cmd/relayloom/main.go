@@ -44,7 +44,10 @@ func runWorkspace(directory string) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("source.refresh.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("target.generation.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("delivery.changed")
+	application.RegisterEvent[desktop.ChangeEvent]("task.changed")
+	application.RegisterEvent[desktop.ChangeEvent]("diagnostics.changed")
 	workspaceService := desktop.NewWorkspaceService(workspace)
+	configService := desktop.NewConfigService(workspaceService)
 	app := application.New(application.Options{
 		Name: "Relayloom",
 		Assets: application.AssetOptions{
@@ -53,10 +56,12 @@ func runWorkspace(directory string) (err error) {
 		Windows: application.WindowsOptions{WebviewUserDataPath: profile},
 		Services: []application.Service{
 			application.NewService(workspaceService),
+			application.NewService(desktop.NewTasksService(workspaceService)),
 			application.NewService(desktop.NewSourceService(workspaceService)),
 			application.NewService(desktop.NewResourcesService(workspaceService)),
 			application.NewService(desktop.NewPoliciesService(workspaceService)),
-			application.NewService(desktop.NewConfigService(workspaceService)),
+			application.NewService(configService),
+			application.NewService(desktop.NewDiagnosticsService(workspaceService, configService)),
 		},
 	})
 	app.Window.NewWithOptions(application.WebviewWindowOptions{

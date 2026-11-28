@@ -13,12 +13,36 @@ export function CommitImport(confirm: $models.ImportConfirmation): $CancellableP
     return $Call.ByName("relayloom/internal/desktop.SourceService.CommitImport", confirm);
 }
 
+export function CreateManualDefinition(draft: $models.ManualDefinitionDraft): $CancellablePromise<$models.Result<$models.DefinitionSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.CreateManualDefinition", draft);
+}
+
+export function DeleteManualDefinition(request: $models.ManualDefinitionRemove): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.DeleteManualDefinition", request);
+}
+
+export function GetDefinition(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.DefinitionSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.GetDefinition", request);
+}
+
 export function GetEntry(request: $models.EntryRequest): $CancellablePromise<$models.Result<$models.EntryStatus>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.GetEntry", request);
 }
 
+export function GetNode(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.SourceNodeSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.GetNode", request);
+}
+
 export function List(page: $models.PageRequest): $CancellablePromise<$models.Result<$models.SourcePage>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.List", page);
+}
+
+export function ListEntries(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.SourceEntrySummary[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ListEntries", request);
+}
+
+export function ListNodes(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.SourceNodeSummary[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ListNodes", request);
 }
 
 export function ListRawRecords(query: $models.RawRecordRequest): $CancellablePromise<$models.Result<$models.RawRecordPage>> {
@@ -51,4 +75,8 @@ export function RemoveEntry(confirmation: $models.EntryRemovalConfirmation): $Ca
 
 export function UpdateEntry(request: $models.EntryUpdate): $CancellablePromise<$models.Result<$models.EntryStatus>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.UpdateEntry", request);
+}
+
+export function UpdateManualDefinition(draft: $models.ManualDefinitionDraft): $CancellablePromise<$models.Result<$models.DefinitionSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.UpdateManualDefinition", draft);
 }

@@ -190,6 +190,14 @@ func (s *ConfigService) planTarget(ctx context.Context, config resources.Configu
 	}
 	policy := ""
 	if target.Format != "uri_base64" {
+		if job.validator == nil {
+			runtime, err := loadRuntimeSettings(ctx, workspace)
+			if err != nil {
+				clear(previous.Artifact)
+				return job, err
+			}
+			job.validator = runtime.validator()
+		}
 		if fp, ok := job.validator.(interface{ Fingerprint(string) string }); ok {
 			policy = fp.Fingerprint(target.Format)
 		}
@@ -238,6 +246,7 @@ func (s *ConfigService) generate(ctx context.Context, job generationJob) {
 		}
 	}
 	state.Diagnostics = issues
+	state.LastAttempt = timestamp()
 	if len(issues) == 0 && len(data) > 0 {
 		state.LastSuccess = time.Now().UTC().Format(time.RFC3339Nano)
 		digest := sha256.Sum256(data)
@@ -255,7 +264,9 @@ func (s *ConfigService) generate(ctx context.Context, job generationJob) {
 		return
 	}
 	if app := application.Get(); app != nil {
-		app.Event.Emit("target.generation.changed", ChangeEvent{Type: "target.generation.changed",
-			Seq: strconv.FormatInt(job.plan.ObservedSeq, 10), SubjectKind: "configuration", SubjectID: job.configID, TargetID: target.ID})
+		event := ChangeEvent{Type: "target.generation.changed", Seq: strconv.FormatInt(job.plan.ObservedSeq, 10), SubjectKind: "configuration", SubjectID: job.configID, TargetID: target.ID}
+		app.Event.Emit(event.Type, event)
+		event.Type = "diagnostics.changed"
+		app.Event.Emit(event.Type, event)
 	}
 }

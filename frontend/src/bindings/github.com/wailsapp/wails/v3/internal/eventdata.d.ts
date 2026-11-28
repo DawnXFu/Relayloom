@@ -14,8 +14,10 @@ declare module "@wailsio/runtime" {
         interface CustomEvents {
             "definition.changed": desktop$0.ChangeEvent;
             "delivery.changed": desktop$0.ChangeEvent;
+            "diagnostics.changed": desktop$0.ChangeEvent;
             "source.refresh.changed": desktop$0.ChangeEvent;
             "target.generation.changed": desktop$0.ChangeEvent;
+            "task.changed": desktop$0.ChangeEvent;
             "workspace.changed": desktop$0.ChangeEvent;
         }
     }

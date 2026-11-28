@@ -266,7 +266,12 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	}
 	var graph []byte
 	var state source.IdentityState
+	var prior source.Reconciliation
 	if active.Refresh.State != "failed" && !bytes.Equal(active.Input.Raw, initial.input.Input.Raw) {
+		prior, err = s.readGraph(ctx, entry.SourceID)
+		if err != nil {
+			return problem[EntryRefresh]("SOURCE_READ_FAILED", "无法读取已有来源关联。")
+		}
 		payload, err := json.Marshal(active)
 		if err != nil {
 			return problem[EntryRefresh]("INTERNAL_ERROR", "无法保存刷新结果。")
@@ -290,6 +295,9 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	})
 	if err != nil {
 		return problem[EntryRefresh]("SOURCE_SAVE_FAILED", "无法保存刷新结果。")
+	}
+	if graph != nil && s.workspace.autoDetection != nil {
+		s.workspace.autoDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
 	}
 	result := EntryRefresh{EntryID: entry.ID, ChangeSeq: strconv.FormatInt(seq, 10), Result: active.Refresh}
 	if app := application.Get(); app != nil {

@@ -99,6 +99,7 @@ type storedSourceInput struct {
 	Validators sourceinput.Validators
 	Metadata   sourceinput.ServiceMetadata
 	Refresh    RefreshState
+	Manual     bool
 }
 
 type pendingImport struct {
@@ -294,11 +295,27 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	}
 	value := s.pending.value
 	s.workspace.mu.Lock()
-	graph, related, err := s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
+	prior, err := s.readGraph(ctx, value.SourceID)
+	if err == nil && value.ExistingSource && len(prior.Links) > 0 {
+		var first storedSourceInput
+		first, err = s.savedEntry(ctx, prior.Links[0].EntryID)
+		if err == nil && first.Manual {
+			s.workspace.mu.Unlock()
+			s.clearImport()
+			return problem[ImportedSourceChange]("INVALID_INPUT", "自建连接请通过节点编辑操作修改。")
+		}
+	}
 	var revision int64
 	if err == nil {
-		value.Graph, value.Identity = graph, related.State
-		revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
+		var related source.Reconciliation
+		value.Graph, related, err = s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
+		if err == nil {
+			value.Identity = related.State
+			revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
+			if err == nil && s.workspace.autoDetection != nil {
+				s.workspace.autoDetection(ctx, value.SourceID, sourceIdentityDelta{prior.State, related.State})
+			}
+		}
 	}
 	s.workspace.mu.Unlock()
 	if errors.Is(err, sqlite.ErrRevisionConflict) {

@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 
+	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -29,15 +31,23 @@ type Capabilities struct {
 }
 
 type WorkspaceSettings struct {
-	RefreshMinutes   int    `json:"refreshMinutes"`
-	SubscriptionPort int    `json:"subscriptionPort"`
-	Revision         string `json:"revision"`
+	RefreshMinutes             int                  `json:"refreshMinutes"`
+	SubscriptionPort           int                  `json:"subscriptionPort"`
+	Revision                   string               `json:"revision"`
+	Mihomo                     KernelStatus         `json:"mihomo"`
+	SingBox                    KernelStatus         `json:"singBox"`
+	DetectionEndpoints         []detection.Endpoint `json:"detectionEndpoints"`
+	DefaultDetectionEndpointID string               `json:"defaultDetectionEndpointId"`
 }
 
 type SettingsUpdate struct {
-	RefreshMinutes   int    `json:"refreshMinutes"`
-	SubscriptionPort *int   `json:"subscriptionPort,omitempty"`
-	ExpectedRevision string `json:"expectedRevision"`
+	RefreshMinutes             int                   `json:"refreshMinutes"`
+	SubscriptionPort           *int                  `json:"subscriptionPort,omitempty"`
+	ExpectedRevision           string                `json:"expectedRevision"`
+	Mihomo                     *KernelUpdate         `json:"mihomo,omitempty"`
+	SingBox                    *KernelUpdate         `json:"singBox,omitempty"`
+	DetectionEndpoints         *[]detection.Endpoint `json:"detectionEndpoints,omitempty"`
+	DefaultDetectionEndpointID *string               `json:"defaultDetectionEndpointId,omitempty"`
 }
 
 type FileAction struct {
@@ -62,11 +72,13 @@ type pendingRestore struct {
 }
 
 type WorkspaceService struct {
-	workspace      *sqlite.Workspace
-	mu             sync.Mutex
-	pending        *pendingRestore
-	generation     uint64
-	rebindDelivery func(port int, seq string)
+	workspace          *sqlite.Workspace
+	mu                 sync.Mutex
+	pending            *pendingRestore
+	generation         uint64
+	rebindDelivery     func(port int, seq string)
+	autoDetection      func(context.Context, string, sourceIdentityDelta)
+	interruptDetection func(context.Context)
 }
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
@@ -94,7 +106,11 @@ func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSett
 	if err != nil {
 		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
 	}
-	return success(WorkspaceSettings{RefreshMinutes: settings.RefreshMinutes, SubscriptionPort: settings.SubscriptionPort, Revision: strconv.FormatInt(settings.Revision, 10)})
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+	}
+	return success(settingsView(settings, runtime))
 }
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
@@ -115,6 +131,21 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if err != nil {
 		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
 	}
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+	}
+	var runtimePayload []byte
+	if update.Mihomo != nil || update.SingBox != nil || update.DetectionEndpoints != nil || update.DefaultDetectionEndpointID != nil {
+		if !applyRuntimeUpdate(update, &runtime) {
+			return problem[WorkspaceSettings]("INVALID_INPUT", "请检查内核本机路径、批准摘要及检测端点。")
+		}
+		runtimePayload, err = json.Marshal(runtime)
+		defer clear(runtimePayload)
+		if err != nil {
+			return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存运行配置。")
+		}
+	}
 	port := current.SubscriptionPort
 	if update.SubscriptionPort != nil {
 		port = *update.SubscriptionPort
@@ -125,7 +156,7 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		}
 	}
 	nextRevision, err := s.workspace.UpdateSettings(ctx, sqlite.Settings{
-		RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: revision,
+		RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: revision, Runtime: runtimePayload,
 	})
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
 		result := problem[WorkspaceSettings]("REVISION_CONFLICT", "设置已更新，请重新读取后保存。")
@@ -142,7 +173,7 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		s.rebindDelivery(port, seq)
 	}
 	emitWorkspaceChange(seq)
-	return success(WorkspaceSettings{RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: seq})
+	return success(settingsView(sqlite.Settings{RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: nextRevision}, runtime))
 }
 
 func (s *WorkspaceService) RequestQuit() Result[bool] {
@@ -253,6 +284,9 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 		return problem[WorkspaceStatus]("RESTORE_FAILED", "无法恢复工作区，请重新打开应用以确认当前数据。")
 	}
 	s.generation++
+	if s.interruptDetection != nil {
+		s.interruptDetection(context.WithoutCancel(ctx))
+	}
 	restored, err := s.workspace.Settings(context.WithoutCancel(ctx))
 	if err != nil {
 		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "恢复后无法读取工作区状态。")

@@ -15,6 +15,7 @@ type Settings struct {
 	RefreshMinutes   int
 	SubscriptionPort int
 	Revision         int64
+	Runtime          []byte
 }
 
 func (w *Workspace) Settings(ctx context.Context) (Settings, error) {
@@ -55,6 +56,14 @@ func (w *Workspace) UpdateSettings(ctx context.Context, settings Settings) (int6
 		return 0, errors.New("invalid subscription port")
 	}
 	var revision int64
+	var runtime []byte
+	if settings.Runtime != nil {
+		var err error
+		runtime, err = w.SealPayload(PayloadIdentity{ObjectID: w.id, Kind: "runtime-settings", Version: 1}, settings.Runtime)
+		if err != nil {
+			return 0, err
+		}
+	}
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			UPDATE workspace_meta SET change_seq=change_seq+1
@@ -75,16 +84,43 @@ func (w *Workspace) UpdateSettings(ctx context.Context, settings Settings) (int6
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO workspace_settings VALUES (1, ?)
 			ON CONFLICT(id) DO UPDATE SET refresh_minutes=excluded.refresh_minutes`, settings.RefreshMinutes)
-		if err != nil || settings.SubscriptionPort == 0 {
+		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS delivery_settings (
-			id INTEGER PRIMARY KEY CHECK (id=1), port INTEGER NOT NULL CHECK (port BETWEEN 1024 AND 65535)
-		) STRICT`); err != nil {
+		if settings.SubscriptionPort != 0 {
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS delivery_settings (
+				id INTEGER PRIMARY KEY CHECK (id=1), port INTEGER NOT NULL CHECK (port BETWEEN 1024 AND 65535)
+			) STRICT`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_settings VALUES (1,?) ON CONFLICT(id) DO UPDATE SET port=excluded.port`, settings.SubscriptionPort); err != nil {
+				return err
+			}
+		}
+		if runtime != nil {
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS runtime_settings(id INTEGER PRIMARY KEY CHECK(id=1),payload BLOB NOT NULL) STRICT`); err != nil {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO runtime_settings VALUES (1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, runtime)
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO delivery_settings VALUES (1,?) ON CONFLICT(id) DO UPDATE SET port=excluded.port`, settings.SubscriptionPort)
-		return err
+		return nil
 	})
 	return revision, err
+}
+
+func (w *Workspace) RuntimeSettings(ctx context.Context) ([]byte, error) {
+	var exists bool
+	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='runtime_settings')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	var payload []byte
+	err := w.db.QueryRowContext(ctx, `SELECT payload FROM runtime_settings WHERE id=1`).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return w.OpenPayload(PayloadIdentity{ObjectID: w.id, Kind: "runtime-settings", Version: 1}, payload)
 }

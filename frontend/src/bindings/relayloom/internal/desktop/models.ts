@@ -6,6 +6,9 @@
 import * as generation$0 from "../application/generation/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as detection$0 from "../domain/detection/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as resources$0 from "../domain/resources/models.js";
 
 export interface ArtifactExport {
@@ -53,6 +56,28 @@ export interface DNSDraft {
     "expectedRevision"?: string;
 }
 
+export interface DefinitionSummary {
+    "id": string;
+    "nodeId": string;
+    "sourceId": string;
+    "name": string;
+    "protocol": string;
+    "transport"?: string;
+    "tls": boolean;
+    "manual": boolean;
+    "revision": string;
+}
+
+export interface DetectionScope {
+    "scope": string;
+    "subjectId"?: string;
+}
+
+export interface DetectionTaskList {
+    "state"?: string;
+    "limit"?: number;
+}
+
 export interface Diagnostic {
     "id": string;
     "code": string;
@@ -64,6 +89,17 @@ export interface Diagnostic {
     "impact": string;
     "action"?: string;
     "time": string;
+}
+
+export interface DiagnosticImpact {
+    "configurationIds": string[] | null;
+    "targetIds": string[] | null;
+}
+
+export interface DiagnosticQuery {
+    "subjectId"?: string;
+    "targetId"?: string;
+    "severity"?: string;
 }
 
 export interface EntryRefresh {
@@ -188,6 +224,35 @@ export interface ImportedSourceChange {
     "changeSeq": string;
 }
 
+export interface KernelApproval {
+    "sha256": string;
+    "version": string;
+}
+
+export interface KernelStatus {
+    "state": string;
+    "filename"?: string;
+    "approvals": KernelApproval[] | null;
+}
+
+export interface KernelUpdate {
+    "path": string;
+    "approvals": KernelApproval[] | null;
+}
+
+export interface ManualDefinitionDraft {
+    "name": string;
+    "uri": string;
+    "definitionId"?: string;
+    "expectedRevision"?: string;
+}
+
+export interface ManualDefinitionRemove {
+    "definitionId": string;
+    "expectedRevision": string;
+    "confirm": boolean;
+}
+
 export interface PageRequest {
     "cursor"?: string;
     "limit"?: number;
@@ -258,6 +323,11 @@ export interface Result<T> {
     "error"?: Problem | null;
 }
 
+export interface RetryDetectionRequest {
+    "id": string;
+    "requestId": string;
+}
+
 export interface RoutingDraft {
     "id"?: string;
     "name": string;
@@ -318,6 +388,23 @@ export interface SettingsUpdate {
     "refreshMinutes": number;
     "subscriptionPort"?: number | null;
     "expectedRevision": string;
+    "mihomo"?: KernelUpdate | null;
+    "singBox"?: KernelUpdate | null;
+    "detectionEndpoints"?: detection$0.Endpoint[] | null;
+    "defaultDetectionEndpointId"?: string | null;
+}
+
+export interface SourceEntrySummary {
+    "id": string;
+    "kind": string;
+    "manual": boolean;
+    "status": EntryStatus;
+}
+
+export interface SourceNodeSummary {
+    "id": string;
+    "name": string;
+    "definitions": DefinitionSummary[] | null;
 }
 
 export interface SourcePage {
@@ -368,6 +455,10 @@ export interface WorkspaceSettings {
     "refreshMinutes": number;
     "subscriptionPort": number;
     "revision": string;
+    "mihomo": KernelStatus;
+    "singBox": KernelStatus;
+    "detectionEndpoints": detection$0.Endpoint[] | null;
+    "defaultDetectionEndpointId": string;
 }
 
 export interface WorkspaceStatus {
