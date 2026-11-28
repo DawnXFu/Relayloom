@@ -1,6 +1,11 @@
 package desktop
 
 import (
+	"bytes"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -38,6 +43,15 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	if !first.OK || first.Data.State != "current" || first.Data.Digest == "" {
 		t.Fatal("missing initial artifact")
 	}
+	if !configs.SetSubscriptionEnabled(ctx, SubscriptionChange{ID: id, Enabled: true}).OK {
+		t.Fatal("enable subscription failed")
+	}
+	entry, err := workspace.Subscription(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + subscriptionAddress + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token)
+	clear(entry.Token)
 	config.Scope = nil
 	updated := configs.Update(ctx, ConfigDraft{Definition: config, ExpectedRevision: config.Revision})
 	if !updated.OK {
@@ -55,6 +69,25 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	stale := configs.GetArtifactStatus(ctx, target)
 	if !stale.OK || stale.Data.State != "stale" || stale.Data.Digest != first.Data.Digest {
 		t.Fatal("restart lost last valid artifact")
+	}
+	state, err := workspace.GenerationState(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(state.Artifact)
+	path = filepath.Join(t.TempDir(), "export.txt")
+	if err := writeArtifact(path, state.Artifact); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(file)
+	response := httptest.NewRecorder()
+	configs.serveSubscription(response, httptest.NewRequest(http.MethodGet, url, nil))
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), file) {
+		t.Fatal("persisted subscription and file export differ after restart")
 	}
 	config = *updated.Data
 	config.Targets = nil
