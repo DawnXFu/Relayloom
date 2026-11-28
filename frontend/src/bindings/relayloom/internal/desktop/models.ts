@@ -25,6 +25,43 @@ export interface FileAction {
     "cancelled": boolean;
 }
 
+export interface ImportConfirmation {
+    "token": string;
+}
+
+export interface ImportDraft {
+    "name": string;
+    "kind": string;
+    "text"?: string;
+    "url"?: string;
+    "inputHandle"?: string;
+}
+
+export interface ImportPreview {
+    "token"?: string;
+    "format": string;
+    "completeCount": number;
+    "issueCount": number;
+    "otherCount": number;
+    "code"?: string;
+}
+
+export interface ImportedSourceChange {
+    "sourceId": string;
+    "entryId": string;
+    "changeSeq": string;
+}
+
+export interface PageRequest {
+    "cursor"?: string;
+    "limit"?: number;
+}
+
+export interface PickedImportFile {
+    "handle"?: string;
+    "cancelled": boolean;
+}
+
 export interface Problem {
     "code": string;
     "message": string;
@@ -32,6 +69,25 @@ export interface Problem {
     "diagnosticIds": string[] | null;
     "retryable": boolean;
     "currentRevision"?: string;
+}
+
+export interface RawRecordPage {
+    "items": RawRecordSummary[] | null;
+    "next"?: number;
+    "snapshotSeq": string;
+}
+
+export interface RawRecordRequest {
+    "entryId": string;
+    "after": number;
+    "limit"?: number;
+}
+
+export interface RawRecordSummary {
+    "index": number;
+    "state": string;
+    "code"?: string;
+    "protocol"?: string;
 }
 
 export interface RestoreConfirmation {
@@ -53,6 +109,20 @@ export interface Result<T> {
 export interface SettingsUpdate {
     "refreshMinutes": number;
     "expectedRevision": string;
+}
+
+export interface SourcePage {
+    "items": SourceSummary[] | null;
+    "nextCursor"?: string;
+    "snapshotSeq": string;
+}
+
+export interface SourceSummary {
+    "id": string;
+    "name": string;
+    "entryId": string;
+    "kind": string;
+    "importedAt": string;
 }
 
 export interface WorkspaceSettings {

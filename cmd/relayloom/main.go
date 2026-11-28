@@ -40,13 +40,18 @@ func runWorkspace(directory string) (err error) {
 		return fmt.Errorf("prepare WebView2 profile: %w", err)
 	}
 	application.RegisterEvent[desktop.ChangeEvent]("workspace.changed")
+	application.RegisterEvent[desktop.ChangeEvent]("definition.changed")
+	workspaceService := desktop.NewWorkspaceService(workspace)
 	app := application.New(application.Options{
 		Name: "Relayloom",
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
 		},
-		Windows:  application.WindowsOptions{WebviewUserDataPath: profile},
-		Services: []application.Service{application.NewService(desktop.NewWorkspaceService(workspace))},
+		Windows: application.WindowsOptions{WebviewUserDataPath: profile},
+		Services: []application.Service{
+			application.NewService(workspaceService),
+			application.NewService(desktop.NewSourceService(workspaceService)),
+		},
 	})
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Relayloom", Width: 1180, Height: 760, URL: "/",

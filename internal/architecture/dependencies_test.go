@@ -4,16 +4,22 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
 func TestCoreDependencyDirection(t *testing.T) {
-	cmd := exec.Command("go", "list", "-json", "./...")
+	cmd := exec.Command("go", "list", "-mod=readonly", "-json", "./internal/...")
 	cmd.Dir = "../.."
+	cmd.Env = append(os.Environ(), "GOTMPDIR="+t.TempDir())
 	output, err := cmd.Output()
 	if err != nil {
+		var failure *exec.ExitError
+		if errors.As(err, &failure) {
+			t.Fatalf("go list: %v: %s", err, failure.Stderr)
+		}
 		t.Fatal(err)
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(output)))
