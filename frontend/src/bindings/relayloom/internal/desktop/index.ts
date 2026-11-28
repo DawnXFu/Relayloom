@@ -67,6 +67,8 @@ export type {
     SourceRefresh,
     SourceRequest,
     SourceSummary,
+    SubscriptionChange,
+    SubscriptionStatus,
     TargetPreflight,
     TargetSelection,
     WorkspaceSettings,

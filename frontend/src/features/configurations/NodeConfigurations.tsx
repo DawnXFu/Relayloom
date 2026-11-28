@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Typography } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService, SourceService } from '../../bindings/relayloom/internal/desktop';
 import type { Result } from '../../bindings/relayloom/internal/desktop/models';
@@ -30,11 +30,52 @@ function Artifact({ target }: { target: Target }) {
     {status.data?.diagnostics?.map((item) => <Typography.Text key={`${item.code}-${item.subjectId}`} type="secondary">{item.code}</Typography.Text>)}
     {status.error && <Alert type="error" message={status.error.message} />}
     <Button disabled={!digest} onClick={() => { exportFile.reset(); setConfirm(true); }}>导出节点订阅</Button>
+    <Subscription targetId={target.id} />
     <Modal open={confirm} title="导出节点订阅" okText="选择保存位置" cancelText="取消"
       onCancel={() => setConfirm(false)} confirmLoading={exportFile.isPending}
       onOk={() => { if (digest) exportFile.mutate(digest); }}>
       <p>文件包含连接凭据。{status.data?.state === 'stale' && '此次导出使用最近一次成功生成的内容。'}</p>
       {exportFile.error && <Alert type="error" message={exportFile.error.message} />}
+    </Modal>
+  </Space>;
+}
+
+function Subscription({ targetId }: { targetId: string }) {
+  const [url, setURL] = useState('');
+  const status = useQuery({
+    queryKey: ['subscription', targetId],
+    queryFn: async () => unwrap(await ConfigService.GetSubscriptionStatus({ id: targetId })),
+  });
+  const change = useMutation({
+    mutationFn: async (action: 'enable' | 'disable' | 'rotate' | 'reveal') => {
+      if (action === 'reveal') {
+        setURL(unwrap(await ConfigService.GetSubscriptionURL({ id: targetId })));
+        return;
+      }
+      setURL('');
+      if (action === 'rotate') {
+        unwrap(await ConfigService.ResetSubscriptionCredential({ id: targetId }));
+      } else {
+        unwrap(await ConfigService.SetSubscriptionEnabled({ id: targetId, enabled: action === 'enable' }));
+      }
+      await status.refetch();
+    },
+  });
+  const state = status.data?.state;
+  return <Space wrap>
+    {state && <Button loading={change.isPending} onClick={() => change.mutate(state === 'disabled' ? 'enable' : 'disable')}>
+      {state === 'disabled' ? '启用本机订阅' : '停用本机订阅'}
+    </Button>}
+    {state === 'enabled' && <>
+      <Button disabled={change.isPending} onClick={() => change.mutate('reveal')}>查看订阅地址</Button>
+      <Popconfirm title="重置后原订阅地址立即失效" onConfirm={() => change.mutate('rotate')} okText="重置" cancelText="取消">
+        <Button disabled={change.isPending}>重置地址</Button>
+      </Popconfirm>
+    </>}
+    {state === 'unavailable' && <Alert type="warning" message="本机订阅端口不可用。" />}
+    {(status.error ?? change.error) && <Alert type="error" message={(status.error ?? change.error)?.message} />}
+    <Modal open={url !== ''} title="本机订阅地址" onCancel={() => setURL('')} footer={null}>
+      {url && <Typography.Paragraph copyable>{url}</Typography.Paragraph>}
     </Modal>
   </Space>;
 }

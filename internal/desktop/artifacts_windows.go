@@ -37,6 +37,7 @@ func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequ
 }
 
 func (s *ConfigService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.startSubscriptions()
 	ctx, s.stopGeneration = context.WithCancel(ctx)
 	s.generationStopped = make(chan struct{})
 	go func() {
@@ -56,6 +57,9 @@ func (s *ConfigService) ServiceStartup(ctx context.Context, _ application.Servic
 }
 
 func (s *ConfigService) ServiceShutdown() error {
+	if s.subscriptionServer != nil {
+		_ = s.subscriptionServer.Close()
+	}
 	if s.stopGeneration != nil {
 		s.stopGeneration()
 		<-s.generationStopped

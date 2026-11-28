@@ -325,6 +325,15 @@ export interface SourceSummary {
     "importedAt": string;
 }
 
+export interface SubscriptionChange {
+    "id": string;
+    "enabled": boolean;
+}
+
+export interface SubscriptionStatus {
+    "state": string;
+}
+
 export interface TargetPreflight {
     "diagnostics": generation$0.Diagnostic[] | null;
     "selections": TargetSelection[] | null;

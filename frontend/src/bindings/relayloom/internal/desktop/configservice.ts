@@ -45,6 +45,14 @@ export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePr
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetEffectiveScope", request);
 }
 
+export function GetSubscriptionStatus(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionStatus", request);
+}
+
+export function GetSubscriptionURL(request: $models.GroupRequest): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionURL", request);
+}
+
 export function List(): $CancellablePromise<$models.Result<resources$0.Configuration[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.List");
 }
@@ -66,6 +74,14 @@ export function PreviewDelete(request: $models.RuleImpactRequest): $CancellableP
 
 export function PreviewImpact(draft: $models.ConfigDraft): $CancellablePromise<$models.Result<$models.ConfigImpact>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImpact", draft);
+}
+
+export function ResetSubscriptionCredential(request: $models.GroupRequest): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ResetSubscriptionCredential", request);
+}
+
+export function SetSubscriptionEnabled(request: $models.SubscriptionChange): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.SetSubscriptionEnabled", request);
 }
 
 export function Update(draft: $models.ConfigDraft): $CancellablePromise<$models.Result<resources$0.Configuration>> {

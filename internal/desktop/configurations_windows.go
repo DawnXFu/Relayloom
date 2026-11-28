@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"time"
 
@@ -30,6 +31,7 @@ type pendingConfig struct {
 }
 
 type ConfigService struct {
+	subscriptionServer *http.Server
 	workspace          *WorkspaceService
 	pending            *pendingConfig
 	stopGeneration     context.CancelFunc
