@@ -1,0 +1,29 @@
+body {
+  margin: 0;
+  background: #f9fafc;
+  color: #233446;
+  font: 14px "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+}
+
+main {
+  padding: 24px;
+}
+
+.page-header, .page-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-header {
+  justify-content: space-between;
+}
+
+.page-header h1, .page-header p {
+  margin: 0;
+}
+
+.page-header p {
+  color: #5e6c7c;
+}

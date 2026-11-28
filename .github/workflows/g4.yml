@@ -1,0 +1,26 @@
+name: G4 Windows build
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm install --global npm@11.19.0
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+      - run: go test -mod=readonly ./...
+      - run: go vet -mod=readonly ./...
+      - run: go build -mod=readonly -o build/relayloom.exe ./cmd/relayloom
