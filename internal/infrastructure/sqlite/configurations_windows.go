@@ -4,10 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"strconv"
 
 	"relayloom/internal/domain/resources"
 )
+
+// TargetFormat resolves only the owning configuration and rejects tombstones.
+func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, error) {
+	var id string
+	var payload []byte
+	err := w.db.QueryRowContext(ctx, `SELECT c.id,c.payload FROM object_identity AS t JOIN configuration AS c ON c.id=t.owner_id
+		WHERE t.id=? AND t.kind='target' AND t.tombstone=0`, targetID).Scan(&id, &payload)
+	if err != nil {
+		return "", err
+	}
+	plain, err := w.OpenPayload(PayloadIdentity{ObjectID: id, Kind: "configuration", Version: 1}, payload)
+	if err != nil {
+		return "", err
+	}
+	defer clear(plain)
+	var cfg resources.Configuration
+	if err := json.Unmarshal(plain, &cfg); err != nil {
+		return "", err
+	}
+	for _, target := range cfg.Targets {
+		if target.ID == targetID {
+			return target.Format, nil
+		}
+	}
+	return "", fmt.Errorf("target identity has no definition")
+}
 
 func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configuration, error) {
 	var exists bool

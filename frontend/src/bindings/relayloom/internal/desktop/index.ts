@@ -22,6 +22,7 @@ export type {
     ConfigDraft,
     ConfigImpact,
     DNSDraft,
+    Diagnostic,
     EntryRefresh,
     EntryRemovalConfirmation,
     EntryRemovalPreview,

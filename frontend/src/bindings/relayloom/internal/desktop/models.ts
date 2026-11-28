@@ -53,6 +53,19 @@ export interface DNSDraft {
     "expectedRevision"?: string;
 }
 
+export interface Diagnostic {
+    "id": string;
+    "code": string;
+    "severity": string;
+    "subject": string;
+    "targetId"?: string;
+    "fieldPath"?: string;
+    "reason": string;
+    "impact": string;
+    "action"?: string;
+    "time": string;
+}
+
 export interface EntryRefresh {
     "entryId": string;
     "changeSeq"?: string;
@@ -303,6 +316,7 @@ export interface RuleSetDraft {
 
 export interface SettingsUpdate {
     "refreshMinutes": number;
+    "subscriptionPort"?: number | null;
     "expectedRevision": string;
 }
 
@@ -335,6 +349,8 @@ export interface SubscriptionChange {
 
 export interface SubscriptionStatus {
     "state": string;
+    "port": number;
+    "diagnostic"?: Diagnostic | null;
 }
 
 export interface TargetPreflight {
@@ -350,6 +366,7 @@ export interface TargetSelection {
 
 export interface WorkspaceSettings {
     "refreshMinutes": number;
+    "subscriptionPort": number;
     "revision": string;
 }
 

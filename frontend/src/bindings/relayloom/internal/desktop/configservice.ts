@@ -45,6 +45,10 @@ export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePr
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetEffectiveScope", request);
 }
 
+export function GetSubscriptionServerStatus(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionServerStatus");
+}
+
 export function GetSubscriptionStatus(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionStatus", request);
 }
@@ -74,6 +78,10 @@ export function PreviewDelete(request: $models.RuleImpactRequest): $CancellableP
 
 export function PreviewImpact(draft: $models.ConfigDraft): $CancellablePromise<$models.Result<$models.ConfigImpact>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImpact", draft);
+}
+
+export function RebindSubscriptionServer(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.RebindSubscriptionServer");
 }
 
 export function ResetSubscriptionCredential(request: $models.GroupRequest): $CancellablePromise<$models.Result<boolean>> {

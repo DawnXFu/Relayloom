@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -20,28 +22,62 @@ type ArtifactExport struct {
 	ConfirmSecrets bool   `json:"confirmSecrets"`
 }
 
+type deliveryFormat struct{ extension, media, label string }
+
+func deliveryFormatFor(format string) (deliveryFormat, bool) {
+	switch format {
+	case "uri_base64":
+		return deliveryFormat{".txt", "text/plain; charset=utf-8", "节点订阅"}, true
+	case "mihomo":
+		return deliveryFormat{".yaml", "application/yaml; charset=utf-8", "Mihomo YAML"}, true
+	case "singbox":
+		return deliveryFormat{".json", "application/json; charset=utf-8", "sing-box JSON"}, true
+	}
+	return deliveryFormat{}, false
+}
+
 func (s *ConfigService) ExportArtifact(ctx context.Context, request ArtifactExport) Result[FileAction] {
 	if !validUUID(request.TargetID) || len(request.ExpectedDigest) != 64 || !request.ConfirmSecrets {
 		return problem[FileAction]("CONFIRMATION_REQUIRED", "请确认导出包含连接凭据的文件。")
 	}
-	path, err := application.Get().Dialog.SaveFile().SetFilename("Relayloom.txt").AddFilter("节点订阅", "*.txt").PromptForSingleSelection()
+	s.workspace.mu.Lock()
+	format, err := s.workspace.workspace.TargetFormat(ctx, request.TargetID)
+	s.workspace.mu.Unlock()
+	delivery, ok := deliveryFormatFor(format)
+	if err != nil || !ok {
+		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
+	}
+	path, err := application.Get().Dialog.SaveFile().SetFilename("Relayloom"+delivery.extension).AddFilter(delivery.label, "*"+delivery.extension).PromptForSingleSelection()
 	if err != nil {
 		return problem[FileAction]("FILE_DIALOG_FAILED", "无法选择导出位置。")
 	}
 	if path == "" {
 		return success(FileAction{Cancelled: true})
 	}
-	if localSelectedPath(path) != nil || !strings.EqualFold(filepath.Ext(path), ".txt") {
-		return problem[FileAction]("INVALID_INPUT", "请选择本地 .txt 文件。")
+	return s.exportArtifactToPath(ctx, request, path)
+}
+
+func (s *ConfigService) exportArtifactToPath(ctx context.Context, request ArtifactExport, path string) Result[FileAction] {
+	if !request.ConfirmSecrets {
+		return problem[FileAction]("CONFIRMATION_REQUIRED", "请确认导出包含连接凭据的文件。")
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
+	format, err := s.workspace.workspace.TargetFormat(ctx, request.TargetID)
+	delivery, ok := deliveryFormatFor(format)
+	if err != nil || !ok {
+		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
+	}
+	if localSelectedPath(path) != nil || !strings.EqualFold(filepath.Ext(path), delivery.extension) {
+		return problem[FileAction]("INVALID_INPUT", "请选择本地 "+delivery.extension+" 文件。")
+	}
 	state, err := s.workspace.workspace.GenerationState(ctx, request.TargetID)
 	defer clear(state.Artifact)
 	if err != nil || len(state.Artifact) == 0 {
 		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
 	}
-	if state.Digest != request.ExpectedDigest {
+	digest := sha256.Sum256(state.Artifact)
+	if state.Digest != request.ExpectedDigest || state.Digest != hex.EncodeToString(digest[:]) {
 		return problem[FileAction]("REVISION_CONFLICT", "产物已更新，请检查后重新导出。")
 	}
 	if err := writeArtifact(path, state.Artifact); err != nil {

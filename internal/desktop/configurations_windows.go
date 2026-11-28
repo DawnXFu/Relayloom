@@ -33,6 +33,9 @@ type pendingConfig struct {
 
 type ConfigService struct {
 	subscriptionServer *http.Server
+	subscriptionPort   int
+	subscriptionIssue  string
+	subscriptionActive bool
 	workspace          *WorkspaceService
 	pending            *pendingConfig
 	stopGeneration     context.CancelFunc
@@ -41,7 +44,13 @@ type ConfigService struct {
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
-	return &ConfigService{workspace: workspace, validator: kernel.NewValidator(kernel.KernelConfig{})}
+	s := &ConfigService{workspace: workspace, validator: kernel.NewValidator(kernel.KernelConfig{})}
+	workspace.rebindDelivery = func(port int, seq string) {
+		if s.subscriptionActive {
+			s.bindSubscriptions(port, seq)
+		}
+	}
+	return s
 }
 
 func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configuration] {

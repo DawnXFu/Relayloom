@@ -29,12 +29,14 @@ type Capabilities struct {
 }
 
 type WorkspaceSettings struct {
-	RefreshMinutes int    `json:"refreshMinutes"`
-	Revision       string `json:"revision"`
+	RefreshMinutes   int    `json:"refreshMinutes"`
+	SubscriptionPort int    `json:"subscriptionPort"`
+	Revision         string `json:"revision"`
 }
 
 type SettingsUpdate struct {
 	RefreshMinutes   int    `json:"refreshMinutes"`
+	SubscriptionPort *int   `json:"subscriptionPort,omitempty"`
 	ExpectedRevision string `json:"expectedRevision"`
 }
 
@@ -60,10 +62,11 @@ type pendingRestore struct {
 }
 
 type WorkspaceService struct {
-	workspace  *sqlite.Workspace
-	mu         sync.Mutex
-	pending    *pendingRestore
-	generation uint64
+	workspace      *sqlite.Workspace
+	mu             sync.Mutex
+	pending        *pendingRestore
+	generation     uint64
+	rebindDelivery func(port int, seq string)
 }
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
@@ -91,7 +94,7 @@ func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSett
 	if err != nil {
 		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
 	}
-	return success(WorkspaceSettings{settings.RefreshMinutes, strconv.FormatInt(settings.Revision, 10)})
+	return success(WorkspaceSettings{RefreshMinutes: settings.RefreshMinutes, SubscriptionPort: settings.SubscriptionPort, Revision: strconv.FormatInt(settings.Revision, 10)})
 }
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
@@ -108,8 +111,21 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current, err := s.workspace.Settings(ctx)
+	if err != nil {
+		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
+	}
+	port := current.SubscriptionPort
+	if update.SubscriptionPort != nil {
+		port = *update.SubscriptionPort
+		if port < 1024 || port > 65535 {
+			result := problem[WorkspaceSettings]("INVALID_INPUT", "订阅端口必须在 1024 到 65535 之间。")
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{Path: "subscriptionPort", Code: "OUT_OF_RANGE", Message: result.Error.Message})
+			return result
+		}
+	}
 	nextRevision, err := s.workspace.UpdateSettings(ctx, sqlite.Settings{
-		RefreshMinutes: update.RefreshMinutes, Revision: revision,
+		RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: revision,
 	})
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
 		result := problem[WorkspaceSettings]("REVISION_CONFLICT", "设置已更新，请重新读取后保存。")
@@ -122,8 +138,11 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存工作区设置。")
 	}
 	seq := strconv.FormatInt(nextRevision, 10)
+	if port != current.SubscriptionPort && s.rebindDelivery != nil {
+		s.rebindDelivery(port, seq)
+	}
 	emitWorkspaceChange(seq)
-	return success(WorkspaceSettings{update.RefreshMinutes, seq})
+	return success(WorkspaceSettings{RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: seq})
 }
 
 func (s *WorkspaceService) RequestQuit() Result[bool] {
@@ -239,6 +258,9 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "恢复后无法读取工作区状态。")
 	}
 	seq := strconv.FormatInt(restored.Revision, 10)
+	if s.rebindDelivery != nil {
+		s.rebindDelivery(restored.SubscriptionPort, seq)
+	}
 	emitWorkspaceChange(seq)
 	return success(WorkspaceStatus{State: "ready", ChangeSeq: seq})
 }

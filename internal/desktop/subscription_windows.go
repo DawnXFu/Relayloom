@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -13,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"golang.org/x/sys/windows"
 )
 
 const subscriptionAddress = "127.0.0.1:47891"
@@ -23,7 +27,9 @@ type SubscriptionChange struct {
 }
 
 type SubscriptionStatus struct {
-	State string `json:"state"`
+	State      string      `json:"state"`
+	Port       int         `json:"port"`
+	Diagnostic *Diagnostic `json:"diagnostic,omitempty"`
 }
 
 func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request GroupRequest) Result[SubscriptionStatus] {
@@ -34,14 +40,12 @@ func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request Group
 	if err != nil {
 		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅状态。")
 	}
-	state := "disabled"
+	status := s.deliveryStatus()
 	if entry.Enabled {
-		state = "enabled"
-		if s.subscriptionServer == nil {
-			state = "unavailable"
-		}
+		return success(status)
 	}
-	return success(SubscriptionStatus{State: state})
+	status.State = "disabled"
+	return success(status)
 }
 
 func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupRequest) Result[string] {
@@ -52,7 +56,7 @@ func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupReq
 	if err != nil || !entry.Enabled || s.subscriptionServer == nil {
 		return problem[string]("DELIVERY_UNAVAILABLE", "本机订阅当前不可用。")
 	}
-	return success("http://" + subscriptionAddress + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
+	return success("http://" + subscriptionEndpoint(s.subscriptionPort) + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
 }
 
 func (s *ConfigService) SetSubscriptionEnabled(ctx context.Context, request SubscriptionChange) Result[bool] {
@@ -90,17 +94,100 @@ func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabl
 	if err := workspace.SaveSubscription(ctx, id, entry, digest[:]); err != nil {
 		return problem[bool]("DELIVERY_UNAVAILABLE", "无法保存本机订阅。")
 	}
+	settings, _ := workspace.Settings(ctx)
+	emitDelivery(strconv.FormatInt(settings.Revision, 10), id)
 	return success(true)
 }
 
-func (s *ConfigService) startSubscriptions() {
-	listener, err := net.Listen("tcp4", subscriptionAddress)
+func subscriptionEndpoint(port int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[SubscriptionStatus] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
+		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅端口。")
+	}
+	status := s.deliveryStatus()
+	status.Port = settings.SubscriptionPort
+	return success(status)
+}
+
+func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[SubscriptionStatus] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	settings, err := s.workspace.workspace.Settings(ctx)
+	if err != nil {
+		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅端口。")
+	}
+	s.subscriptionActive = true
+	s.bindSubscriptions(settings.SubscriptionPort, strconv.FormatInt(settings.Revision, 10))
+	return success(s.deliveryStatus())
+}
+
+func (s *ConfigService) deliveryStatus() SubscriptionStatus {
+	status := SubscriptionStatus{State: "enabled", Port: s.subscriptionPort}
+	if s.subscriptionServer == nil {
+		code := s.subscriptionIssue
+		if code == "" {
+			code = "DELIVERY_UNAVAILABLE"
+		}
+		reason := "本机订阅监听未启动。"
+		if code == "SUBSCRIPTION_PORT_CONFLICT" {
+			reason = "订阅端口已占用。"
+		}
+		status.State = "unavailable"
+		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: "本机订阅无法访问。"}
+	}
+	return status
+}
+
+// bindSubscriptions is called with the workspace lock held.
+func (s *ConfigService) bindSubscriptions(port int, seq string) {
+	if s.subscriptionServer != nil {
+		if s.subscriptionPort == port {
+			return
+		}
+		_ = s.subscriptionServer.Close()
+		s.subscriptionServer = nil
+	}
+	s.subscriptionPort, s.subscriptionIssue = port, ""
+	address := subscriptionEndpoint(port)
+	listener, err := net.Listen("tcp4", address)
+	if err != nil {
+		s.subscriptionIssue = "DELIVERY_UNAVAILABLE"
+		if errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES) {
+			s.subscriptionIssue = "SUBSCRIPTION_PORT_CONFLICT"
+		}
+		emitDelivery(seq, "")
 		return
 	}
-	server := s.subscriptionHTTP(subscriptionAddress)
+	server := s.subscriptionHTTP(address)
 	s.subscriptionServer = server
-	go func() { _ = server.Serve(listener) }()
+	go func() {
+		err := server.Serve(listener)
+		if !errors.Is(err, http.ErrServerClosed) {
+			s.workspace.mu.Lock()
+			defer s.workspace.mu.Unlock()
+			if s.subscriptionServer == server {
+				s.subscriptionServer, s.subscriptionIssue = nil, "DELIVERY_UNAVAILABLE"
+				emitDelivery(seq, "")
+			}
+		}
+	}()
+	emitDelivery(seq, "")
+}
+
+func emitDelivery(seq, id string) {
+	if app := application.Get(); app != nil {
+		kind := "target"
+		if id == "" {
+			kind = "workspace"
+		}
+		app.Event.Emit("delivery.changed", ChangeEvent{Type: "delivery.changed", Seq: seq, SubjectKind: kind, SubjectID: id, TargetID: id})
+	}
 }
 
 func (s *ConfigService) subscriptionHTTP(address string) *http.Server {
@@ -115,13 +202,8 @@ func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	token, valid := strings.CutPrefix(r.URL.Path, "/s/")
-	if r.Host != address || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" {
+	if r.Host != address || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.IsAbs() {
 		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	secret, err := base64.RawURLEncoding.Strict().DecodeString(token)
@@ -130,13 +212,18 @@ func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request
 		http.NotFound(w, r)
 		return
 	}
-	content := s.subscriptionContent(r.Context(), secret)
+	content, media := s.subscriptionContent(r.Context(), secret)
 	defer clear(content)
 	if len(content) == 0 {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", media)
 	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
@@ -144,23 +231,31 @@ func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) []byte {
+func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) ([]byte, string) {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	workspace := s.workspace.workspace
 	digest := sha256.Sum256(secret)
 	id, err := workspace.SubscriptionTarget(ctx, digest[:])
 	if err != nil || id == "" {
-		return nil
+		return nil, ""
 	}
 	entry, err := workspace.Subscription(ctx, id)
 	defer clear(entry.Token)
 	if err != nil || !entry.Enabled || subtle.ConstantTimeCompare(entry.Token, secret) != 1 {
-		return nil
+		return nil, ""
+	}
+	format, err := workspace.TargetFormat(ctx, id)
+	if err != nil {
+		return nil, ""
+	}
+	delivery, found := deliveryFormatFor(format)
+	if !found {
+		return nil, ""
 	}
 	state, err := workspace.GenerationState(ctx, id)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	return state.Artifact
+	return state.Artifact, delivery.media
 }
