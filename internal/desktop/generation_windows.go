@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 
+	"relayloom/internal/adapters/targetmihomo"
+	"relayloom/internal/adapters/targetsingbox"
 	"relayloom/internal/adapters/targeturi"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
@@ -25,10 +27,8 @@ func (s *ConfigService) PreflightTarget(ctx context.Context, request GroupReques
 			continue
 		}
 		target := config.Targets[index]
-		if target.Format != "uri_base64" {
-			return problem[TargetPreflight]("UNSUPPORTED_CAPABILITY", "完整配置适配器尚未接入。")
-		}
-		snapshot, issues, err := s.resolveURI(ctx, config, target, nil)
+		snapshot, content, issues, err := s.compileTarget(ctx, config, target, nil)
+		clear(content)
 		if err != nil {
 			return problem[TargetPreflight]("SOURCE_READ_FAILED", "无法读取目标依赖。")
 		}
@@ -53,6 +53,10 @@ type TargetSelection struct {
 }
 
 func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []generation.Diagnostic, error) {
+	return s.resolveNodes(ctx, config, target, previous, targeturi.Compatible)
+}
+
+func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string, compatible func(source.Connection) bool) (generation.Snapshot, []generation.Diagnostic, error) {
 	workspace := s.workspace.workspace
 	graph, err := workspace.GroupGraph(ctx)
 	if err != nil {
@@ -90,8 +94,68 @@ func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configu
 			issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: target.ID, Field: "scope"})
 		}
 	}
-	snapshot, selectionIssues := generation.Resolve(config, target, scope, nodes, previous, targeturi.Compatible)
+	snapshot, selectionIssues := generation.Resolve(config, target, scope, nodes, previous, compatible)
 	return snapshot, append(selectionIssues, issues...), nil
+}
+
+func (s *ConfigService) compileTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []byte, []generation.Diagnostic, error) {
+	if target.Format == "uri_base64" {
+		snapshot, issues, err := s.resolveURI(ctx, config, target, previous)
+		if err != nil || len(issues) > 0 {
+			return snapshot, nil, issues, err
+		}
+		content, err := targeturi.Compile(snapshot)
+		return snapshot, content, issues, err
+	}
+	compatible, compile := targetmihomo.Compatible, targetmihomo.Compile
+	if target.Format == "singbox" {
+		compatible, compile = targetsingbox.Compatible, targetsingbox.Compile
+	}
+	snapshot, issues, err := s.resolveNodes(ctx, config, target, previous, compatible)
+	if err != nil || len(issues) > 0 {
+		return snapshot, nil, issues, err
+	}
+	workspace := s.workspace.workspace
+	groups, err := workspace.GroupGraph(ctx)
+	if err != nil {
+		return snapshot, nil, nil, err
+	}
+	rules, err := workspace.RuleGraph(ctx)
+	if err != nil {
+		return snapshot, nil, nil, err
+	}
+	var routing resources.RoutingPolicy
+	if config.RoutingPolicyID != "" {
+		policies, err := workspace.RoutingPolicies(ctx)
+		if err != nil {
+			return snapshot, nil, nil, err
+		}
+		for _, policy := range policies {
+			if policy.ID == config.RoutingPolicyID {
+				routing = policy
+				break
+			}
+		}
+	}
+	var dns resources.DNSPolicy
+	if config.DNSPolicyID != "" {
+		policies, err := workspace.DNSPolicies(ctx)
+		if err != nil {
+			return snapshot, nil, nil, err
+		}
+		for _, policy := range policies {
+			if policy.ID == config.DNSPolicyID {
+				dns = policy
+				break
+			}
+		}
+	}
+	full, issues := generation.ResolvePolicies(config, snapshot, groups.ConfigurationScope(config), groups, rules, routing, dns)
+	if len(issues) > 0 {
+		return snapshot, nil, issues, nil
+	}
+	content, issues, err := compile(full)
+	return snapshot, content, issues, err
 }
 
 func (s *ConfigService) readTargetNodes(ctx context.Context, sourceID string, ids []string, nodes map[string]generation.Node) (bool, error) {

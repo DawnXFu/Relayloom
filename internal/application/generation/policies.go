@@ -1,0 +1,160 @@
+package generation
+
+import (
+	"slices"
+
+	"relayloom/internal/domain/resources"
+)
+
+type Route struct {
+	ID       string
+	Outbound resources.Ref
+	Atoms    []resources.RuleAtom
+	Remote   []resources.RuleNode
+	Final    bool
+}
+
+type Resolver struct {
+	resources.DNSResolver
+	Outbound resources.Ref
+}
+
+type DNSMatch struct {
+	ResolverID string
+	Atoms      []resources.RuleAtom
+	Remote     []resources.RuleNode
+}
+
+type FullSnapshot struct {
+	Snapshot
+	Groups            []resources.Group
+	Routes            []Route
+	Resolvers         []Resolver
+	DNSMatches        []DNSMatch
+	DefaultResolverID string
+}
+
+func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope resources.Scope, groups resources.GroupGraph,
+	rules resources.RuleGraph, routing resources.RoutingPolicy, dns resources.DNSPolicy) (FullSnapshot, []Diagnostic) {
+	out := FullSnapshot{Snapshot: snapshot}
+	issues := []Diagnostic{}
+	report := func(code, id, field string) {
+		issues = append(issues, Diagnostic{Code: code, SubjectID: id, TargetID: snapshot.Target.ID, Field: field})
+	}
+	binding := func(items []resources.Binding, id, field string) resources.Ref {
+		for _, item := range items {
+			if item.RequirementID != id {
+				continue
+			}
+			ref := item.Outbound
+			switch ref.Kind {
+			case "builtin":
+				if ref.ID == "DIRECT" || ref.ID == "REJECT" {
+					return ref
+				}
+			case "group":
+				if slices.Contains(scope.Groups, ref.ID) {
+					return ref
+				}
+			case "node":
+				if slices.Contains(scope.Nodes, ref.ID) {
+					return ref
+				}
+			}
+		}
+		report("BINDING_MISSING", id, field)
+		return resources.Ref{}
+	}
+	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleNode) {
+		var atoms []resources.RuleAtom
+		var remote []resources.RuleNode
+		seen := make(map[string]bool)
+		for _, id := range ids {
+			scope := rules.Expand(id)
+			if len(scope.Missing) > 0 || forDNS && !scope.DNSApplicable {
+				report("INVALID_RULE_SCOPE", id, "rules")
+				continue
+			}
+			for _, node := range scope.Nodes {
+				if seen[node.ID] {
+					continue
+				}
+				seen[node.ID] = true
+				atoms = append(atoms, node.Atoms...)
+				if node.Remote != nil {
+					remote = append(remote, node)
+				}
+			}
+		}
+		if len(atoms) == 0 && len(remote) == 0 {
+			report("EMPTY_RULE_SCOPE", subject, "rules")
+		}
+		return atoms, remote
+	}
+	for _, id := range scope.Groups {
+		group := groups.Groups[id]
+		if len(group.Members) == 0 {
+			report("EMPTY_GROUP", id, "scope")
+		}
+		for _, member := range group.Members {
+			if member.Kind == "source" && len(groups.SourceNodes[member.ID]) == 0 {
+				report("EMPTY_SOURCE", member.ID, "scope")
+			}
+		}
+		for i := range group.Members {
+			if group.Members[i].Kind != "source" {
+				continue
+			}
+			if group.Selected != nil && *group.Selected == group.Members[i] {
+				nodes := groups.SourceNodes[group.Members[i].ID]
+				if len(nodes) != 1 {
+					report("AMBIGUOUS_FIXED_MEMBER", group.ID, "scope")
+					continue
+				}
+				selected := resources.Ref{Kind: "node", ID: nodes[0]}
+				group.Selected = &selected
+			}
+		}
+		members := make([]resources.Ref, 0, len(group.Members))
+		for _, member := range group.Members {
+			if member.Kind != "source" {
+				members = append(members, member)
+				continue
+			}
+			for _, id := range groups.SourceNodes[member.ID] {
+				members = append(members, resources.Ref{Kind: "node", ID: id})
+			}
+		}
+		group.Members = members
+		out.Groups = append(out.Groups, group)
+	}
+	if routing.ID == "" || routing.ID != config.RoutingPolicyID || len(routing.Classifications) == 0 {
+		report("ROUTING_POLICY_REQUIRED", config.ID, "routingPolicyId")
+	}
+	for _, row := range routing.Classifications {
+		route := Route{ID: row.ID, Final: row.Final, Outbound: binding(config.RoutingBindings, row.ID, "routingBindings")}
+		if !row.Final {
+			route.Atoms, route.Remote = conditions(row.RuleSetIDs, row.ID, false)
+		}
+		out.Routes = append(out.Routes, route)
+	}
+	if config.DNSPolicyID != "" && dns.ID != config.DNSPolicyID {
+		report("MISSING_REFERENCE", config.DNSPolicyID, "dnsPolicyId")
+	}
+	out.DefaultResolverID = dns.DefaultResolverID
+	for _, item := range dns.Resolvers {
+		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: binding(config.DNSBindings, item.RequirementID, "dnsBindings")})
+	}
+	for _, item := range dns.Matches {
+		atoms, remote := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
+		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote})
+	}
+	return out, issues
+}
+
+func OutboundTag(ref resources.Ref) string {
+	if ref.Kind == "builtin" {
+		return ref.ID
+	}
+	return ref.Kind + "-" + ref.ID
+}
