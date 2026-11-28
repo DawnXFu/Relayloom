@@ -2,7 +2,7 @@
 
 ## 当前正式状态（2026-11-28）
 
-**G1/G2 已正式关闭，G3 建议 PASS，待用户批准。** 六项技术方向已获批，核心机制具备开发可行性证据。C-01～07 完整验证开放，责任阶段与内核使用边界已列入准入申请。批准后可授权启动 G4，从 I01 领项。24 项正式 AC 归 G5。 [G3 审核](../technical-design/G3-07-freeze-review.md) · [门禁台账](GATES.md)
+**G1～G3 已正式关闭，G4 已获授权启动。** C-01～07 完整验证按批准的责任阶段继续，24 项正式 AC 归 G5。开发进度见计划书。 [冻结决定 0025](../decisions/0025-g3-freeze-g4-authorization.md) · [门禁台账](GATES.md) · [计划书](../implementation/PLAN.md)
 
 更新于 2026-11-26 · [PRD v2.1](../requirements/PRD.md) · [MVP v2.1](../requirements/MVP.md) · [决策 0010](../decisions/0010-new-project-baseline.md) · [0011](../decisions/0011-rename-everything-to-relayloom.md)
 
@@ -29,7 +29,7 @@
 
 ## 下一步
 
-用户批准 G3 及余项验证安排并授权进入 G4 后，按计划书领取 I01，每项完成后勾选并附证据。 [计划书](../implementation/PLAN.md)
+按工作包依赖推进 G4，完成后在计划书记录开发证据。 [计划书](../implementation/PLAN.md)
 
 ## 生命周期管理历史（2026-11-27）
 

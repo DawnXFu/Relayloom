@@ -1,10 +1,10 @@
 # G3-07 · 整体审核与开发准入
 
-2026-11-28 · **建议 G3 PASS，待用户批准。** 实测覆盖 Wails/WebView2 宿主、SQLite 恢复、订阅交付、两个完整目标的 TCP/UDP、规则与 DNS 路径，以及节点 URI 往返。现有证据支持按 0024 开发 MVP，未发现会阻断开发或要求大规模返工的缺口。外部内核风险可通过受控开发范围管理，真实流量接入前须完成版本及使用范围的放行。首选由用户独立取得经验证的上游内核。 [运行证据](G3-02-validation-results.md) · [安全与许可](dependency-baseline.md)
+2026-11-28 · **G3 PASS，用户已正式批准冻结并授权 G4。** 实测覆盖 Wails/WebView2 宿主、SQLite 恢复、订阅交付、两个完整目标的 TCP/UDP、规则与 DNS 路径，以及节点 URI 往返。外部内核接入真实流量前须完成版本及使用范围的放行。首选由用户独立取得经验证的上游内核。 [批准记录](../decisions/0025-g3-freeze-g4-authorization.md) · [运行证据](G3-02-validation-results.md) · [安全与许可](dependency-baseline.md)
 
 ## 专项余项与责任阶段
 
-C-01～07 的完整专项验证均开放。MVP §6 将其列为实施前条件，本次随 G3 申请批准下表的验证顺序和准入边界。MVP 功能及 24 项正式验收标准继续有效。 [专项实测](G3-02-validation-results.md) · [MVP](../requirements/MVP-v2.2.md) · [实施追溯](G3-06-implementation-test-plan.md)
+C-01～07 的完整专项验证均开放，按用户批准的下表顺序执行。MVP 功能及 24 项正式验收标准继续有效。 [专项实测](G3-02-validation-results.md) · [MVP](../requirements/MVP-v2.2.md) · [实施追溯](G3-06-implementation-test-plan.md)
 
 | 专项 | 开发前结论 | G4 开发测试与完成条件 | G5 正式验收 |
 |---|---|---|---|
@@ -18,6 +18,6 @@ C-01～07 的完整专项验证均开放。MVP §6 将其列为实施前条件�
 
 开发前必须具备核心可行性证据、内核使用边界和许可路径，本轮已建立。正式安装包签名与最终分发许可归 G6。macOS/Linux、跨设备备份及系统代理运行接管按既定 MVP 边界延期。剩余验证可能调整支持矩阵或发布准备度。若开发证据要求改变已批准架构或冻结需求，提交受影响的决策和范围供审核。
 
-## 批准入口
+## 实施入口
 
-I01～I18 的范围、依赖和验收路径已明确。批准本次 G3 准入及验证安排并授权进入 G4 后可领 I01，台账记录批准范围、日期和对应提交。 [实施入口](../implementation/PLAN.md) · [门禁台账](../governance/GATES.md)
+G4 按 I01～I18 的依赖及验收路径执行。 [实施计划](../implementation/PLAN.md) · [门禁台账](../governance/GATES.md)

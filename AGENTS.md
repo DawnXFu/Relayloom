@@ -9,8 +9,8 @@
 
 ## 生命周期约束（0013）
 
-先读 [生命周期](docs/governance/LIFECYCLE.md) 和 [门禁台账](docs/governance/GATES.md)。G1/G2 已冻结，G3 已获准启动；未获相应阶段批准不改业务代码、不运行构建、不发布。旧路径兼容入口非权威正文；从阶段 README 获取正文。
+先读 [生命周期](docs/governance/LIFECYCLE.md) 和 [门禁台账](docs/governance/GATES.md)。G1～G3 已冻结，G4 已获准启动。从 [实施计划](docs/implementation/PLAN.md) 按依赖领取工作包。G5 和 G6 各需相应授权。
 
 ## G1 正式冻结（0018）
 
-2026-11-27 用户整体批准 [PRD v2.2](docs/requirements/PRD-v2.2.md)、[MVP v2.2](docs/requirements/MVP-v2.2.md) 及 [整体审核补正](docs/requirements/G1-FREEZE-REVIEW.md)。[0018](docs/decisions/0018-g1-requirements-freeze.md) 记录批准及历史替代关系。PP-01～14 不重议；v2.1、增量草案和旧计划仅作历史依据。G2 已独立获用户授权，前五项设计批准见 [0019](docs/decisions/0019-g2-object-function-flow.md)、[0020](docs/decisions/0020-g2-information-interaction.md)；C-01～07 及新版 AC 未执行。G2 已正式冻结、G3 已获准启动，见 [0022](docs/decisions/0022-g2-product-design-freeze.md)。从 [技术设计入口](docs/technical-design/README.md) 领取 G3 设计与专项验证任务；未获 G3 门禁批准不启动 G4、不改正式业务代码、正式契约及锁文件、不构建正式产品、不发布。独立验证实验须遵守阶段范围。
+2026-11-27 用户整体批准 [PRD v2.2](docs/requirements/PRD-v2.2.md)、[MVP v2.2](docs/requirements/MVP-v2.2.md) 及 [整体审核补正](docs/requirements/G1-FREEZE-REVIEW.md)。[0018](docs/decisions/0018-g1-requirements-freeze.md) 记录批准及历史替代关系。PP-01～14 不重议；v2.1、增量草案和旧计划仅作历史依据。G2 和 G3 冻结见 [0022](docs/decisions/0022-g2-product-design-freeze.md) 与 [0025](docs/decisions/0025-g3-freeze-g4-authorization.md)。C-01～07 余项按 [G3-07](docs/technical-design/G3-07-freeze-review.md) 验证。未放行内核仅限受控合成实验。

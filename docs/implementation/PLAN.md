@@ -1,4 +1,12 @@
-# 计划书（草案，待评审）
+# 工程开发计划
+
+## G4 执行台账
+
+2026-11-28 · 用户已批准关闭 G3 并启动 G4。I02～I18 按工作包依赖推进。I12/I13/I16 接入真实对端前须完成内核放行。 [0025](../decisions/0025-g3-freeze-g4-authorization.md) · [工作包与 AC](../technical-design/G3-06-implementation-test-plan.md) · [专项分工](../technical-design/G3-07-freeze-review.md) · [内核使用边界](../technical-design/dependency-baseline.md)
+
+- [ ] I01 · 工程骨架、CI、工具链锁、分层依赖测试及 G2 通用组件。实施中。WS-05/08，M-AC-15/24。
+
+## 历史实施记录
 
 更新于 2026-11-26 · 基线见[决策 0010](../decisions/0010-new-project-baseline.md)，阶段见[状态](../governance/STATUS.md)
 
@@ -42,7 +50,3 @@ P1–P6 保留为原实施计划，不据此启动任务；节点检测核心边
 
 P1～P6 为历史台账。PP-07 已确认检测只记录结果，P2 不再待用户决定；P3 呈现归 G2。G2 待独立批准，G3 后方可重审实施计划；不启动任何代码任务。
 
-## G3 候选新实施计划（0024）
-新版 [18 项工作包及全部 AC 追溯](../technical-design/G3-06-implementation-test-plan.md) 已编制；待 G3 总门禁关闭及 G4 授权后正式领项。旧 P1～P6 仅历史记录，未发布 GitHub Issue。当前无新版实施项已完成。
-
-2026-11-28 准入审核建议 G3 PASS。C-01～07 完整验证仍开放，G4 与 G5 的责任工作包及验收条件已明确。用户批准后 I01 先建工程骨架和工具链锁。I12/I13/I16 处理真实对端前须按依赖基线完成内核放行。 [准入与专项分工](../technical-design/G3-07-freeze-review.md) · [依赖基线](../technical-design/dependency-baseline.md)
