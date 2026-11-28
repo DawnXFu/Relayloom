@@ -5,7 +5,7 @@ Electron + React + Vite 工作台，五个页签：配置管理、来源、统�
 没有设备实体、历史发布页或自动恢复指针。FastAPI 是受主进程管理的内部业务进程，不依赖网页服务或旧 CLI。
 
 - [当前架构与开发入口](../README.md)
-- [实现基线](../docs/current/implementation-baseline.md)
+- [实现基线](../docs/technical-design/current/implementation-baseline.md)
 - [设计基线与原型](../DESIGN.md)
 
 ## 开发

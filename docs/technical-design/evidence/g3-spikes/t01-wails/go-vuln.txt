@@ -1,0 +1,20 @@
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6859
+    HTTP/1 server crash due to MaxBytesReader header race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6859
+  Standard library
+    Found in: net/http@go1.27.3
+    Fixed in: net/http@go1.27.4
+    Vulnerable symbols found:
+      #1: http.CanonicalHeaderKey
+      #2: http.Client.Do
+      #3: http.Client.Get
+      #4: http.ClientConn.Close
+      #5: http.ClientConn.RoundTrip
+      Use '-show traces' to see the other 73 found symbols
+
+Your code is affected by 1 vulnerability from the Go standard library.
+This scan found no other vulnerabilities in packages you import or modules you
+require.
+Use '-show verbose' for more details.

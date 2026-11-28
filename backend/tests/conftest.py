@@ -20,7 +20,7 @@ from relayloom.web.settings import Settings
 REPO_ROOT = Path(__file__).resolve().parents[2]
 POLICY_TEMPLATES = REPO_ROOT / "desktop" / "src" / "features" / "policy" / "templates"
 CONTRACT_PATH = REPO_ROOT / "contracts" / "openapi.yaml"
-COPY_PATH = REPO_ROOT / "docs" / "design" / "api-contract.yaml"
+COPY_PATH = REPO_ROOT / "docs" / "technical-design" / "api-contract.yaml"
 DESKTOP_TYPES_PATH = (
     REPO_ROOT / "desktop" / "src" / "api" / "generated" / "openapi-types.ts"
 )

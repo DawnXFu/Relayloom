@@ -1,0 +1,640 @@
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6940
+    Unbounded allocation from peer-declared frame length in github.com/gobwas/ws
+  More info: https://pkg.go.dev/vuln/GO-2026-6940
+  Module: github.com/gobwas/ws
+    Found in: github.com/gobwas/ws@v1.4.0
+    Fixed in: github.com/gobwas/ws@v1.5.0
+    Vulnerable symbols found:
+      #1: ws.MustReadFrame
+      #2: ws.ReadFrame
+      #3: wsutil.CipherReader.Read
+      #4: wsutil.ControlHandler.Handle
+      #5: wsutil.ControlHandler.HandleClose
+      Use '-show traces' to see the other 39 found symbols
+
+Vulnerability #2: GO-2026-6888
+    Excessive memory allocation when decompressing crafted streams in
+    github.com/andybalholm/brotli
+  More info: https://pkg.go.dev/vuln/GO-2026-6888
+  Module: github.com/andybalholm/brotli
+    Found in: github.com/andybalholm/brotli@v1.1.1
+    Fixed in: github.com/andybalholm/brotli@v1.2.7
+    Vulnerable symbols found:
+      #1: brotli.Reader.Read
+      #2: brotli.decodeError.Error
+
+Vulnerability #3: GO-2026-6866
+    Check all ancestor namespace transitions when rendering raw text in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6866
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.62.0
+    Vulnerable symbols found:
+      #1: html.Render
+
+Vulnerability #4: GO-2026-6865
+    Panic on two-block frames in github.com/klauspost/compress
+  More info: https://pkg.go.dev/vuln/GO-2026-6865
+  Module: github.com/klauspost/compress
+    Found in: github.com/klauspost/compress@v1.17.9
+    Fixed in: github.com/klauspost/compress@v1.20.2
+    Vulnerable symbols found:
+      #1: fse.Compress
+      #2: fse.Decompress
+      #3: huff0.Compress1X
+      #4: huff0.Compress4X
+      #5: huff0.EstimateSizes
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #5: GO-2026-6860
+    Avoid quadratic complexity when coalescing text nodes in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6860
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.62.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #6: GO-2026-6629
+    Panic parsing crafted input in x/text/secure/precis in golang.org/x/text
+  More info: https://pkg.go.dev/vuln/GO-2026-6629
+  Module: golang.org/x/text
+    Found in: golang.org/x/text@v0.22.0
+    Fixed in: golang.org/x/text@v0.41.0
+    Vulnerable symbols found:
+      #1: precis.Profile.Append
+      #2: precis.Profile.AppendCompareKey
+      #3: precis.Profile.Bytes
+      #4: precis.Profile.Compare
+      #5: precis.Profile.CompareKey
+      Use '-show traces' to see the other 6 found symbols
+
+Vulnerability #7: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 331 found symbols
+
+Vulnerability #8: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 331 found symbols
+
+Vulnerability #9: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 336 found symbols
+
+Vulnerability #10: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.Transport.NewClientConn
+      #2: http2.Transport.NewClientConn
+      #3: http2.Transport.NewClientConn
+      #4: http2.Transport.NewClientConn
+      #5: http2.Transport.NewClientConn
+      Use '-show traces' to see the other 43 found symbols
+
+Vulnerability #11: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 331 found symbols
+
+Vulnerability #12: GO-2026-6355
+    Prevent DoS on deadlocked established channel in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-6355
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.56.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.Dial
+      #4: ssh.Dial
+      #5: ssh.Dial
+      Use '-show traces' to see the other 24 found symbols
+
+Vulnerability #13: GO-2026-6354
+    Prevent DoS on deadlocked undecided channel in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-6354
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.56.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.Dial
+      #4: ssh.Dial
+      #5: ssh.Dial
+      Use '-show traces' to see the other 26 found symbols
+
+Vulnerability #14: GO-2026-6303
+    Source-address critical option not enforced for non-public-key auth
+    callbacks in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-6303
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.55.0
+    Vulnerable symbols found:
+      #1: ssh.NewServerConn
+      #2: ssh.NewServerConn
+      #3: ssh.NewServerConn
+      #4: ssh.NewServerConn
+      #5: ssh.NewServerConn
+      Use '-show traces' to see the other 6 found symbols
+
+Vulnerability #15: GO-2026-6237
+    Denial of service via malformed IPv4 packet in github.com/insomniacslk/dhcp
+  More info: https://pkg.go.dev/vuln/GO-2026-6237
+  Module: github.com/insomniacslk/dhcp
+    Found in: github.com/insomniacslk/dhcp@v0.0.0-20250109001534-8abf58130905
+    Fixed in: github.com/insomniacslk/dhcp@v0.0.0-20260719225207-c76316d4aa82
+    Vulnerable symbols found:
+      #1: nclient4.BroadcastRawUDPConn.ReadFrom
+
+Vulnerability #16: GO-2026-5970
+    Infinite loop on invalid input in golang.org/x/text
+  More info: https://pkg.go.dev/vuln/GO-2026-5970
+  Module: golang.org/x/text
+    Found in: golang.org/x/text@v0.22.0
+    Fixed in: golang.org/x/text@v0.39.0
+    Vulnerable symbols found:
+      #1: norm.Form.Append
+      #2: norm.Form.AppendString
+      #3: norm.Form.Bytes
+      #4: norm.Form.FirstBoundary
+      #5: norm.Form.FirstBoundaryInString
+      Use '-show traces' to see the other 19 found symbols
+
+Vulnerability #17: GO-2026-5942
+    Parsing an invalid SVCB or HTTPS RR can panic in
+    golang.org/x/net/dns/dnsmessage
+  More info: https://pkg.go.dev/vuln/GO-2026-5942
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.56.0
+    Vulnerable symbols found:
+      #1: dnsmessage.Message.Unpack
+      #2: dnsmessage.Parser.Additional
+      #3: dnsmessage.Parser.AllAdditionals
+      #4: dnsmessage.Parser.AllAnswers
+      #5: dnsmessage.Parser.AllAuthorities
+      Use '-show traces' to see the other 4 found symbols
+
+Vulnerability #18: GO-2026-5932
+    The golang.org/x/crypto/openpgp package is unmaintained, unsafe by design,
+    and has known security issues
+  More info: https://pkg.go.dev/vuln/GO-2026-5932
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2
+    Vulnerable symbols found:
+      #1: armor.golang.org/x/crypto/openpgp/armor/*
+      #2: clearsign.golang.org/x/crypto/openpgp/clearsign/*
+      #3: elgamal.golang.org/x/crypto/openpgp/elgamal/*
+      #4: errors.golang.org/x/crypto/openpgp/errors/*
+      #5: openpgp.golang.org/x/crypto/openpgp/*
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #19: GO-2026-5841
+    OOB read in github.com/klauspost/compress/s2
+  More info: https://pkg.go.dev/vuln/GO-2026-5841
+  Module: github.com/klauspost/compress
+    Found in: github.com/klauspost/compress@v1.17.9
+    Fixed in: github.com/klauspost/compress@v1.18.7
+    Vulnerable symbols found:
+      #1: s2.NewDict
+
+Vulnerability #20: GO-2026-5033
+    Invoking pathological inputs can lead to client panic in
+    golang.org/x/crypto/ssh/agent
+  More info: https://pkg.go.dev/vuln/GO-2026-5033
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: agent.ForwardToAgent
+      #2: agent.ForwardToAgent
+      #3: agent.ServeAgent
+      #4: agent.ServeAgent
+
+Vulnerability #21: GO-2026-5030
+    Invoking duplicate attributes can cause XSS in golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-5030
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.55.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #22: GO-2026-5029
+    Invoking incorrect handling of character references in DOCTYPE nodes in
+    golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-5029
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.55.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #23: GO-2026-5028
+    Invoking denial of service when parsing arbitrary HTML in
+    golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-5028
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.55.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #24: GO-2026-5027
+    Invoking incorrect handling of HTML elements in foreign content in
+    golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-5027
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.55.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #25: GO-2026-5026
+    Invoking failure to reject ASCII-only Punycode-encoded labels in
+    golang.org/x/net/idna
+  More info: https://pkg.go.dev/vuln/GO-2026-5026
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.57.0
+    Vulnerable symbols found:
+      #1: idna.Profile.ToASCII
+      #2: idna.Profile.ToUnicode
+      #3: idna.ToASCII
+      #4: idna.ToUnicode
+
+Vulnerability #26: GO-2026-5025
+    Invoking incorrect handling of namespaced elements in foreign content in
+    golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-5025
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.55.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #27: GO-2026-5024
+    Invoking integer overflow in NewNTUnicodeString in golang.org/x/sys/windows
+  More info: https://pkg.go.dev/vuln/GO-2026-5024
+  Module: golang.org/x/sys
+    Found in: golang.org/x/sys@v0.30.0
+    Fixed in: golang.org/x/sys@v0.44.0
+    Platforms: windows
+    Vulnerable symbols found:
+      #1: windows.NewNTUnicodeString
+
+Vulnerability #28: GO-2026-5021
+    Invoking auth bypass via unenforced @revoked status in
+    golang.org/x/crypto/ssh/knownhosts
+  More info: https://pkg.go.dev/vuln/GO-2026-5021
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: knownhosts.hostKeyDB.IsRevoked
+
+Vulnerability #29: GO-2026-5020
+    Invoking infinite loop on large channel writes in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5020
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.Dial
+      #4: ssh.Dial
+      #5: ssh.Dial
+      Use '-show traces' to see the other 71 found symbols
+
+Vulnerability #30: GO-2026-5019
+    Invoking bypass of FIDO/U2F security keys physical interaction in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5019
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.CertChecker.Authenticate
+      #2: ssh.CertChecker.Authenticate
+      #3: ssh.CertChecker.CheckCert
+      #4: ssh.CertChecker.CheckHostKey
+      #5: ssh.CertChecker.CheckHostKey
+      Use '-show traces' to see the other 30 found symbols
+
+Vulnerability #31: GO-2026-5018
+    Invoking pathological RSA/DSA parameters may cause DoS in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5018
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.Dial
+      #4: ssh.Dial
+      #5: ssh.Dial
+      Use '-show traces' to see the other 30 found symbols
+
+Vulnerability #32: GO-2026-5017
+    Invoking client can cause server deadlock on unexpected responses in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5017
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.Client.Listen
+      #2: ssh.Client.Listen
+      #3: ssh.Client.ListenTCP
+      #4: ssh.Client.ListenTCP
+      #5: ssh.Client.ListenUnix
+      Use '-show traces' to see the other 63 found symbols
+
+Vulnerability #33: GO-2026-5016
+    Invoking memory leak when rejecting channels can lead to DoS in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5016
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.channel.Reject
+      #2: ssh.channel.Reject
+
+Vulnerability #34: GO-2026-5015
+    Invoking server panic during CheckHostKey/Authenticate in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5015
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.CertChecker.Authenticate
+      #2: ssh.CertChecker.Authenticate
+      #3: ssh.CertChecker.CheckHostKey
+      #4: ssh.CertChecker.CheckHostKey
+
+Vulnerability #35: GO-2026-5014
+    Invoking bypass of certificate restrictions in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5014
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.NewServerConn
+      #2: ssh.NewServerConn
+      #3: ssh.NewServerConn
+      #4: ssh.NewServerConn
+      #5: ssh.NewServerConn
+      Use '-show traces' to see the other 6 found symbols
+
+Vulnerability #36: GO-2026-5013
+    Invoking byte arithmetic causes underflow and panic in
+    golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-5013
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.Dial
+      #4: ssh.Dial
+      #5: ssh.Dial
+      Use '-show traces' to see the other 50 found symbols
+
+Vulnerability #37: GO-2026-5006
+    Invoking agent constraints dropped when forwarding keys in
+    golang.org/x/crypto/ssh/agent
+  More info: https://pkg.go.dev/vuln/GO-2026-5006
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: agent.client.Add
+      #2: agent.keyring.Add
+      #3: agent.keyring.Add
+
+Vulnerability #38: GO-2026-5005
+    Invoking key constraints not enforced in golang.org/x/crypto/ssh/agent
+  More info: https://pkg.go.dev/vuln/GO-2026-5005
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.52.0
+    Vulnerable symbols found:
+      #1: agent.keyring.Add
+      #2: agent.keyring.Add
+
+Vulnerability #39: GO-2026-4918
+    Infinite loop in HTTP/2 transport when given bad SETTINGS_MAX_FRAME_SIZE in
+    net/http/internal/http2 in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4918
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.53.0
+    Vulnerable symbols found:
+      #1: http2.Transport.NewClientConn
+      #2: http2.Transport.NewClientConn
+      #3: http2.Transport.NewClientConn
+      #4: http2.Transport.NewClientConn
+      #5: http2.Transport.NewClientConn
+      Use '-show traces' to see the other 43 found symbols
+
+Vulnerability #40: GO-2026-4441
+    Infinite parsing loop in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-4441
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.45.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #41: GO-2026-4440
+    Quadratic parsing complexity in golang.org/x/net/html
+  More info: https://pkg.go.dev/vuln/GO-2026-4440
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.45.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 31 found symbols
+
+Vulnerability #42: GO-2025-4135
+    Malformed constraint may cause denial of service in
+    golang.org/x/crypto/ssh/agent
+  More info: https://pkg.go.dev/vuln/GO-2025-4135
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.45.0
+    Vulnerable symbols found:
+      #1: agent.ForwardToAgent
+      #2: agent.ForwardToAgent
+      #3: agent.ServeAgent
+      #4: agent.ServeAgent
+
+Vulnerability #43: GO-2025-4134
+    Unbounded memory consumption in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2025-4134
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.45.0
+    Vulnerable symbols found:
+      #1: ssh.NewServerConn
+      #2: ssh.NewServerConn
+      #3: ssh.NewServerConn
+      #4: ssh.NewServerConn
+      #5: ssh.NewServerConn
+      Use '-show traces' to see the other 6 found symbols
+
+Vulnerability #44: GO-2025-4116
+    Potential denial of service in golang.org/x/crypto/ssh/agent
+  More info: https://pkg.go.dev/vuln/GO-2025-4116
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.43.0
+    Vulnerable symbols found:
+      #1: agent.agentKeyringSigner.Sign
+      #2: agent.agentKeyringSigner.SignWithAlgorithm
+      #3: agent.client.List
+      #4: agent.client.Sign
+      #5: agent.client.SignWithFlags
+      Use '-show traces' to see the other 1 found symbols
+
+Vulnerability #45: GO-2025-3595
+    Incorrect Neutralization of Input During Web Page Generation in x/net in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2025-3595
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.38.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.Parse
+      #3: html.Parse
+      #4: html.Parse
+      #5: html.Parse
+      Use '-show traces' to see the other 32 found symbols
+
+Vulnerability #46: GO-2025-3503
+    HTTP Proxy bypass using IPv6 Zone IDs in golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2025-3503
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.35.0
+    Fixed in: golang.org/x/net@v0.36.0
+    Vulnerable symbols found:
+      #1: httpproxy.config.useProxy
+      #2: httpproxy.domainMatch.match
+      #3: proxy.Dial
+      #4: proxy.FromEnvironment
+      #5: proxy.FromEnvironmentUsing
+      Use '-show traces' to see the other 3 found symbols
+
+Vulnerability #47: GO-2025-3487
+    Potential denial of service in golang.org/x/crypto
+  More info: https://pkg.go.dev/vuln/GO-2025-3487
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.33.0
+    Fixed in: golang.org/x/crypto@v0.35.0
+    Vulnerable symbols found:
+      #1: ssh.Client.Dial
+      #2: ssh.Client.DialContext
+      #3: ssh.Client.DialTCP
+      #4: ssh.Client.Listen
+      #5: ssh.Client.Listen
+      Use '-show traces' to see the other 116 found symbols
+
+Your code is affected by 47 vulnerabilities from 8 modules.
+This scan found no other vulnerabilities in packages you import or modules you
+require.
+Use '-show verbose' for more details.

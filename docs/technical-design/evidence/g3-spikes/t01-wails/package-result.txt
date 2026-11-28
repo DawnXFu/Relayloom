@@ -1,0 +1,14 @@
+2026-11-28 Windows 11 x64 25H2
+Microsoft.Windows.SDK.BuildTools 10.0.26100.9457 NuGet SHA-256: 4c2e0d85f3490e7f7c065c35b4c47fe913b1bc9627e9711ae349b2cdc7edc791
+MakeAppx.exe Authenticode status: Valid
+MakeAppx 10.0.26100.9457: Package creation succeeded, 7 payload files
+MSIX SHA-256: 31b74a988e99c7d22dd968f760324b66b5b2e89d744465ff06229f33d5619429
+MSIX bytes: 9722782
+MakeAppx unpack: Package extraction succeeded
+Original and extracted executable SHA-256: 1df0075a07076c17974856fd0025860b0c5663dc52dc54b3759b1ce8f0ab5832
+Extracted executable smoke: ready_ms=1046 host_working_set_bytes=44544000
+2026-11-28 20:44:24 [WebView2] Environment created successfully
+2026-11-28 20:44:24 binding-event-error-pass
+2026-11-28 20:44:25 second-instance-received
+2026-11-28 20:44:25 window-hidden
+Scope: unsigned package build, extraction and desktop smoke. Package registration, installation and clean Windows startup pending.

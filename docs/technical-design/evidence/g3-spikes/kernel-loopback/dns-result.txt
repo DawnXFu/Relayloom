@@ -1,0 +1,9 @@
+mihomo: DNS match and default returned their distinct answers over proxy
+mihomo: process reaped, port closed, synthetic credential absent from log
+sing-box: DNS match and default returned their distinct answers over proxy
+sing-box: process reaped, port closed, synthetic credential absent from log
+dns-upstream: process reaped, port closed, synthetic credential absent from log
+mihomo: no direct DNS fallback when selected proxy stopped
+mihomo-down: process reaped, port closed, synthetic credential absent from log
+sing-box: no direct DNS fallback when selected proxy stopped
+sing-box-down: process reaped, port closed, synthetic credential absent from log

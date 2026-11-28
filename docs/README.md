@@ -1,21 +1,19 @@
 # 文档地图
 
-更新于 2026-11-26 · 本项目自 [旧仓库](../AGENTS.md) 另立，基线见 [决策 0010](decisions/0010-new-project-baseline.md)
+从 [生命周期](governance/LIFECYCLE.md)、[当前状态](governance/STATUS.md) 和 [门禁台账](governance/GATES.md) 开始。
 
-| 入口 | 类型与状态 | 适用范围与权威 |
-|---|---|---|
-| [PRD](product/PRD.md) | v2.1 产品需求基线 | 长期业务模型、编号需求与待确认事项。 |
-| [MVP](product/MVP.md) | v2.1 首版范围（2026-11-26 冻结） | 首版需求、验收矩阵及未关闭门禁。 |
-| [产品章程](governance/CHARTER.md) | 汇集已确认原则 | 与 PRD 共同约束目标和产品边界。 |
-| [工作流程](governance/WORKFLOW.md)、[状态](governance/STATUS.md) | 治理规则与当前阶段 | 审批、范围、追溯与验收。 |
-| [计划书](implementation/PLAN.md) | 进行中，待评审 | 剩余工作项、依赖与验收归属。 |
-| [编号决策](decisions/0010-new-project-baseline.md) | 决策归档 | 0010 项目基线、0011 命名、0012 刷新语义为本项目决策；0001–0009 继承，其中 0003 已部分被 0012 取代。 |
-| [实现基线](current/implementation-baseline.md)、[架构入口](architecture.md) | 现行代码快照 | 模块地图、工作流、安全与数据路径。 |
-| [启动预检审计](design/startup-preflight.md) | 已实现，有用例 | 拒绝不安全运行目录的条件与顺序。 |
-| [设计基线](../DESIGN.md)、[原型](design/prototypes/v04-workbench-prototype.html) | Relayloom 视觉与交互基线 | 界面实现与走查依据。 |
-| [支持矩阵](design/support-matrix.md) | 候选，未签核 | 平台顺序、候选目标与待验证项。 |
-| [源代码](../backend/src/relayloom/)、[桌面](../desktop/src/)、[OpenAPI](../contracts/openapi.yaml) | 现行实现与 HTTP 契约 | 以被检查的提交认定当前行为。 |
-| [后端用法](../backend/README.md)、[桌面用法](../desktop/README.md) | 运行说明 | 安装、测试与构建入口。 |
-| [Issue 指南](agents/issue-tracker.md)、[分类标签](agents/triage-labels.md)、[术语](agents/domain.md) | 执行约定 | 任务领取、状态与验收证据格式。 |
+| 阶段 | 权威入口 |
+|---|---|
+| 01 需求 | [requirements](requirements/README.md) |
+| 02 产品设计 | [product-design](product-design/README.md) |
+| 03 技术设计 | [technical-design](technical-design/README.md) |
+| 04 工程开发 | [implementation](implementation/README.md) |
+| 05 测试验收 | [validation](validation/README.md) |
+| 06 发布维护 | [release](release/README.md) |
+| 跨阶段 | [章程](governance/CHARTER.md)、[工作流程](governance/WORKFLOW.md)、[决策 0013](decisions/0013-lifecycle-governance.md)、[调研](research/README.md)、[Agent 术语](agents/domain.md)、[任务约定](agents/issue-tracker.md)、[标签](agents/triage-labels.md) |
 
-旧仓库（`2026-10-10_Proxy-Converter-Stack`）仅作只读归档，供追溯当时的设计与证据，不属于本项目；本项目与它没有数据、格式或迁移关系。
+PRD/MVP 是目标需求；产品/技术设计需经过门禁批准；代码与 [OpenAPI](../contracts/openapi.yaml) 是现行行为证据。历史决策 0001～0012 保留，0013 补充治理。源码入口：[后端](../backend/src/relayloom/)、[桌面](../desktop/src/)。旧仓库只读，不承担迁移义务。
+
+## 当前需求基线
+
+[G1 已批准 · PRD v2.2](requirements/PRD-v2.2.md) · [MVP v2.2](requirements/MVP-v2.2.md) · [整体审核](requirements/G1-FREEZE-REVIEW.md) · [冻结决定 0018](decisions/0018-g1-requirements-freeze.md)。G2 已整体冻结，见 [产品设计](product-design/README.md)。G3 已有独立实测，C-01～07 仍开放，正式 AC 归 G5。[技术设计](technical-design/README.md) · [实测索引](technical-design/G3-02-validation-results.md)

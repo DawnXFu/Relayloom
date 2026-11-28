@@ -16,3 +16,7 @@
 追溯链为 **PRD 需求 ID → 适用的 AC ID → 已批准的阶段规格或设计 → 实施 Issue → 验收证据**。治理和研究任务关联决定、章节及对应验收依据。设计与技术规范在已批准边界内约束实现。发现代码或 [OpenAPI](../../contracts/openapi.yaml) 与产品目标不同，保存两侧证据，登记差距，进入获批的迁移规划。
 
 GitHub Issues 保存范围、阻塞依赖、实施与验证进度。[旧 Issue 索引](../implementation/PLAN.md)追溯历史执行。新增实施 Issue 须链接已批准需求和设计，列出验收 ID、验证方法与证据位置。分类标签和任务关闭状态以[既有工作约定](../agents/issue-tracker.md)解释。
+
+## 生命周期执行补充（0013）
+
+以 [LIFECYCLE](LIFECYCLE.md) 和 [GATES](GATES.md) 为正式阶段定义及审核记录。阶段任务不得越过适用门禁；变更应重新打开受影响门禁并保留历史证据。无远程仓库时使用本地计划记录，不假定 GitHub Issue 已发布。

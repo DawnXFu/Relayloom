@@ -1,0 +1,65 @@
+{
+  "baseUrl": "http://127.0.0.1:4173",
+  "browser": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  "viewports": [
+    {
+      "viewport": "1280x800",
+      "status": "PASS"
+    },
+    {
+      "viewport": "1100x800",
+      "status": "PASS"
+    },
+    {
+      "viewport": "900x720",
+      "status": "PASS"
+    },
+    {
+      "viewport": "800x700",
+      "status": "PASS"
+    }
+  ],
+  "flows": [
+    {
+      "name": "Sidebar toggle position & breadcrumb list search restore",
+      "status": "PASS"
+    },
+    {
+      "name": "Unsaved leave 3-option & private group draft isolation",
+      "status": "PASS"
+    },
+    {
+      "name": "DNS outbound binding fix & target recomputation",
+      "status": "PASS"
+    },
+    {
+      "name": "Target URL reset, remove & re-add lifecycle",
+      "status": "PASS"
+    },
+    {
+      "name": "Source multi-entry & connection-def detection drawer",
+      "status": "PASS"
+    },
+    {
+      "name": "Unified picker rules (cycle/empty/detect-fail)",
+      "status": "PASS"
+    },
+    {
+      "name": "Routing policy unique fallback protection",
+      "status": "PASS"
+    },
+    {
+      "name": "Resettable presets (first_fail & empty)",
+      "status": "PASS"
+    }
+  ],
+  "screenshots": [
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\config-diagnostic-1280x800.png",
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\long-text-800x700.png",
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\targets-fixed-1280x800.png",
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\sources-nodes-1280x800.png",
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\group-picker-1280x800.png",
+    "E:\\Users\\dawnxfu\\01_Projects\\20_Tools\\2026-11-26_Relayloom\\docs\\product-design\\prototypes\\g2-06-workbench\\evidence\\routing-policy-1280x800.png"
+  ],
+  "errors": []
+}

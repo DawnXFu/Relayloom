@@ -1,0 +1,2950 @@
+openapi: 3.1.0
+info:
+  title: Local Relayloom API — Proposed Contract
+  version: 0.4.0-draft
+  description: Internal HTTP business contract for the desktop app. Electron owns the loopback endpoint,
+    runtime authorization, session and CSRF credentials. Generation reads saved configurations and publishes
+    immutable versions.
+servers:
+- url: http://127.0.0.1:17680
+  description: Internal loopback origin; actual port is selected at desktop startup
+paths:
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Non-secret health status
+      description: ''
+      security: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/session:
+    get:
+      operationId: getSession
+      summary: Initialize or reuse local session and return CSRF token
+      description: 'Only the exact allowed frontend Origin may bootstrap this endpoint. Browser uses credentials:
+        include. Establish or reuse HttpOnly SameSite=Strict pc_session cookie with Path=/api/v1 and return
+        CSRF token. No token in URL.'
+      security: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/policies/current:
+    get:
+      operationId: getCurrentPolicy
+      summary: Read canonical shared policy
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentPolicyResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      operationId: savePolicy
+      summary: Validate and save shared policy revision; keep prior version
+      description: A successful save appends the previous document to the policy version history; historical
+        revisions are listed under /policies/versions and can be read or deleted there.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentPolicyResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - &id001
+        name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 32
+        description: Allowed-frontend session CSRF token; required on all state-changing requests.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SavePolicy'
+  /api/v1/policies/validate:
+    post:
+      operationId: validatePolicy
+      summary: Validate shared policy draft without saving
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationReportResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicyDocument'
+  /api/v1/policies/versions:
+    get:
+      operationId: listPolicyVersions
+      summary: List saved shared-policy revisions
+      description: Every successful save keeps the previous document as an immutable history version.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersionListResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /api/v1/policies/versions/{revision}:
+    get:
+      operationId: getPolicyVersion
+      summary: Read one historical shared-policy document
+      description: Full document of one saved revision, for diffing against the draft before deleting
+        or manually re-applying it.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicyVersionResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: revision
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    delete:
+      operationId: deletePolicyVersion
+      summary: Delete one historical shared-policy revision
+      description: 'The current revision is required and returns 409: use PUT policies/current to change
+        the live policy. Deleting history does not alter versions or generations that recorded this revision.'
+      security:
+      - LocalSession: []
+      responses:
+        '204':
+          description: Deleted; no content
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: revision
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - *id001
+  /api/v1/configs:
+    get:
+      operationId: listConfigs
+      summary: List saved configurations
+      description: Ordered source references and revision summaries for reopening a configuration.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigListResponse'
+        '401': &id002
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403': &id003
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404': &id004
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409': &id005
+          description: Revision, in-use or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422': &id006
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500': &id007
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501': &id008
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    post:
+      operationId: createConfig
+      summary: Save a configuration
+      description: Saves ordered source references and pins an immutable policy revision.
+      security:
+      - LocalSession: []
+      responses:
+        '201':
+          description: Configuration created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigResponse'
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '500': *id007
+        '501': *id008
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConfig'
+  /api/v1/configs/{config_id}:
+    get:
+      operationId: getConfig
+      summary: Reopen a saved configuration
+      description: Returns the configuration and derived version count.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigResponse'
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: config_id
+        in: path
+        required: true
+        schema: &id009
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9_-]+$
+    patch:
+      operationId: updateConfig
+      summary: Update a saved configuration with revision checking
+      description: Any changed field increments the configuration revision.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigResponse'
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: config_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchConfig'
+    delete:
+      operationId: deleteConfig
+      summary: Delete a configuration without versions
+      description: A configuration with any saved version returns CONFIG_IN_USE.
+      security:
+      - LocalSession: []
+      responses:
+        '204':
+          description: Configuration deleted
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: config_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+  /api/v1/versions:
+    get:
+      operationId: listVersions
+      summary: List immutable configuration versions
+      description: Optionally filters the version history by configuration.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionListResponse'
+        '401': *id002
+        '403': *id003
+        '422': *id006
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 256
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: config_id
+        in: query
+        required: false
+        schema: *id009
+  /api/v1/versions/{version_id}:
+    get:
+      operationId: getVersion
+      summary: Read an immutable version index
+      description: Artifact metadata includes a stable SHA-256 digest.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VersionResponse'
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema: *id009
+    delete:
+      operationId: deleteVersion
+      summary: Delete an immutable version and its artifact directory
+      description: Active generation tasks cannot have their version deleted.
+      security:
+      - LocalSession: []
+      responses:
+        '204':
+          description: Version deleted
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+  /api/v1/versions/{version_id}/artifacts/{artifact_id}:
+    get:
+      operationId: downloadVersionArtifact
+      summary: Download a registered version artifact
+      description: Resolves only indexed paths and verifies SHA-256 before returning bytes.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Artifact bytes
+          content:
+            application/yaml:
+              schema:
+                type: string
+                format: binary
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '422': *id006
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema: *id009
+      - name: artifact_id
+        in: path
+        required: true
+        schema: *id009
+  /api/v1/versions/{version_id}/bundle:
+    get:
+      operationId: downloadVersionBundle
+      summary: Download a complete configuration version as a ZIP
+      description: Bundles are available only after the version is complete.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: ZIP archive
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '401': *id002
+        '403': *id003
+        '404': *id004
+        '409': *id005
+        '422': *id006
+        '500': *id007
+        '501': *id008
+      parameters:
+      - name: version_id
+        in: path
+        required: true
+        schema: *id009
+  /api/v1/generations:
+    post:
+      operationId: createGeneration
+      summary: Capture saved revisions and start one generation task
+      description: One active task in v1. Revisions checked before snapshot and publish. Background failures
+        are recorded in task diagnostics, not a delayed HTTP error.
+      security:
+      - LocalSession: []
+      responses:
+        '202':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationTaskResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '200':
+          description: Idempotent replay of a terminal task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationTaskResponse'
+      parameters:
+      - *id001
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: Same key and body returns original operation. Different body with same key is a conflict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerationRequest'
+    get:
+      operationId: listGenerations
+      summary: Recent task states for reload recovery
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskListResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 256
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+  /api/v1/generations/{task_id}:
+    get:
+      operationId: getGeneration
+      summary: Read task state, stage and redacted diagnostics
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationTaskResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema: *id009
+  /api/v1/generations/{task_id}/cancel:
+    post:
+      operationId: cancelGeneration
+      summary: Request cooperative cancellation
+      description: cancel_requested is not the cancelled terminal state. Commit stage returns 409. Terminal
+        tasks return unchanged state with 202.
+      security:
+      - LocalSession: []
+      responses:
+        '202':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GenerationTaskResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+  /api/v1/sources:
+    get:
+      operationId: listSources
+      summary: List subscription and inline sources
+      description: Subscription URLs are returned masked only.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceListResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - *id001
+    post:
+      operationId: createSource
+      summary: Create a subscription or inline source
+      description: kind=subscription requires url; kind=inline requires nodes.
+      security:
+      - LocalSession: []
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSource'
+  /api/v1/sources/{source_id}:
+    get:
+      operationId: getSource
+      summary: Read one source
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+    patch:
+      operationId: updateSource
+      summary: Rename, enable/disable or edit the exclusion list
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchSource'
+    delete:
+      operationId: deleteSource
+      summary: Delete a source
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Revision, busy, commit or idempotency conflict; SOURCE_IN_USE when saved configurations still reference the source
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: *id009
+      - name: expected_revision
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - *id001
+  /api/v1/sources/{source_id}/refresh:
+    post:
+      operationId: refreshSource
+      summary: Fetch the subscription once and refresh its preview
+      description: Upstream failures return 200 with preview.error and keep the previous nodes; inline
+        sources return 422.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SourceResponse'
+        '401':
+          description: Session required
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Origin/session/CSRF forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Invalid input or unsupported behavior
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Redacted local I/O or internal error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      parameters:
+      - name: source_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+  /api/v1/personal-rules:
+    get:
+      operationId: listPersonalRules
+      summary: List personal exceptions
+      description: Returns the whole table, enabled or not, plus current conflict diagnostics.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalRuleListResponse'
+        '401':
+          description: Session required
+        '403':
+          description: Origin/session/CSRF forbidden
+        '500':
+          description: Redacted local I/O or internal error
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+      parameters:
+      - *id001
+    post:
+      operationId: createPersonalRule
+      summary: Add a personal exception
+      description: A set that would introduce an error-severity conflict is rejected with 422.
+      security:
+      - LocalSession: []
+      responses:
+        '201':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalRuleResponse'
+        '401':
+          description: Session required
+        '403':
+          description: Origin/session/CSRF forbidden
+        '422':
+          description: Invalid input or blocking personal-rule conflict
+        '500':
+          description: Redacted local I/O or internal error
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePersonalRule'
+  /api/v1/personal-rules/order:
+    put:
+      operationId: reorderPersonalRules
+      summary: Reorder the personal exception table
+      description: ids must be a full permutation of the current table.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalRuleOrderResponse'
+        '401':
+          description: Session required
+        '403':
+          description: Origin/session/CSRF forbidden
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+        '422':
+          description: Invalid input or blocking personal-rule conflict
+        '500':
+          description: Redacted local I/O or internal error
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+      parameters:
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonalRuleOrder'
+  /api/v1/personal-rules/{rule_id}:
+    patch:
+      operationId: updatePersonalRule
+      summary: Edit, enable or disable a personal exception
+      description: Changes apply to the next generation immediately.
+      security:
+      - LocalSession: []
+      responses:
+        '200':
+          description: Successful response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonalRuleResponse'
+        '401':
+          description: Session required
+        '403':
+          description: Origin/session/CSRF forbidden
+        '404':
+          description: Resource not found
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+        '422':
+          description: Invalid input or blocking personal-rule conflict
+        '500':
+          description: Redacted local I/O or internal error
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+      parameters:
+      - name: rule_id
+        in: path
+        required: true
+        schema: *id009
+      - *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchPersonalRule'
+    delete:
+      operationId: deletePersonalRule
+      summary: Delete a personal exception
+      description: ''
+      security:
+      - LocalSession: []
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          description: Session required
+        '403':
+          description: Origin/session/CSRF forbidden
+        '404':
+          description: Resource not found
+        '409':
+          description: Revision, busy, commit or idempotency conflict
+        '500':
+          description: Redacted local I/O or internal error
+        '501':
+          description: Skeleton placeholder; business logic not yet implemented (NOT_IMPLEMENTED)
+      parameters:
+      - name: rule_id
+        in: path
+        required: true
+        schema: *id009
+      - name: expected_revision
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - *id001
+components:
+  securitySchemes:
+    LocalSession:
+      type: apiKey
+      in: cookie
+      name: pc_session
+      description: 'Random local-session cookie bootstrapped by GET /api/v1/session from the exact allowed
+        frontend Origin, with credentials: include. Path=/api/v1; cookies are not isolated by port. HttpOnly,
+        SameSite=Strict. Mutations also require exact Origin and X-CSRF-Token; protections must be explicitly
+        implemented.'
+  schemas:
+    Diagnostic:
+      type: object
+      additionalProperties: false
+      properties:
+        code: *id009
+        message: &id011
+          type: string
+          maxLength: 256
+        target: &id010
+          anyOf:
+          - *id009
+          - &id013
+            type: 'null'
+        node_id: *id010
+        line:
+          type: integer
+          minimum: 1
+        field:
+          type: string
+          maxLength: 80
+        severity:
+          type: string
+          enum:
+          - error
+          - warning
+        source_id: *id010
+      required:
+      - code
+      - message
+      - severity
+      description: Never contains raw input, credentials, secrets or stack traces.
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code: *id009
+        message: *id011
+        details:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - code
+      - message
+      - details
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+        request_id:
+          type: string
+      required:
+      - error
+      - request_id
+    ValidationReport:
+      type: object
+      additionalProperties: false
+      properties:
+        valid: &id012
+          type: boolean
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+        checks:
+          type: array
+          items:
+            type: string
+            maxLength: 80
+      required:
+      - valid
+      - diagnostics
+      - checks
+    Session:
+      type: object
+      additionalProperties: false
+      properties:
+        csrf_token:
+          type: string
+          minLength: 32
+        api_version:
+          type: string
+          const: '2'
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/TargetCapability'
+        limits:
+          type: object
+          additionalProperties: false
+          properties:
+            max_uri_bytes:
+              type: integer
+            max_request_bytes:
+              type: integer
+            max_nodes_per_source:
+              type: integer
+          required:
+          - max_nodes_per_source
+          - max_uri_bytes
+          - max_request_bytes
+        capability_revision:
+          type: integer
+          minimum: 1
+      required:
+      - csrf_token
+      - api_version
+      - targets
+      - limits
+      - capability_revision
+    Health:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - ready
+          - starting
+        version:
+          type: string
+        active_generation: *id010
+      required:
+      - status
+      - version
+      - active_generation
+    TargetCapability:
+      type: object
+      additionalProperties: false
+      properties:
+        output_format:
+          type: string
+          enum:
+          - mihomo
+          - node_links
+          - singbox
+        supported_platforms:
+          type: array
+          items:
+            type: string
+        scope:
+          type: string
+        static_validation: *id012
+        client_validation:
+          type: string
+          enum:
+          - unverified
+          - verified_for_recorded_versions
+        limitations:
+          type: array
+          items: *id011
+        capability_revision: &id014
+          type: integer
+          minimum: 1
+      required:
+      - output_format
+      - supported_platforms
+      - scope
+      - static_validation
+      - client_validation
+      - limitations
+      - capability_revision
+    NodeSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        node_id: *id009
+        alias:
+          type: string
+          maxLength: 120
+        protocol:
+          type: string
+          const: vless
+        masked_endpoint: *id011
+        flow:
+          type:
+          - string
+          - 'null'
+        network:
+          type: string
+          enum:
+          - tcp
+          - ws
+          - grpc
+        security:
+          type: string
+          enum:
+          - tls
+          - reality
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - node_id
+      - alias
+      - protocol
+      - masked_endpoint
+      - flow
+      - network
+      - security
+      - warnings
+    NodeInput:
+      type: object
+      additionalProperties: false
+      properties:
+        alias:
+          type: string
+          maxLength: 120
+        uri:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          writeOnly: true
+      required:
+      - uri
+      description: An inline source node requires a URI when created. URI secrets are never returned in
+        responses.
+    PolicyGroup:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        type:
+          type: string
+          enum:
+          - select
+          - url_test
+        members:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 120
+        default_member:
+          anyOf:
+          - type: string
+          - *id013
+        test_url:
+          type: string
+          format: uri
+          pattern: ^https://
+        interval_seconds:
+          type: integer
+          minimum: 0
+        tolerance:
+          type: integer
+          minimum: 0
+        timeout:
+          type: integer
+          minimum: 0
+        max_failed_times:
+          type: integer
+          minimum: 0
+      required:
+      - name
+      - type
+      - members
+      description: Members bind to built-ins, groups or the explicit source-node placeholder. Core validates
+        graph and selection semantics.
+    OrderedRule:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum:
+          - domain
+          - domain_suffix
+          - domain_keyword
+          - process_name
+          - ip_cidr
+          - ip_cidr6
+          - geoip
+          - rule_set
+          - match
+        value:
+          type: string
+          maxLength: 1024
+        target:
+          type: string
+          minLength: 1
+          maxLength: 120
+        no_resolve: *id012
+      required:
+      - type
+      - target
+      description: value required except match. Exactly one final match. Core checks ordering and referenced
+        targets/sources.
+    RuleSource:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        behavior:
+          type: string
+          enum:
+          - classical
+          - domain
+          - ipcidr
+        mihomo_url:
+          type: string
+          format: uri
+          pattern: ^https://
+        shadowrocket_url:
+          type: string
+          format: uri
+          pattern: ^https://
+        singbox_url:
+          type: string
+          format: uri
+          pattern: ^https://
+        update_seconds:
+          type: integer
+          minimum: 0
+        source_ref: *id011
+      required:
+      - id
+      - behavior
+      - update_seconds
+      - source_ref
+      description: Target-specific formats refer to the same business rule family. No server-side arbitrary
+        URL fetch in v1.
+    DnsIntent:
+      type: object
+      additionalProperties: false
+      properties:
+        default_resolvers:
+          type: array
+          items:
+            type: string
+            format: uri
+            pattern: ^https://
+        private_domains:
+          type: array
+          items:
+            type: string
+            maxLength: 256
+        proxy_resolution:
+          type: string
+          enum:
+          - client_supported_proxy
+          - client_default
+        ipv6: *id012
+      required:
+      - default_resolvers
+      - private_domains
+      - proxy_resolution
+      - ipv6
+      description: Common DNS intention. Adapter reports target-specific differences or unsupported required
+        behavior.
+    PolicyDocument:
+      type: object
+      additionalProperties: false
+      properties:
+        version:
+          type: string
+          minLength: 1
+          maxLength: 80
+        groups:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyGroup'
+          maxItems: 128
+        ordered_rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderedRule'
+          maxItems: 30000
+        dns_intent:
+          $ref: '#/components/schemas/DnsIntent'
+        rule_sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/RuleSource'
+          maxItems: 256
+        ad_block:
+          type: boolean
+          default: false
+          deprecated: true
+          description: Legacy flag retained for saved policies. A true value produces a warning when generating a configuration.
+      required:
+      - version
+      - groups
+      - ordered_rules
+      - dns_intent
+      - rule_sources
+    CurrentPolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        document:
+          $ref: '#/components/schemas/PolicyDocument'
+        updated_at: &id015
+          type: string
+          format: date-time
+      required:
+      - revision
+      - document
+      - updated_at
+    SavePolicy:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_revision: *id014
+        document:
+          $ref: '#/components/schemas/PolicyDocument'
+      required:
+      - expected_revision
+      - document
+    PolicyVersionSummary:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        is_current: *id012
+        document_version: *id011
+        created_at: *id015
+      required:
+      - revision
+      - is_current
+      - document_version
+      - created_at
+    PolicyVersionList:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyVersionSummary'
+      required:
+      - items
+    PolicyVersion:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        document:
+          $ref: '#/components/schemas/PolicyDocument'
+        created_at: *id015
+      required:
+      - revision
+      - document
+      - created_at
+    ConfigSourceRef:
+      type: object
+      additionalProperties: false
+      properties:
+        source_id: *id009
+        regions:
+          anyOf:
+          - type: array
+            items:
+              type: string
+              maxLength: 8
+          - *id013
+        excluded:
+          anyOf:
+          - type: array
+            items:
+              type: string
+              maxLength: 512
+          - *id013
+      required:
+      - source_id
+    Config:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        revision: *id014
+        policy_revision: *id014
+        sources:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/ConfigSourceRef'
+        created_at: *id015
+        updated_at: *id015
+        version_count:
+          type: integer
+          minimum: 0
+        last_version_id:
+          anyOf:
+          - *id009
+          - *id013
+      required:
+      - id
+      - name
+      - revision
+      - policy_revision
+      - sources
+      - created_at
+      - updated_at
+      - version_count
+      - last_version_id
+    ConfigList:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Config'
+      required:
+      - items
+    CreateConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        policy_revision: *id014
+        sources:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/ConfigSourceRef'
+      required:
+      - name
+      - policy_revision
+      - sources
+    PatchConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_revision: *id014
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        policy_revision: *id014
+        sources:
+          type: array
+          maxItems: 64
+          items:
+            $ref: '#/components/schemas/ConfigSourceRef'
+      required:
+      - expected_revision
+      minProperties: 2
+    TargetId:
+      type: string
+      enum:
+      - mihomo
+      - node_links
+      - singbox
+    GenerationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        config_id: *id009
+        config_revision: *id014
+        targets:
+          anyOf:
+          - type: array
+            minItems: 1
+            maxItems: 8
+            uniqueItems: true
+            items:
+              $ref: '#/components/schemas/TargetId'
+          - *id013
+        retry_of:
+          anyOf:
+          - *id009
+          - *id013
+      required:
+      - config_id
+      - config_revision
+      description: Only configuration and target fields are part of the request; targets omitted or null
+        means all supported targets.
+    GenerationSnapshotRevisions:
+      type: object
+      additionalProperties: false
+      properties:
+        config_id: *id009
+        config_revision: *id014
+        policy_revision: *id014
+        source_book_revision: *id014
+        personal_rules_revision: *id014
+        capability_revision: *id014
+      required:
+      - config_id
+      - config_revision
+      - policy_revision
+      - source_book_revision
+      - personal_rules_revision
+      - capability_revision
+    TargetRun:
+      type: object
+      additionalProperties: false
+      properties:
+        target:
+          $ref: '#/components/schemas/TargetId'
+        state:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - interrupted
+        stage:
+          anyOf:
+          - type: string
+            enum:
+            - preparing
+            - rendering
+            - validating
+            - publishing
+          - *id013
+        artifact_ids:
+          type: array
+          items: *id009
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - target
+      - state
+      - stage
+      - artifact_ids
+      - diagnostics
+    GenerationScenarioResult:
+      type: object
+      additionalProperties: false
+      properties:
+        scenario: *id009
+        label:
+          type: string
+          maxLength: 80
+        input:
+          type: string
+          maxLength: 120
+        verdict:
+          type: string
+          enum:
+          - ok
+          - warning
+          - error
+        reason: *id011
+        matched_line:
+          type: integer
+          minimum: 1
+        matched_rule:
+          type: string
+          maxLength: 160
+        matched_origin:
+          type: string
+          enum:
+          - personal
+          - document
+          - fallback
+        exit_target:
+          type: string
+          maxLength: 64
+        group_type:
+          type: string
+          maxLength: 32
+        group_members:
+          type: array
+          items:
+            type: string
+            maxLength: 160
+        opaque_rule_sets:
+          type: array
+          items:
+            type: string
+            maxLength: 160
+      required:
+      - scenario
+      - label
+      - input
+      - verdict
+      - reason
+      description: One representative traffic scenario walked against the rendered rules.
+    GenerationRehearsalResult:
+      type: object
+      additionalProperties: false
+      properties:
+        scenarios:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationScenarioResult'
+        error_count:
+          type: integer
+          minimum: 0
+        warning_count:
+          type: integer
+          minimum: 0
+      required:
+      - scenarios
+      - error_count
+      - warning_count
+      description: Pre-export rehearsal of representative scenarios over the rendered mihomo rules; makes
+        no promise about dynamic rule-set content.
+    SubscriptionFetchReason:
+      type: object
+      additionalProperties: false
+      properties:
+        code: *id009
+        message:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - code
+      - message
+    GenerationSourceFetch:
+      type: object
+      additionalProperties: false
+      properties:
+        source_id: *id009
+        source_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        status:
+          type: string
+          enum:
+          - fresh
+          - fallback
+          - unavailable
+        fetched_at:
+          anyOf:
+          - *id015
+          - *id013
+        attempted_at: *id015
+        fallback_reason:
+          anyOf:
+          - $ref: '#/components/schemas/SubscriptionFetchReason'
+          - *id013
+        node_count:
+          type: integer
+          minimum: 0
+      required:
+      - source_id
+      - source_name
+      - status
+      - fetched_at
+      - attempted_at
+      - fallback_reason
+      - node_count
+    GenerationTask:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        state:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - partial
+          - failed
+          - cancelled
+          - interrupted
+        stage:
+          anyOf:
+          - type: string
+            enum:
+            - preparing
+            - rendering
+            - validating
+            - publishing
+          - *id013
+        cancel_requested: *id012
+        snapshot_revisions:
+          $ref: '#/components/schemas/GenerationSnapshotRevisions'
+        targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/TargetRun'
+        source_fetches:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationSourceFetch'
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+        rehearsal:
+          anyOf:
+          - $ref: '#/components/schemas/GenerationRehearsalResult'
+          - *id013
+        version_id:
+          anyOf:
+          - *id009
+          - *id013
+        created_at: *id015
+        updated_at: *id015
+      required:
+      - id
+      - state
+      - stage
+      - cancel_requested
+      - snapshot_revisions
+      - targets
+      - source_fetches
+      - diagnostics
+      - rehearsal
+      - version_id
+      - created_at
+      - updated_at
+    TaskList:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/GenerationTask'
+        next_cursor:
+          anyOf:
+          - type: string
+          - *id013
+      required:
+      - items
+      - next_cursor
+    VersionArtifact:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        target:
+          $ref: '#/components/schemas/TargetId'
+        filename:
+          type: string
+          maxLength: 160
+        kind:
+          type: string
+          enum:
+          - mihomo_yaml
+          - singbox_json
+          - shadowrocket_conf
+          - nodes_text
+          - qr_png
+        media_type:
+          type: string
+        size_bytes:
+          type: integer
+          minimum: 0
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        sensitive: *id012
+      required:
+      - id
+      - target
+      - filename
+      - kind
+      - media_type
+      - size_bytes
+      - sha256
+      - sensitive
+    VersionTarget:
+      type: object
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum:
+          - queued
+          - running
+          - succeeded
+          - failed
+          - cancelled
+          - interrupted
+        artifact_ids:
+          type: array
+          items: *id009
+        diagnostics:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - state
+      - artifact_ids
+      - diagnostics
+    Version:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        task_id: *id009
+        config_id: *id009
+        config_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config_revision: *id014
+        policy_revision: *id014
+        policy_version:
+          type: string
+        source_book_revision: *id014
+        personal_rules_revision: *id014
+        capability_revision: *id014
+        state:
+          type: string
+          enum:
+          - building
+          - complete
+        targets:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/VersionTarget'
+        artifacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/VersionArtifact'
+        created_at: *id015
+      required:
+      - id
+      - task_id
+      - config_id
+      - config_name
+      - config_revision
+      - policy_revision
+      - policy_version
+      - source_book_revision
+      - personal_rules_revision
+      - capability_revision
+      - state
+      - targets
+      - artifacts
+      - created_at
+    VersionList:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Version'
+        next_cursor:
+          anyOf:
+          - type: string
+          - *id013
+      required:
+      - items
+      - next_cursor
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/Health'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    SessionResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/Session'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    CurrentPolicyResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/CurrentPolicy'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    ValidationReportResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/ValidationReport'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    GenerationTaskResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/GenerationTask'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    TaskListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/TaskList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    ConfigResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/Config'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    ConfigListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/ConfigList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    VersionResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/Version'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    VersionListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/VersionList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    PolicyVersionListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/PolicyVersionList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    PolicyVersionResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/PolicyVersion'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    SourcePreviewError:
+      type: object
+      additionalProperties: false
+      properties:
+        code: *id009
+        message: *id011
+      required:
+      - code
+      - message
+    SourcePreviewNode:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 512
+        type: *id009
+        masked_endpoint: *id011
+      required:
+      - name
+      - type
+      - masked_endpoint
+    SourcePreview:
+      type: object
+      additionalProperties: false
+      properties:
+        fetched_at:
+          anyOf:
+          - *id015
+          - *id013
+        error:
+          anyOf:
+          - $ref: '#/components/schemas/SourcePreviewError'
+          - *id013
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourcePreviewNode'
+      required:
+      - fetched_at
+      - error
+      - nodes
+    Source:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        kind:
+          type: string
+          enum:
+          - subscription
+          - inline
+        enabled: *id012
+        revision: *id014
+        created_at: *id015
+        updated_at: *id015
+        node_count:
+          type: integer
+          minimum: 0
+        masked_url:
+          anyOf:
+          - type: string
+          - *id013
+        excluded:
+          type: array
+          items:
+            type: string
+            maxLength: 512
+        regions:
+          type: array
+          description: Region codes matched against node names. An empty list allows all regions.
+          items:
+            type: string
+            maxLength: 8
+        preview:
+          anyOf:
+          - $ref: '#/components/schemas/SourcePreview'
+          - *id013
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeSummary'
+      required:
+      - id
+      - name
+      - kind
+      - enabled
+      - revision
+      - created_at
+      - updated_at
+      - node_count
+      - masked_url
+      - excluded
+      - regions
+      - preview
+      - nodes
+      description: Subscription URLs are never echoed in cleartext; only scheme and host are kept in masked_url.
+    SourceList:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+      required:
+      - revision
+      - items
+    CreateSource:
+      type: object
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          enum:
+          - subscription
+          - inline
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        url:
+          anyOf:
+          - type: string
+            format: uri
+            pattern: ^https://
+          - *id013
+        nodes:
+          anyOf:
+          - type: array
+            items:
+              $ref: '#/components/schemas/NodeInput'
+            maxItems: 64
+          - *id013
+      required:
+      - kind
+      - name
+      description: kind=subscription requires url; kind=inline requires nodes.
+    PatchSource:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_revision: *id014
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        enabled: *id012
+        excluded:
+          type: array
+          items:
+            type: string
+            maxLength: 512
+        regions:
+          type: array
+          description: Replace the region allowlist. An empty list removes the restriction.
+          items:
+            type: string
+            maxLength: 8
+      required:
+      - expected_revision
+    PersonalRule:
+      type: object
+      additionalProperties: false
+      properties:
+        id: *id009
+        type:
+          type: string
+          enum:
+          - domain
+          - domain_suffix
+          - domain_keyword
+          - process_name
+          - ip_cidr
+          - ip_cidr6
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        target:
+          type: string
+          minLength: 1
+          maxLength: 120
+        note:
+          type: string
+          maxLength: 256
+        enabled: *id012
+        source:
+          type: string
+          enum:
+          - builtin
+          - user
+        revision: *id014
+        created_at: *id015
+        updated_at: *id015
+      required:
+      - id
+      - type
+      - value
+      - target
+      - note
+      - enabled
+      - source
+      - revision
+      - created_at
+      - updated_at
+      description: One row of the personal exception table; applied between the private preamble and the
+        first rule_set at generation time.
+    PersonalRuleList:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalRule'
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Diagnostic'
+      required:
+      - revision
+      - items
+      - conflicts
+    CreatePersonalRule:
+      type: object
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum:
+          - domain
+          - domain_suffix
+          - domain_keyword
+          - process_name
+          - ip_cidr
+          - ip_cidr6
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        target:
+          type: string
+          minLength: 1
+          maxLength: 120
+        note:
+          type: string
+          maxLength: 256
+        enabled: *id012
+      required:
+      - type
+      - value
+      - target
+    PatchPersonalRule:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_revision: *id014
+        type:
+          type: string
+          enum:
+          - domain
+          - domain_suffix
+          - domain_keyword
+          - process_name
+          - ip_cidr
+          - ip_cidr6
+        value:
+          type: string
+          minLength: 1
+          maxLength: 1024
+        target:
+          type: string
+          minLength: 1
+          maxLength: 120
+        note:
+          type: string
+          maxLength: 256
+        enabled: *id012
+      required:
+      - expected_revision
+    PersonalRuleOrder:
+      type: object
+      additionalProperties: false
+      properties:
+        expected_revision: *id014
+        ids:
+          type: array
+          items: *id009
+          minItems: 1
+          maxItems: 512
+      required:
+      - expected_revision
+      - ids
+    PersonalRuleOrderResult:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: *id014
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PersonalRule'
+      required:
+      - revision
+      - items
+    PersonalRuleListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/PersonalRuleList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    PersonalRuleResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/PersonalRule'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    PersonalRuleOrderResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/PersonalRuleOrderResult'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    SourceListResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/SourceList'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id
+    SourceResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        data:
+          $ref: '#/components/schemas/Source'
+        request_id:
+          type: string
+      required:
+      - data
+      - request_id

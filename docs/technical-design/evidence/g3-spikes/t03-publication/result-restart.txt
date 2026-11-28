@@ -1,0 +1,9 @@
+=== RUN   TestReloadFixedAddress
+    restart_test.go:163: fixed address reload, persisted disable/enable and rotation, GET/HEAD, Host and route isolation passed
+--- PASS: TestReloadFixedAddress (0.03s)
+=== RUN   TestPublication
+--- PASS: TestPublication (0.04s)
+=== RUN   TestCancellation
+--- PASS: TestCancellation (0.01s)
+PASS
+ok  	relayloom-spike	0.685s

@@ -1,0 +1,302 @@
+=== Symbol Results ===
+
+Vulnerability #1: GO-2026-6888
+    Excessive memory allocation when decompressing crafted streams in
+    github.com/andybalholm/brotli
+  More info: https://pkg.go.dev/vuln/GO-2026-6888
+  Module: github.com/andybalholm/brotli
+    Found in: github.com/andybalholm/brotli@v1.1.0
+    Fixed in: github.com/andybalholm/brotli@v1.2.7
+    Vulnerable symbols found:
+      #1: brotli.Reader.Read
+      #2: brotli.decodeError.Error
+
+Vulnerability #2: GO-2026-6866
+    Check all ancestor namespace transitions when rendering raw text in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6866
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.62.0
+    Vulnerable symbols found:
+      #1: html.Render
+
+Vulnerability #3: GO-2026-6865
+    Panic on two-block frames in github.com/klauspost/compress
+  More info: https://pkg.go.dev/vuln/GO-2026-6865
+  Module: github.com/klauspost/compress
+    Found in: github.com/klauspost/compress@v1.19.1
+    Fixed in: github.com/klauspost/compress@v1.20.2
+    Vulnerable symbols found:
+      #1: fse.Compress
+      #2: fse.Decompress
+      #3: huff0.Compress1X
+      #4: huff0.Compress4X
+      #5: huff0.EstimateSizes
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #4: GO-2026-6860
+    Avoid quadratic complexity when coalescing text nodes in html in
+    golang.org/x/net
+  More info: https://pkg.go.dev/vuln/GO-2026-6860
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.62.0
+    Vulnerable symbols found:
+      #1: html.Parse
+      #2: html.ParseFragment
+      #3: html.ParseFragmentWithOptions
+      #4: html.ParseWithOptions
+
+Vulnerability #5: GO-2026-6617
+    HTTP/2 server crash due to HPACK encoder race in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6617
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 323 found symbols
+
+Vulnerability #6: GO-2026-6612
+    Double flow control refund on HTTP/2 server streams in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6612
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 323 found symbols
+
+Vulnerability #7: GO-2026-6611
+    Excessive CPU consumption from repeated initial window changes in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6611
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 328 found symbols
+
+Vulnerability #8: GO-2026-6610
+    HTTP/2 transport accepts malformed framing-related headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6610
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.Transport.NewClientConn
+      #2: http2.Transport.NewClientConn
+      #3: http2.Transport.NewClientConn
+      #4: http2.Transport.NewClientConn
+      #5: http2.Transport.NewClientConn
+      Use '-show traces' to see the other 35 found symbols
+
+Vulnerability #9: GO-2026-6603
+    HTTP/2 server memory exhaustion due to Trailer headers in net/http
+  More info: https://pkg.go.dev/vuln/GO-2026-6603
+  Module: golang.org/x/net
+    Found in: golang.org/x/net@v0.58.0
+    Fixed in: golang.org/x/net@v0.60.0
+    Vulnerable symbols found:
+      #1: http2.ClientConn.Close
+      #2: http2.ClientConn.Close
+      #3: http2.ClientConn.Close
+      #4: http2.ClientConn.Close
+      #5: http2.ClientConn.Ping
+      Use '-show traces' to see the other 323 found symbols
+
+Vulnerability #10: GO-2026-6443
+    Server panic via missing authority or Host headers in google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6443
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.79.1
+    Fixed in: google.golang.org/grpc@v1.82.2
+    Vulnerable symbols found:
+      #1: server.RouteAndProcess
+      #2: transport.http2Server.HandleStreams
+      #3: transport.http2Server.HandleStreams
+      #4: transport.http2Server.HandleStreams
+
+Vulnerability #11: GO-2026-6441
+    Bypass of xDS RBAC HTTP filter header matching in google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6441
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.79.1
+    Fixed in: google.golang.org/grpc@v1.83.1
+    Vulnerable symbols found:
+      #1: rbac.builder.ParseFilterConfig
+      #2: rbac.builder.ParseFilterConfigOverride
+
+Vulnerability #12: GO-2026-6355
+    Prevent DoS on deadlocked established channel in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-6355
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.55.0
+    Fixed in: golang.org/x/crypto@v0.56.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.NewClientConn
+      #4: ssh.NewClientConn
+      #5: ssh.NewControlClientConn
+      Use '-show traces' to see the other 3 found symbols
+
+Vulnerability #13: GO-2026-6354
+    Prevent DoS on deadlocked undecided channel in golang.org/x/crypto/ssh
+  More info: https://pkg.go.dev/vuln/GO-2026-6354
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.55.0
+    Fixed in: golang.org/x/crypto@v0.56.0
+    Vulnerable symbols found:
+      #1: ssh.Dial
+      #2: ssh.Dial
+      #3: ssh.NewClientConn
+      #4: ssh.NewClientConn
+      #5: ssh.NewControlClientConn
+      Use '-show traces' to see the other 4 found symbols
+
+Vulnerability #14: GO-2026-6348
+    Heap Memory Exhaustion (OOM) via HTTP/2 DATA Frame Fragmentation in
+    google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6348
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.79.1
+    Fixed in: google.golang.org/grpc@v1.83.1
+    Vulnerable symbols found:
+      #1: mem.BufferSlice.MaterializeToBuffer
+      #2: mem.Copy
+      #3: mem.IsBelowBufferPoolingThreshold
+      #4: mem.NewBuffer
+      #5: mem.ReadAll
+      Use '-show traces' to see the other 38 found symbols
+
+Vulnerability #15: GO-2026-6237
+    Denial of service via malformed IPv4 packet in github.com/insomniacslk/dhcp
+  More info: https://pkg.go.dev/vuln/GO-2026-6237
+  Module: github.com/insomniacslk/dhcp
+    Found in: github.com/insomniacslk/dhcp@v0.0.0-20260220084031-5adc3eb26f91
+    Fixed in: github.com/insomniacslk/dhcp@v0.0.0-20260719225207-c76316d4aa82
+    Vulnerable symbols found:
+      #1: nclient4.BroadcastRawUDPConn.ReadFrom
+
+Vulnerability #16: GO-2026-6180
+    Ignore unrelated, unauthenticated hashes in Lookup in golang.org/x/mod/sumdb
+  More info: https://pkg.go.dev/vuln/GO-2026-6180
+  Module: golang.org/x/mod
+    Found in: golang.org/x/mod@v0.38.0
+    Fixed in: golang.org/x/mod@v0.40.0
+    Vulnerable symbols found:
+      #1: sumdb.Client.Lookup
+
+Vulnerability #17: GO-2026-6179
+    Fix transparency log tile verification bypass in golang.org/x/mod/sumdb/tlog
+  More info: https://pkg.go.dev/vuln/GO-2026-6179
+  Module: golang.org/x/mod
+    Found in: golang.org/x/mod@v0.38.0
+    Fixed in: golang.org/x/mod@v0.40.0
+    Vulnerable symbols found:
+      #1: tlog.tileHashReader.ReadHashes
+
+Vulnerability #18: GO-2026-6061
+    Vulnerabilities in the xDS RBAC authorization engine and the HTTP/2
+    transport server implementation in google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-6061
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.79.1
+    Fixed in: google.golang.org/grpc@v1.82.1
+    Vulnerable symbols found:
+      #1: rbac.ChainEngine.IsAuthorized
+      #2: rbac.NewChainEngine
+      #3: transport.ClientStream.Close
+      #4: transport.ClientStream.Close
+      #5: transport.ClientStream.Header
+      Use '-show traces' to see the other 37 found symbols
+
+Vulnerability #19: GO-2026-5932
+    The golang.org/x/crypto/openpgp package is unmaintained, unsafe by design,
+    and has known security issues
+  More info: https://pkg.go.dev/vuln/GO-2026-5932
+  Module: golang.org/x/crypto
+    Found in: golang.org/x/crypto@v0.55.0
+    Fixed in: golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2
+    Vulnerable symbols found:
+      #1: armor.golang.org/x/crypto/openpgp/armor/*
+      #2: clearsign.golang.org/x/crypto/openpgp/clearsign/*
+      #3: elgamal.golang.org/x/crypto/openpgp/elgamal/*
+      #4: errors.golang.org/x/crypto/openpgp/errors/*
+      #5: openpgp.golang.org/x/crypto/openpgp/*
+      Use '-show traces' to see the other 2 found symbols
+
+Vulnerability #20: GO-2026-5777
+    Chi's RealIP Middleware allows IP spoofing via unvalidated X-Forwarded-For
+    header in github.com/go-chi/chi
+  More info: https://pkg.go.dev/vuln/GO-2026-5777
+  Module: github.com/go-chi/chi/v5
+    Found in: github.com/go-chi/chi/v5@v5.2.5
+    Fixed in: github.com/go-chi/chi/v5@v5.3.0
+    Vulnerable symbols found:
+      #1: middleware.RealIP
+      #2: middleware.RealIP
+      #3: middleware.RealIP
+
+Vulnerability #21: GO-2026-5775
+    Chi Middleware vulnerable to IP spoofing via X-Forwarded-For header in
+    github.com/go-chi/chi
+  More info: https://pkg.go.dev/vuln/GO-2026-5775
+  Module: github.com/go-chi/chi/v5
+    Found in: github.com/go-chi/chi/v5@v5.2.5
+    Fixed in: github.com/go-chi/chi/v5@v5.3.0
+    Vulnerable symbols found:
+      #1: middleware.RealIP
+      #2: middleware.RealIP
+      #3: middleware.RealIP
+
+Vulnerability #22: GO-2026-5774
+    Chi has an IP spoofing vulnerability in middleware.RealIP in
+    github.com/go-chi/chi
+  More info: https://pkg.go.dev/vuln/GO-2026-5774
+  Module: github.com/go-chi/chi/v5
+    Found in: github.com/go-chi/chi/v5@v5.2.5
+    Fixed in: github.com/go-chi/chi/v5@v5.3.0
+    Vulnerable symbols found:
+      #1: middleware.RealIP
+      #2: middleware.RealIP
+      #3: middleware.RealIP
+
+Vulnerability #23: GO-2026-4945
+    Go JOSE Panics in JWE decryption in github.com/go-jose/go-jose
+  More info: https://pkg.go.dev/vuln/GO-2026-4945
+  Module: github.com/go-jose/go-jose/v4
+    Found in: github.com/go-jose/go-jose/v4@v4.1.3
+    Fixed in: github.com/go-jose/go-jose/v4@v4.1.4
+    Vulnerable symbols found:
+      #1: jose.github.com/go-jose/go-jose/v4/*
+
+Vulnerability #24: GO-2026-4762
+    Authorization bypass in gRPC-Go via missing leading slash in :path in
+    google.golang.org/grpc
+  More info: https://pkg.go.dev/vuln/GO-2026-4762
+  Module: google.golang.org/grpc
+    Found in: google.golang.org/grpc@v1.79.1
+    Fixed in: google.golang.org/grpc@v1.79.3
+    Vulnerable symbols found:
+      #1: grpc.Server.Serve
+      #2: grpc.Server.ServeHTTP
+
+Your code is affected by 24 vulnerabilities from 9 modules.
+This scan found no other vulnerabilities in packages you import or modules you
+require.
+Use '-show verbose' for more details.
