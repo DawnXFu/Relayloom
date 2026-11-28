@@ -5,7 +5,7 @@
 2026-11-28 · 用户已批准关闭 G3 并启动 G4。I02～I18 按工作包依赖推进。I12/I13/I16 接入真实对端前须完成内核放行。 [0025](../decisions/0025-g3-freeze-g4-authorization.md) · [工作包与 AC](../technical-design/G3-06-implementation-test-plan.md) · [专项分工](../technical-design/G3-07-freeze-review.md) · [内核使用边界](../technical-design/dependency-baseline.md)
 
 - [x] I01 · 工程骨架、CI、工具链锁、分层依赖测试及 G2 通用组件。WS-05/08，M-AC-15/24。 [开发证据](I01.md)
-- [ ] I02 · 本地工作区、数据库事务、密钥、备份和启动保护。实施中。WS-01/02/04/08，M-AC-10/12/13/24。
+- [ ] I02 · 本地工作区、数据库事务、密钥、备份和启动保护。SQLite 基础 schema、事务、工作区锁和密钥封装已通过本地 `go test -mod=readonly ./...` 和 `go vet -mod=readonly ./...`。启动接线、ACL、备份恢复与崩溃回归待完成。WS-01/02/04/08，M-AC-10/12/13/24。
 
 ## 历史实施记录
 
