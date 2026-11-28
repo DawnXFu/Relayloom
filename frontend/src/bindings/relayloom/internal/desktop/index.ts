@@ -15,6 +15,7 @@ export {
 };
 
 export type {
+    ArtifactStatus,
     Capabilities,
     ChangeEvent,
     ConfigDraft,

@@ -33,6 +33,10 @@ export function Get(request: $models.GroupRequest): $CancellablePromise<$models.
     return $Call.ByName("relayloom/internal/desktop.ConfigService.Get", request);
 }
 
+export function GetArtifactStatus(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.ArtifactStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetArtifactStatus", request);
+}
+
 export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.Scope>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetEffectiveScope", request);
 }

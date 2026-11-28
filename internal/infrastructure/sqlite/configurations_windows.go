@@ -84,6 +84,9 @@ func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Conf
 		if err := w.saveTargetIdentities(ctx, tx, config); err != nil {
 			return err
 		}
+		if err := removeRevokedGeneration(ctx, tx); err != nil {
+			return err
+		}
 		return w.saveConfigurationReferences(ctx, tx, config)
 	})
 	return config, err
@@ -148,8 +151,10 @@ func (w *Workspace) DeleteConfiguration(ctx context.Context, id string, expected
 		if _, err := tx.ExecContext(ctx, `DELETE FROM configuration WHERE id=?`, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=? OR owner_id=?`, id, id)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=? OR owner_id=?`, id, id); err != nil {
+			return err
+		}
+		return removeRevokedGeneration(ctx, tx)
 	})
 	return strconv.FormatInt(seq, 10), err
 }

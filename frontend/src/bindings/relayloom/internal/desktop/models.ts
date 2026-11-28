@@ -8,6 +8,12 @@ import * as generation$0 from "../application/generation/models.js";
 // @ts-ignore: Unused imports
 import * as resources$0 from "../domain/resources/models.js";
 
+export interface ArtifactStatus {
+    "state": string;
+    "digest"?: string;
+    "diagnostics": generation$0.Diagnostic[] | null;
+}
+
 export interface Capabilities {
     "workspaceBackup": boolean;
 }

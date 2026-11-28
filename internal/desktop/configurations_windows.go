@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/infrastructure/sqlite"
 )
 
 type ConfigDraft struct {
@@ -29,8 +30,12 @@ type pendingConfig struct {
 }
 
 type ConfigService struct {
-	workspace *WorkspaceService
-	pending   *pendingConfig
+	workspace          *WorkspaceService
+	pending            *pendingConfig
+	stopGeneration     context.CancelFunc
+	generationStopped  chan struct{}
+	processedWorkspace *sqlite.Workspace
+	processedSequence  int64
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
