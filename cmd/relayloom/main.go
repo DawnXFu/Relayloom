@@ -52,6 +52,7 @@ func runWorkspace(directory string) (err error) {
 		Services: []application.Service{
 			application.NewService(workspaceService),
 			application.NewService(desktop.NewSourceService(workspaceService)),
+			application.NewService(desktop.NewResourcesService(workspaceService)),
 		},
 	})
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
