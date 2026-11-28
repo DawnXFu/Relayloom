@@ -72,7 +72,7 @@ func databaseURL(path, mode string) string {
 	}
 	query := url.Values{
 		"mode":    {mode},
-		"_pragma": {"foreign_keys(1)", "busy_timeout(5000)", "synchronous(FULL)"},
+		"_pragma": {"foreign_keys(1)", "busy_timeout(5000)", "synchronous(FULL)", "trusted_schema(0)"},
 	}
 	return (&url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}).String()
 }
