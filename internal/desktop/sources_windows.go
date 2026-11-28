@@ -25,6 +25,7 @@ type ImportDraft struct {
 	Text        string `json:"text,omitempty"`
 	URL         string `json:"url,omitempty"`
 	InputHandle string `json:"inputHandle,omitempty"`
+	SourceID    string `json:"sourceId,omitempty"`
 }
 
 type PickedImportFile struct {
@@ -77,10 +78,13 @@ type RawRecordRequest struct {
 }
 
 type RawRecordSummary struct {
-	Index    int    `json:"index"`
-	State    string `json:"state"`
-	Code     string `json:"code,omitempty"`
-	Protocol string `json:"protocol,omitempty"`
+	Index            int    `json:"index"`
+	State            string `json:"state"`
+	Code             string `json:"code,omitempty"`
+	Protocol         string `json:"protocol,omitempty"`
+	NodeID           string `json:"nodeId,omitempty"`
+	DefinitionID     string `json:"definitionId,omitempty"`
+	IdentityConflict bool   `json:"identityConflict,omitempty"`
 }
 
 type RawRecordPage struct {
@@ -94,6 +98,7 @@ type storedSourceInput struct {
 	Profile    *sourceinput.RequestProfile
 	Validators sourceinput.Validators
 	Metadata   sourceinput.ServiceMetadata
+	Refresh    RefreshState
 }
 
 type pendingImport struct {
@@ -103,18 +108,27 @@ type pendingImport struct {
 }
 
 type SourceService struct {
-	workspace *WorkspaceService
-	fetcher   *sourceinput.Fetcher
-	files     FileHandles
-	preview   chan struct{}
-	mu        sync.Mutex
-	pending   *pendingImport
-	lastToken string
-	last      ImportedSourceChange
+	workspace    *WorkspaceService
+	fetcher      *sourceinput.Fetcher
+	files        FileHandles
+	preview      chan struct{}
+	mu           sync.Mutex
+	pending      *pendingImport
+	removal      *pendingEntryRemoval
+	lastToken    string
+	last         ImportedSourceChange
+	refreshMu    sync.Mutex
+	refreshing   map[string]bool
+	refreshSlots chan struct{}
+	stop         context.CancelFunc
+	stopped      chan struct{}
 }
 
 func NewSourceService(workspace *WorkspaceService) *SourceService {
-	return &SourceService{workspace: workspace, fetcher: sourceinput.NewFetcher(), preview: make(chan struct{}, 1)}
+	return &SourceService{
+		workspace: workspace, fetcher: sourceinput.NewFetcher(), preview: make(chan struct{}, 1),
+		refreshing: make(map[string]bool), refreshSlots: make(chan struct{}, 4),
+	}
 }
 
 func (s *SourceService) PickImportFile() Result[PickedImportFile] {
@@ -135,11 +149,22 @@ func (s *SourceService) PickImportFile() Result[PickedImportFile] {
 
 func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Result[ImportPreview] {
 	name := strings.TrimSpace(draft.Name)
-	if name == "" || len(name) > 160 || strings.Contains(name, "://") || strings.ContainsFunc(name, unicode.IsControl) {
+	if draft.SourceID == "" && (name == "" || len(name) > 160 || strings.Contains(name, "://") || strings.ContainsFunc(name, unicode.IsControl)) {
 		return problem[ImportPreview]("INVALID_INPUT", "请填写有效的来源名称。")
+	}
+	if draft.SourceID != "" && !validUUID(draft.SourceID) {
+		return problem[ImportPreview]("INVALID_INPUT", "来源标识无效。")
 	}
 	if !validImportDraft(draft) {
 		return problem[ImportPreview]("INVALID_INPUT", "请提供一种有效的输入。")
+	}
+	if draft.SourceID != "" {
+		s.workspace.mu.Lock()
+		exists, err := s.workspace.workspace.HasProxySource(ctx, draft.SourceID)
+		s.workspace.mu.Unlock()
+		if err != nil || !exists {
+			return problem[ImportPreview]("NOT_FOUND", "找不到要追加入口的来源。")
+		}
 	}
 	select {
 	case s.preview <- struct{}{}:
@@ -179,11 +204,18 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	if !value.Input.Usable {
 		return success(preview)
 	}
+	if value.Profile != nil {
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		value.Refresh = RefreshState{State: "updated", LastAttempt: now, LastSuccess: now}
+	}
 	token, tokenErr := uuid.NewRandom()
 	sourceID, sourceErr := uuid.NewRandom()
 	entryID, entryErr := uuid.NewRandom()
 	if errors.Join(tokenErr, sourceErr, entryErr) != nil {
 		return problem[ImportPreview]("INTERNAL_ERROR", "无法建立导入预览。")
+	}
+	if draft.SourceID != "" {
+		sourceID = uuid.MustParse(draft.SourceID)
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
@@ -194,7 +226,7 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	defer s.mu.Unlock()
 	s.pending = &pendingImport{token: preview.Token, expires: time.Now().Add(5 * time.Minute), value: sqlite.SourceEntryImport{
 		SourceID: sourceID.String(), EntryID: entryID.String(), Name: name, Kind: draft.Kind,
-		Payload: payload, Revision: settings.Revision,
+		Payload: payload, Revision: settings.Revision, ExistingSource: draft.SourceID != "",
 	}}
 	return success(preview)
 }
@@ -262,7 +294,12 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	}
 	value := s.pending.value
 	s.workspace.mu.Lock()
-	revision, err := s.workspace.workspace.CommitSourceInput(ctx, value)
+	graph, related, err := s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
+	var revision int64
+	if err == nil {
+		value.Graph, value.Identity = graph, related.State
+		revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
+	}
 	s.workspace.mu.Unlock()
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
 		s.clearImport()
@@ -275,11 +312,7 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	s.lastToken = confirm.Token
 	s.last = ImportedSourceChange{SourceID: value.SourceID, EntryID: value.EntryID, ChangeSeq: seq}
 	s.clearImport()
-	if app := application.Get(); app != nil {
-		app.Event.Emit("definition.changed", ChangeEvent{
-			Type: "definition.changed", Seq: seq, SubjectKind: "source", SubjectID: value.SourceID, Revision: seq,
-		})
-	}
+	emitSourceDefinition(value.SourceID, seq)
 	return success(s.last)
 }
 
@@ -302,6 +335,9 @@ func (s *SourceService) List(ctx context.Context, page PageRequest) Result[Sourc
 	if len(rows) > limit {
 		rows = rows[:limit]
 		result.NextCursor = rows[len(rows)-1].EntryID
+		if result.NextCursor == "" {
+			result.NextCursor = rows[len(rows)-1].ID
+		}
 	}
 	for _, row := range rows {
 		result.Items = append(result.Items, SourceSummary{
@@ -330,6 +366,20 @@ func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordReque
 	if json.Unmarshal(encoded, &saved) != nil {
 		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口记录。")
 	}
+	ref, err := s.workspace.workspace.SourceEntry(ctx, query.EntryID)
+	if err != nil {
+		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口。")
+	}
+	graph, err := s.readGraph(ctx, ref.SourceID)
+	if err != nil {
+		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口节点关系。")
+	}
+	links := make(map[int]source.ObservationLink)
+	for _, link := range graph.Links {
+		if link.EntryID == query.EntryID {
+			links[link.Index] = link
+		}
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[RawRecordPage]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
@@ -343,7 +393,9 @@ func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordReque
 			result.Next = result.Items[limit-1].Index
 			break
 		}
-		item := RawRecordSummary{Index: row.Index, State: string(row.State), Code: row.Code}
+		link := links[row.Index]
+		item := RawRecordSummary{Index: row.Index, State: string(row.State), Code: row.Code,
+			NodeID: link.NodeID, DefinitionID: link.DefinitionID, IdentityConflict: link.Conflict}
 		if row.Connection != nil {
 			item.Protocol = row.Connection.Protocol
 		}

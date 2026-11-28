@@ -13,6 +13,10 @@ export function CommitImport(confirm: $models.ImportConfirmation): $CancellableP
     return $Call.ByName("relayloom/internal/desktop.SourceService.CommitImport", confirm);
 }
 
+export function GetEntry(request: $models.EntryRequest): $CancellablePromise<$models.Result<$models.EntryStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.GetEntry", request);
+}
+
 export function List(page: $models.PageRequest): $CancellablePromise<$models.Result<$models.SourcePage>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.List", page);
 }
@@ -27,4 +31,24 @@ export function PickImportFile(): $CancellablePromise<$models.Result<$models.Pic
 
 export function PreviewImport(draft: $models.ImportDraft): $CancellablePromise<$models.Result<$models.ImportPreview>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.PreviewImport", draft);
+}
+
+export function PreviewRemoveEntry(request: $models.EntryRequest): $CancellablePromise<$models.Result<$models.EntryRemovalPreview>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.PreviewRemoveEntry", request);
+}
+
+export function RefreshEntry(request: $models.EntryRequest): $CancellablePromise<$models.Result<$models.EntryRefresh>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.RefreshEntry", request);
+}
+
+export function RefreshSource(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.SourceRefresh>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.RefreshSource", request);
+}
+
+export function RemoveEntry(confirmation: $models.EntryRemovalConfirmation): $CancellablePromise<$models.Result<$models.ImportedSourceChange>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.RemoveEntry", confirmation);
+}
+
+export function UpdateEntry(request: $models.EntryUpdate): $CancellablePromise<$models.Result<$models.EntryStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.UpdateEntry", request);
 }

@@ -14,6 +14,11 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
 export const DefinitionChanged = "definition.changed";
 
 /**
+ * Name of the custom event "source.refresh.changed".
+ */
+export const SourceRefreshChanged = "source.refresh.changed";
+
+/**
  * Name of the custom event "workspace.changed".
  */
 export const WorkspaceChanged = "workspace.changed";

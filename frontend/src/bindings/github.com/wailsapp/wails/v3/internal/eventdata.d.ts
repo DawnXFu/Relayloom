@@ -13,6 +13,7 @@ declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "definition.changed": desktop$0.ChangeEvent;
+            "source.refresh.changed": desktop$0.ChangeEvent;
             "workspace.changed": desktop$0.ChangeEvent;
         }
     }

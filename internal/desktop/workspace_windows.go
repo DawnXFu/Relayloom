@@ -60,9 +60,10 @@ type pendingRestore struct {
 }
 
 type WorkspaceService struct {
-	workspace *sqlite.Workspace
-	mu        sync.Mutex
-	pending   *pendingRestore
+	workspace  *sqlite.Workspace
+	mu         sync.Mutex
+	pending    *pendingRestore
+	generation uint64
 }
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
@@ -232,6 +233,7 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	if err := s.workspace.ApplyRestore(ctx, pending.backup); err != nil {
 		return problem[WorkspaceStatus]("RESTORE_FAILED", "无法恢复工作区，请重新打开应用以确认当前数据。")
 	}
+	s.generation++
 	restored, err := s.workspace.Settings(context.WithoutCancel(ctx))
 	if err != nil {
 		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "恢复后无法读取工作区状态。")

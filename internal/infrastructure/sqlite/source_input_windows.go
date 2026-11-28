@@ -7,15 +7,20 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"relayloom/internal/domain/source"
 )
 
 type SourceEntryImport struct {
-	SourceID string
-	EntryID  string
-	Name     string
-	Kind     string
-	Payload  []byte
-	Revision int64
+	SourceID       string
+	EntryID        string
+	Name           string
+	Kind           string
+	Payload        []byte
+	Revision       int64
+	ExistingSource bool
+	Graph          []byte
+	Identity       source.IdentityState
 }
 
 type ImportedSource struct {
@@ -42,9 +47,13 @@ func (w *Workspace) SourceRequestKey(ctx context.Context) ([]byte, error) {
 }
 
 func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImport) (int64, error) {
-	name, err := w.SealPayload(PayloadIdentity{ObjectID: value.SourceID, Kind: "source-name", Version: 1}, []byte(value.Name))
-	if err != nil {
-		return 0, err
+	var name []byte
+	if !value.ExistingSource {
+		var err error
+		name, err = w.SealPayload(PayloadIdentity{ObjectID: value.SourceID, Kind: "source-name", Version: 1}, []byte(value.Name))
+		if err != nil {
+			return 0, err
+		}
 	}
 	payload, err := w.SealPayload(PayloadIdentity{ObjectID: value.EntryID, Kind: "source-entry-input", Version: 1}, value.Payload)
 	if err != nil {
@@ -75,18 +84,163 @@ func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImpo
 			CREATE INDEX IF NOT EXISTS source_entry_source ON source_entry(source_id);`); err != nil {
 			return err
 		}
+		if !value.ExistingSource {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?, 'source')`, value.SourceID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_source VALUES (?, ?)`, value.SourceID, name); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id)
-			VALUES (?, 'source', NULL), (?, 'source_entry', ?)`, value.SourceID, value.EntryID, value.SourceID); err != nil {
+			VALUES (?, 'source_entry', ?)`, value.EntryID, value.SourceID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_source VALUES (?, ?)`, value.SourceID, name); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO source_entry VALUES (?, ?, ?, ?, ?)`,
+			value.EntryID, value.SourceID, value.Kind, payload, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO source_entry VALUES (?, ?, ?, ?, ?)`,
-			value.EntryID, value.SourceID, value.Kind, payload, time.Now().UTC().Format(time.RFC3339Nano))
-		return err
+		return w.writeSourceGraph(ctx, tx, value.SourceID, value.Graph, value.Identity)
 	})
 	return revision, err
+}
+
+type SourceEntryRef struct {
+	ID       string
+	SourceID string
+	Kind     string
+}
+
+func (w *Workspace) SourceEntries(ctx context.Context, sourceID string, urlOnly bool) ([]SourceEntryRef, error) {
+	var exists bool
+	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_entry' AND type='table')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	rows, err := w.db.QueryContext(ctx, `SELECT id, source_id, input_kind FROM source_entry
+		WHERE (?='' OR source_id=?) AND (NOT ? OR input_kind='url') ORDER BY source_id, id`, sourceID, sourceID, urlOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []SourceEntryRef
+	for rows.Next() {
+		var row SourceEntryRef
+		if err := rows.Scan(&row.ID, &row.SourceID, &row.Kind); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (w *Workspace) SourceEntry(ctx context.Context, entryID string) (SourceEntryRef, error) {
+	exists, err := w.HasSourceEntry(ctx, entryID)
+	if err != nil {
+		return SourceEntryRef{}, err
+	}
+	if !exists {
+		return SourceEntryRef{}, sql.ErrNoRows
+	}
+	var ref SourceEntryRef
+	err = w.db.QueryRowContext(ctx, `SELECT id, source_id, input_kind FROM source_entry WHERE id=?`, entryID).
+		Scan(&ref.ID, &ref.SourceID, &ref.Kind)
+	return ref, err
+}
+
+func (w *Workspace) HasProxySource(ctx context.Context, sourceID string) (bool, error) {
+	var exists bool
+	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_source' AND type='table')`).Scan(&exists); err != nil || !exists {
+		return false, err
+	}
+	err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM proxy_source WHERE id=?)`, sourceID).Scan(&exists)
+	return exists, err
+}
+
+func (w *Workspace) ReadSourceGraph(ctx context.Context, sourceID string) ([]byte, error) {
+	var exists bool
+	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_graph' AND type='table')`).Scan(&exists); err != nil || !exists {
+		return nil, err
+	}
+	var payload []byte
+	err := w.db.QueryRowContext(ctx, `SELECT graph_payload FROM source_graph WHERE source_id=?`, sourceID).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return w.OpenPayload(PayloadIdentity{ObjectID: sourceID, Kind: "source-graph", Version: 1}, payload)
+}
+
+func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryImport) (int64, error) {
+	payload, err := w.SealPayload(PayloadIdentity{ObjectID: value.EntryID, Kind: "source-entry-input", Version: 1}, value.Payload)
+	if err != nil {
+		return 0, err
+	}
+	var revision int64
+	err = inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&revision); err != nil {
+			return err
+		}
+		write, err := tx.ExecContext(ctx, `UPDATE source_entry SET input_payload=? WHERE id=? AND source_id=?`,
+			payload, value.EntryID, value.SourceID)
+		if err != nil {
+			return err
+		}
+		if count, err := write.RowsAffected(); err != nil || count != 1 {
+			return errors.Join(err, ErrRevisionConflict)
+		}
+		return w.writeSourceGraph(ctx, tx, value.SourceID, value.Graph, value.Identity)
+	})
+	return revision, err
+}
+
+func (w *Workspace) RemoveSourceEntry(ctx context.Context, value SourceEntryImport) (int64, error) {
+	var revision int64
+	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1
+			AND change_seq=? RETURNING change_seq`, value.Revision).Scan(&revision); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM source_entry WHERE id=? AND source_id=?`, value.EntryID, value.SourceID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=?`, value.EntryID); err != nil {
+			return err
+		}
+		return w.writeSourceGraph(ctx, tx, value.SourceID, value.Graph, value.Identity)
+	})
+	return revision, err
+}
+
+func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID string, graph []byte, identity source.IdentityState) error {
+	if graph == nil {
+		return nil
+	}
+	sealed, err := w.SealPayload(PayloadIdentity{ObjectID: sourceID, Kind: "source-graph", Version: 1}, graph)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS source_graph (
+		source_id TEXT PRIMARY KEY REFERENCES proxy_source(id), graph_payload BLOB NOT NULL
+	) STRICT`); err != nil {
+		return err
+	}
+	for _, row := range identity.Nodes {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id,tombstone)
+			VALUES (?, 'proxy_node', ?, ?) ON CONFLICT(id) DO UPDATE SET tombstone=excluded.tombstone`, row.ID, sourceID, !row.Present); err != nil {
+			return err
+		}
+	}
+	for _, row := range identity.Definitions {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id,tombstone)
+			VALUES (?, 'connection_definition', ?, ?) ON CONFLICT(id) DO UPDATE SET tombstone=excluded.tombstone`, row.ID, row.NodeID, !row.Present); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO source_graph VALUES (?, ?)
+		ON CONFLICT(source_id) DO UPDATE SET graph_payload=excluded.graph_payload`, sourceID, sealed)
+	return err
 }
 
 func (w *Workspace) ImportedSources(ctx context.Context, after string, limit int) ([]ImportedSource, error) {
@@ -95,8 +249,9 @@ func (w *Workspace) ImportedSources(ctx context.Context, after string, limit int
 	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_source' AND type='table')`).Scan(&exists); err != nil || !exists {
 		return sources, err
 	}
-	rows, err := w.db.QueryContext(ctx, `SELECT p.id, p.name_payload, e.id, e.input_kind, e.imported_at
-		FROM proxy_source p JOIN source_entry e ON e.source_id=p.id WHERE e.id > ? ORDER BY e.id LIMIT ?`, after, limit)
+	rows, err := w.db.QueryContext(ctx, `SELECT p.id, p.name_payload, COALESCE(e.id,''), COALESCE(e.input_kind,''), COALESCE(e.imported_at,'')
+		FROM proxy_source p LEFT JOIN source_entry e ON e.source_id=p.id
+		WHERE COALESCE(e.id,p.id) > ? ORDER BY COALESCE(e.id,p.id) LIMIT ?`, after, limit)
 	if err != nil {
 		return nil, err
 	}

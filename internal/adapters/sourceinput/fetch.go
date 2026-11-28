@@ -193,6 +193,12 @@ func sourceRequest(ctx context.Context, key []byte, profile RequestProfile) (*ht
 	return request, hex.EncodeToString(mac.Sum(nil))
 }
 
+func ValidRequestProfile(profile RequestProfile) bool {
+	var key [32]byte
+	request, _ := sourceRequest(context.Background(), key[:], profile)
+	return request != nil
+}
+
 func sameOrigin(left, right *url.URL) bool {
 	port := func(value *url.URL) string {
 		if value.Port() != "" {

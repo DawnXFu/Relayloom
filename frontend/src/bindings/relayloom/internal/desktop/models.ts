@@ -15,6 +15,36 @@ export interface ChangeEvent {
     "targetId"?: string;
 }
 
+export interface EntryRefresh {
+    "entryId": string;
+    "changeSeq"?: string;
+    "result": RefreshState;
+}
+
+export interface EntryRemovalConfirmation {
+    "token": string;
+}
+
+export interface EntryRemovalPreview {
+    "token": string;
+    "missingNodes": number;
+}
+
+export interface EntryRequest {
+    "entryId": string;
+}
+
+export interface EntryStatus {
+    "revision": string;
+    "refresh": RefreshState;
+}
+
+export interface EntryUpdate {
+    "entryId": string;
+    "url": string;
+    "expectedRevision": string;
+}
+
 export interface FieldIssue {
     "path": string;
     "code": string;
@@ -35,6 +65,7 @@ export interface ImportDraft {
     "text"?: string;
     "url"?: string;
     "inputHandle"?: string;
+    "sourceId"?: string;
 }
 
 export interface ImportPreview {
@@ -88,6 +119,22 @@ export interface RawRecordSummary {
     "state": string;
     "code"?: string;
     "protocol"?: string;
+    "nodeId"?: string;
+    "definitionId"?: string;
+    "identityConflict"?: boolean;
+}
+
+export interface RefreshState {
+    "state": string;
+    "code"?: string;
+    "lastAttempt"?: string;
+    "lastSuccess"?: string;
+    "failures"?: number;
+    "added": number;
+    "removed": number;
+    "changed": number;
+    "conflicts": number;
+    "metadataChanged": boolean;
 }
 
 export interface RestoreConfirmation {
@@ -115,6 +162,14 @@ export interface SourcePage {
     "items": SourceSummary[] | null;
     "nextCursor"?: string;
     "snapshotSeq": string;
+}
+
+export interface SourceRefresh {
+    "entries": EntryRefresh[] | null;
+}
+
+export interface SourceRequest {
+    "sourceId": string;
 }
 
 export interface SourceSummary {
