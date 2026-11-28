@@ -47,7 +47,7 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 	request := func(method, host, token string, status int, body string) {
 		t.Helper()
 		recorder := httptest.NewRecorder()
-		service.serveSubscription(recorder, httptest.NewRequest(method, "http://"+host+"/s/"+token, nil))
+		service.serveSubscription(recorder, httptest.NewRequest(method, "http://"+host+"/s/"+token, nil), subscriptionAddress)
 		if recorder.Code != status || body != "" && recorder.Body.String() != body {
 			t.Fatalf("response status=%d want=%d", recorder.Code, status)
 		}

@@ -98,18 +98,24 @@ func (s *ConfigService) startSubscriptions() {
 	if err != nil {
 		return
 	}
-	server := &http.Server{Handler: http.HandlerFunc(s.serveSubscription), ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
-		ErrorLog: log.New(io.Discard, "", 0)}
+	server := s.subscriptionHTTP(subscriptionAddress)
 	s.subscriptionServer = server
 	go func() { _ = server.Serve(listener) }()
 }
 
-func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request) {
+func (s *ConfigService) subscriptionHTTP(address string) *http.Server {
+	return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveSubscription(w, r, address)
+	}), ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
+		ErrorLog: log.New(io.Discard, "", 0)}
+}
+
+func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request, address string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	token, valid := strings.CutPrefix(r.URL.Path, "/s/")
-	if r.Host != subscriptionAddress || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" {
+	if r.Host != address || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" {
 		http.NotFound(w, r)
 		return
 	}

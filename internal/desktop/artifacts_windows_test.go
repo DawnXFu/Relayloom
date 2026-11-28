@@ -3,8 +3,9 @@ package desktop
 import (
 	"bytes"
 	"encoding/base64"
+	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,7 +51,7 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	url := "http://" + subscriptionAddress + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token)
+	token := base64.RawURLEncoding.EncodeToString(entry.Token)
 	clear(entry.Token)
 	config.Scope = nil
 	updated := configs.Update(ctx, ConfigDraft{Definition: config, ExpectedRevision: config.Revision})
@@ -84,9 +85,26 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(file)
-	response := httptest.NewRecorder()
-	configs.serveSubscription(response, httptest.NewRequest(http.MethodGet, url, nil))
-	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), file) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	server := configs.subscriptionHTTP(address)
+	defer server.Close()
+	go func() { _ = server.Serve(listener) }()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/s/"+token, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	served, err := io.ReadAll(response.Body)
+	defer clear(served)
+	if err != nil || response.StatusCode != http.StatusOK || !bytes.Equal(served, file) {
 		t.Fatal("persisted subscription and file export differ after restart")
 	}
 	config = *updated.Data
