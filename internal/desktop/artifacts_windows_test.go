@@ -41,7 +41,7 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	id := config.Targets[0].ID
 	target := GroupRequest{ID: id}
 	first := configs.GetArtifactStatus(ctx, target)
-	if !first.OK || first.Data.State != "current" || first.Data.Digest == "" {
+	if !first.OK || first.Data.State != "current" || first.Data.Digest == "" || first.Data.LastSuccess == "" {
 		t.Fatal("missing initial artifact")
 	}
 	if !configs.SetSubscriptionEnabled(ctx, SubscriptionChange{ID: id, Enabled: true}).OK {
@@ -68,7 +68,7 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	}
 	configs = NewConfigService(NewWorkspaceService(workspace))
 	stale := configs.GetArtifactStatus(ctx, target)
-	if !stale.OK || stale.Data.State != "stale" || stale.Data.Digest != first.Data.Digest {
+	if !stale.OK || stale.Data.State != "stale" || stale.Data.Digest != first.Data.Digest || stale.Data.LastSuccess != first.Data.LastSuccess {
 		t.Fatal("restart lost last valid artifact")
 	}
 	state, err := workspace.GenerationState(ctx, id)

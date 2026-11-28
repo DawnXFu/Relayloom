@@ -15,6 +15,7 @@ import (
 type ArtifactStatus struct {
 	State       string                  `json:"state"`
 	Digest      string                  `json:"digest,omitempty"`
+	LastSuccess string                  `json:"lastSuccess,omitempty"`
 	Diagnostics []generation.Diagnostic `json:"diagnostics"`
 }
 
@@ -26,7 +27,7 @@ func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequ
 		return problem[ArtifactStatus]("ARTIFACT_READ_FAILED", "无法读取生成状态。")
 	}
 	defer clear(state.Artifact)
-	status := ArtifactStatus{State: "missing", Digest: state.Digest, Diagnostics: state.Diagnostics}
+	status := ArtifactStatus{State: "missing", Digest: state.Digest, LastSuccess: state.LastSuccess, Diagnostics: state.Diagnostics}
 	if state.Digest != "" {
 		status.State = "current"
 		if len(state.Diagnostics) > 0 {
@@ -123,7 +124,11 @@ func (s *ConfigService) generateOne(ctx context.Context, workspace *sqlite.Works
 	state.Diagnostics = issues
 	if len(issues) == 0 && len(data) > 0 {
 		digest := sha256.Sum256(data)
-		state.Digest = hex.EncodeToString(digest[:])
+		encodedDigest := hex.EncodeToString(digest[:])
+		if state.Digest != encodedDigest || state.LastSuccess == "" {
+			state.LastSuccess = time.Now().UTC().Format(time.RFC3339)
+		}
+		state.Digest = encodedDigest
 		state.Artifact = data
 		state.Selected = make(map[string]string, len(snapshot.Nodes))
 		for _, item := range snapshot.Nodes {

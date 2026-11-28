@@ -9,6 +9,7 @@ import (
 type State struct {
 	Sequence    int64
 	Digest      string
+	LastSuccess string
 	Artifact    []byte
 	Selected    map[string]string
 	Diagnostics []Diagnostic

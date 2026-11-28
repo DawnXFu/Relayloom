@@ -17,6 +17,7 @@ export interface ArtifactExport {
 export interface ArtifactStatus {
     "state": string;
     "digest"?: string;
+    "lastSuccess"?: string;
     "diagnostics": generation$0.Diagnostic[] | null;
 }
 

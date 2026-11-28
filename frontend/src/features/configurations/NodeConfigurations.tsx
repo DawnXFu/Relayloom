@@ -27,6 +27,9 @@ function Artifact({ target }: { target: Target }) {
   const text = status.data?.state === 'current' ? '已生成' : status.data?.state === 'stale' ? '最近有效产物已过时' : '等待有效产物';
   return <Space wrap>
     <Typography.Text>{text}</Typography.Text>
+    {status.data?.state === 'stale' && status.data.lastSuccess && <Typography.Text type="secondary">
+      上次成功生成于 {new Date(status.data.lastSuccess).toLocaleString()}
+    </Typography.Text>}
     {status.data?.diagnostics?.map((item) => <Typography.Text key={`${item.code}-${item.subjectId}`} type="secondary">{item.code}</Typography.Text>)}
     {status.error && <Alert type="error" message={status.error.message} />}
     <Button disabled={!digest} onClick={() => { exportFile.reset(); setConfirm(true); }}>导出节点订阅</Button>
