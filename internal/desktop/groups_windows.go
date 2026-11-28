@@ -67,8 +67,10 @@ type groupConfirmation struct {
 	expires time.Time
 }
 type ResourcesService struct {
-	workspace *WorkspaceService
-	pending   *groupConfirmation
+	workspace   *WorkspaceService
+	pending     *groupConfirmation
+	ruleFiles   FileHandles
+	pendingRule *ruleConfirmation
 }
 
 func NewResourcesService(workspace *WorkspaceService) *ResourcesService {
@@ -326,7 +328,11 @@ func groupConflict(revision string) Result[resources.Group] {
 }
 
 func emitGroupDefinition(id, seq string) {
+	emitResourceDefinition("proxy_group", id, seq)
+}
+
+func emitResourceDefinition(kind, id, seq string) {
 	if app := application.Get(); app != nil {
-		app.Event.Emit("definition.changed", ChangeEvent{Type: "definition.changed", Seq: seq, SubjectKind: "proxy_group", SubjectID: id, Revision: seq})
+		app.Event.Emit("definition.changed", ChangeEvent{Type: "definition.changed", Seq: seq, SubjectKind: kind, SubjectID: id, Revision: seq})
 	}
 }

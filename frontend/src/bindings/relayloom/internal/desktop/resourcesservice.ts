@@ -17,12 +17,24 @@ export function CopyGroup(request: $models.GroupEdit): $CancellablePromise<$mode
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.CopyGroup", request);
 }
 
+export function CopyRuleNode(request: $models.RuleCopyRequest): $CancellablePromise<$models.Result<$models.RuleNodeSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.CopyRuleNode", request);
+}
+
+export function CopyRuleSet(request: $models.RuleCopyRequest): $CancellablePromise<$models.Result<resources$0.RuleSet>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.CopyRuleSet", request);
+}
+
 export function CreateGroup(draft: $models.GroupDraft): $CancellablePromise<$models.Result<resources$0.Group>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.CreateGroup", draft);
 }
 
 export function DeleteGroup(confirm: $models.GroupConfirmation): $CancellablePromise<$models.Result<string>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.DeleteGroup", confirm);
+}
+
+export function DeleteRule(confirmation: $models.GroupConfirmation): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.DeleteRule", confirmation);
 }
 
 export function GetGroup(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.GroupView>> {
@@ -33,20 +45,52 @@ export function GetGroupCandidates(request: $models.GroupCandidateRequest): $Can
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.GetGroupCandidates", request);
 }
 
+export function GetRuleNode(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.RuleNodeView>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.GetRuleNode", request);
+}
+
 export function ListGroups(): $CancellablePromise<$models.Result<$models.GroupList>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.ListGroups");
+}
+
+export function ListRules(): $CancellablePromise<$models.Result<$models.RuleLibrary>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.ListRules");
+}
+
+export function PickRuleFile(): $CancellablePromise<$models.Result<$models.PickedImportFile>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.PickRuleFile");
 }
 
 export function PreviewDeleteGroup(request: $models.GroupEdit): $CancellablePromise<$models.Result<$models.GroupImpact>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.PreviewDeleteGroup", request);
 }
 
+export function PreviewDeleteRule(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.GroupImpact>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.PreviewDeleteRule", request);
+}
+
 export function PreviewPublicizeGroup(request: $models.GroupEdit): $CancellablePromise<$models.Result<$models.GroupImpact>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.PreviewPublicizeGroup", request);
 }
 
+export function PreviewPublicizeRuleSet(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.GroupImpact>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.PreviewPublicizeRuleSet", request);
+}
+
 export function PublicizeGroup(confirm: $models.GroupConfirmation): $CancellablePromise<$models.Result<resources$0.Group>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.PublicizeGroup", confirm);
+}
+
+export function PublicizeRuleSet(confirmation: $models.GroupConfirmation): $CancellablePromise<$models.Result<resources$0.RuleSet>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.PublicizeRuleSet", confirmation);
+}
+
+export function SaveRuleNode(draft: $models.RuleNodeDraft): $CancellablePromise<$models.Result<$models.RuleNodeSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.SaveRuleNode", draft);
+}
+
+export function SaveRuleSet(draft: $models.RuleSetDraft): $CancellablePromise<$models.Result<resources$0.RuleSet>> {
+    return $Call.ByName("relayloom/internal/desktop.ResourcesService.SaveRuleSet", draft);
 }
 
 export function UpdateGroup(draft: $models.GroupDraft): $CancellablePromise<$models.Result<resources$0.Group>> {

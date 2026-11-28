@@ -15,3 +15,22 @@ export interface Ref {
     "kind": string;
     "id": string;
 }
+
+export interface RemoteRule {
+    "url": string;
+    "format": string;
+    "matchKind": string;
+}
+
+export interface RuleAtom {
+    "kind": string;
+    "value": string;
+}
+
+export interface RuleSet {
+    "id": string;
+    "owner"?: string;
+    "name": string;
+    "members": Ref[] | null;
+    "revision": string;
+}

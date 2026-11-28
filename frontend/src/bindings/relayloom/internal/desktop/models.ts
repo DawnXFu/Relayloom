@@ -211,6 +211,55 @@ export interface Result<T> {
     "error"?: Problem | null;
 }
 
+export interface RuleCopyRequest {
+    "id": string;
+    "name": string;
+    "owner"?: string;
+    "expectedRevision": string;
+}
+
+export interface RuleImpactRequest {
+    "id": string;
+    "expectedRevision": string;
+}
+
+export interface RuleLibrary {
+    "nodes": RuleNodeSummary[] | null;
+    "sets": resources$0.RuleSet[] | null;
+}
+
+export interface RuleNodeDraft {
+    "id"?: string;
+    "name": string;
+    "sourceKind": string;
+    "atoms"?: resources$0.RuleAtom[] | null;
+    "remote"?: resources$0.RemoteRule | null;
+    "inputHandle"?: string;
+    "expectedRevision"?: string;
+}
+
+export interface RuleNodeSummary {
+    "id": string;
+    "name": string;
+    "sourceKind": string;
+    "revision": string;
+    "matchKind"?: string;
+    "format"?: string;
+}
+
+export interface RuleNodeView {
+    "summary": RuleNodeSummary;
+    "atoms": resources$0.RuleAtom[] | null;
+}
+
+export interface RuleSetDraft {
+    "id"?: string;
+    "name": string;
+    "owner"?: string;
+    "members": resources$0.Ref[] | null;
+    "expectedRevision"?: string;
+}
+
 export interface SettingsUpdate {
     "refreshMinutes": number;
     "expectedRevision": string;

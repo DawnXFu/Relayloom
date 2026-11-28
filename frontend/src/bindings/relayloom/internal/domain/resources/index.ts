@@ -3,5 +3,8 @@
 
 export type {
     Group,
-    Ref
+    Ref,
+    RemoteRule,
+    RuleAtom,
+    RuleSet
 } from "./models.js";
