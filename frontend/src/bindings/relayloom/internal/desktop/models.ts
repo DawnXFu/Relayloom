@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as generation$0 from "../application/generation/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as resources$0 from "../domain/resources/models.js";
 
 export interface Capabilities {
@@ -308,6 +311,17 @@ export interface SourceSummary {
     "entryId": string;
     "kind": string;
     "importedAt": string;
+}
+
+export interface TargetPreflight {
+    "diagnostics": generation$0.Diagnostic[] | null;
+    "selections": TargetSelection[] | null;
+}
+
+export interface TargetSelection {
+    "nodeId": string;
+    "definitionId": string;
+    "reason": string;
 }
 
 export interface WorkspaceSettings {

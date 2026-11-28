@@ -65,6 +65,8 @@ export type {
     SourceRefresh,
     SourceRequest,
     SourceSummary,
+    TargetPreflight,
+    TargetSelection,
     WorkspaceSettings,
     WorkspaceStatus
 } from "./models.js";

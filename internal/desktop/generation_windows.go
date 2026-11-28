@@ -1,0 +1,152 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+
+	"relayloom/internal/adapters/targeturi"
+	"relayloom/internal/application/generation"
+	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
+)
+
+// PreflightTarget returns only diagnostic codes and selection identities.
+func (s *ConfigService) PreflightTarget(ctx context.Context, request GroupRequest) Result[TargetPreflight] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	configs, err := s.workspace.workspace.Configurations(ctx)
+	if err != nil {
+		return problem[TargetPreflight]("CONFIG_READ_FAILED", "无法读取配置。")
+	}
+	for _, config := range configs {
+		index := slices.IndexFunc(config.Targets, func(target resources.Target) bool { return target.ID == request.ID })
+		if index < 0 {
+			continue
+		}
+		target := config.Targets[index]
+		if target.Format != "uri_base64" {
+			return problem[TargetPreflight]("UNSUPPORTED_CAPABILITY", "完整配置适配器尚未接入。")
+		}
+		snapshot, issues, err := s.resolveURI(ctx, config, target, nil)
+		if err != nil {
+			return problem[TargetPreflight]("SOURCE_READ_FAILED", "无法读取目标依赖。")
+		}
+		result := TargetPreflight{Diagnostics: issues, Selections: []TargetSelection{}}
+		for _, choice := range snapshot.Nodes {
+			result.Selections = append(result.Selections, TargetSelection{NodeID: choice.NodeID, DefinitionID: choice.Definition.ID, Reason: choice.Reason})
+		}
+		return success(result)
+	}
+	return problem[TargetPreflight]("NOT_FOUND", "找不到目标。")
+}
+
+type TargetPreflight struct {
+	Diagnostics []generation.Diagnostic `json:"diagnostics"`
+	Selections  []TargetSelection       `json:"selections"`
+}
+
+type TargetSelection struct {
+	NodeID       string `json:"nodeId"`
+	DefinitionID string `json:"definitionId"`
+	Reason       string `json:"reason"`
+}
+
+func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []generation.Diagnostic, error) {
+	workspace := s.workspace.workspace
+	graph, err := workspace.GroupGraph(ctx)
+	if err != nil {
+		return generation.Snapshot{}, nil, err
+	}
+	scope := graph.ConfigurationScope(config)
+	owners := make(map[string][]string)
+	for _, id := range scope.Nodes {
+		owner := graph.Identities[id].Owner
+		owners[owner] = append(owners[owner], id)
+	}
+	for _, id := range scope.Sources {
+		if _, known := owners[id]; !known {
+			owners[id] = nil
+		}
+	}
+	sourceIDs := make([]string, 0, len(owners))
+	for id := range owners {
+		sourceIDs = append(sourceIDs, id)
+	}
+	slices.Sort(sourceIDs)
+	nodes := make(map[string]generation.Node)
+	var issues []generation.Diagnostic
+	for _, id := range sourceIDs {
+		dynamic := slices.Contains(scope.Sources, id)
+		unresolved, err := s.readTargetNodes(ctx, id, owners[id], nodes)
+		if err != nil {
+			return generation.Snapshot{}, nil, err
+		}
+		if dynamic && (unresolved || len(owners[id]) == 0) {
+			code := "EMPTY_SOURCE"
+			if unresolved {
+				code = "IDENTITY_CONFLICT"
+			}
+			issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: target.ID, Field: "scope"})
+		}
+	}
+	snapshot, selectionIssues := generation.Resolve(config, target, scope, nodes, previous, targeturi.Compatible)
+	return snapshot, append(selectionIssues, issues...), nil
+}
+
+func (s *ConfigService) readTargetNodes(ctx context.Context, sourceID string, ids []string, nodes map[string]generation.Node) (bool, error) {
+	workspace := s.workspace.workspace
+	encoded, err := workspace.ReadSourceGraph(ctx, sourceID)
+	if err != nil || len(encoded) == 0 {
+		return false, err
+	}
+	var graph source.Reconciliation
+	err = json.Unmarshal(encoded, &graph)
+	clear(encoded)
+	if err != nil {
+		return false, err
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	byEntry := make(map[string][]source.ObservationLink)
+	var unresolved bool
+	for _, link := range graph.Links {
+		unresolved = unresolved || link.Conflict && link.NodeID == ""
+		if wanted[link.NodeID] {
+			byEntry[link.EntryID] = append(byEntry[link.EntryID], link)
+		}
+	}
+	entries := make([]string, 0, len(byEntry))
+	for id := range byEntry {
+		entries = append(entries, id)
+	}
+	slices.Sort(entries)
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		payload, err := workspace.ReadSourceInput(ctx, entry)
+		if err != nil {
+			return false, err
+		}
+		var saved storedSourceInput
+		err = json.Unmarshal(payload, &saved)
+		clear(payload)
+		if err != nil {
+			return false, err
+		}
+		for _, link := range byEntry[entry] {
+			node := nodes[link.NodeID]
+			node.Conflict = node.Conflict || link.Conflict
+			if !seen[link.DefinitionID] && link.Index > 0 && link.Index <= len(saved.Input.Records) {
+				row := saved.Input.Records[link.Index-1]
+				if row.Index == link.Index && row.State == source.Complete && row.Connection != nil {
+					node.Definitions = append(node.Definitions, generation.Definition{ID: link.DefinitionID, Name: row.Name, Connection: *row.Connection})
+					seen[link.DefinitionID] = true
+				}
+			}
+			nodes[link.NodeID] = node
+		}
+	}
+	return unresolved, nil
+}

@@ -45,6 +45,13 @@ export function ListBindingCandidates(request: $models.GroupRequest): $Cancellab
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ListBindingCandidates", request);
 }
 
+/**
+ * PreflightTarget returns only diagnostic codes and selection identities.
+ */
+export function PreflightTarget(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.TargetPreflight>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.PreflightTarget", request);
+}
+
 export function PreviewDelete(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.ConfigImpact>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewDelete", request);
 }
