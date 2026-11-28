@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -50,6 +51,17 @@ func NewValidator(config KernelConfig) *Validator {
 		config.Timeout = 30 * time.Second
 	}
 	return &Validator{config: config}
+}
+
+// Fingerprint invalidates only artifacts governed by this format's policy.
+func (v *Validator) Fingerprint(format string) string {
+	binary := v.config.Mihomo
+	if format == "singbox" {
+		binary = v.config.SingBox
+	}
+	policy, _ := json.Marshal(binary)
+	digest := sha256.Sum256(policy)
+	return hex.EncodeToString(digest[:])
 }
 
 func (v *Validator) Validate(ctx context.Context, format string, payload []byte) (issues []generation.Diagnostic) {

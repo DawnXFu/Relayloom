@@ -41,7 +41,7 @@ func (w *Workspace) UpdateSettings(ctx context.Context, settings Settings) (int6
 		return 0, errors.New("refresh interval is below 15 minutes")
 	}
 	var revision int64
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `
 			UPDATE workspace_meta SET change_seq=change_seq+1
 			WHERE id=1 AND change_seq=? RETURNING change_seq`, settings.Revision).Scan(&revision)

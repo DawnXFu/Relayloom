@@ -19,6 +19,11 @@ export const DefinitionChanged = "definition.changed";
 export const SourceRefreshChanged = "source.refresh.changed";
 
 /**
+ * Name of the custom event "target.generation.changed".
+ */
+export const TargetGenerationChanged = "target.generation.changed";
+
+/**
  * Name of the custom event "workspace.changed".
  */
 export const WorkspaceChanged = "workspace.changed";

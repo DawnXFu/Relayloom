@@ -147,6 +147,7 @@ func (w *Workspace) ApplyRestore(ctx context.Context, prepared *PreparedRestore)
 	db, id, aead, openErr := openLockedWorkspace(context.WithoutCancel(ctx), path, w.permissions)
 	if openErr == nil {
 		w.db, w.id, w.aead = db, id, aead
+		w.signalChange()
 	}
 	return errors.Join(replaceErr, openErr)
 }

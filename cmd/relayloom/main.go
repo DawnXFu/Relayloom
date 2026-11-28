@@ -42,6 +42,7 @@ func runWorkspace(directory string) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("workspace.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("definition.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("source.refresh.changed")
+	application.RegisterEvent[desktop.ChangeEvent]("target.generation.changed")
 	workspaceService := desktop.NewWorkspaceService(workspace)
 	app := application.New(application.Options{
 		Name: "Relayloom",

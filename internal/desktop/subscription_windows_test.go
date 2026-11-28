@@ -25,7 +25,11 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 		t.Fatal(created.Error)
 	}
 	id := created.Data.Targets[0].ID
-	if err := workspace.SaveGeneration(ctx, id, generation.State{Sequence: 1, Artifact: []byte("c3ludGhldGlj")}); err != nil {
+	plan, err := workspace.PlanGeneration(ctx, id, 1, "synthetic", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.SaveGeneration(ctx, id, plan, generation.State{Artifact: []byte("c3ludGhldGlj")}); err != nil {
 		t.Fatal(err)
 	}
 	setEnabled := func(enabled bool) {

@@ -24,6 +24,7 @@ type Workspace struct {
 	aead        cipher.AEAD
 	directory   string
 	permissions workspacePermissions
+	changes     chan struct{}
 }
 
 func OpenWorkspace(ctx context.Context, directory string) (*Workspace, error) {
@@ -37,7 +38,26 @@ func OpenWorkspace(ctx context.Context, directory string) (*Workspace, error) {
 		windows.CloseHandle(lock)
 		return nil, err
 	}
-	return &Workspace{db: db, id: id, aead: aead, lock: lock, directory: directory, permissions: permissions}, nil
+	return &Workspace{db: db, id: id, aead: aead, lock: lock, directory: directory, permissions: permissions, changes: make(chan struct{}, 1)}, nil
+}
+
+// Changes only wakes readers. The durable outbox is workspace_meta.change_seq
+// together with each target's last observed sequence.
+func (w *Workspace) Changes() <-chan struct{} { return w.changes }
+
+func (w *Workspace) signalChange() {
+	select {
+	case w.changes <- struct{}{}:
+	default:
+	}
+}
+
+func (w *Workspace) changeTransaction(ctx context.Context, work func(*sql.Tx) error) error {
+	if err := inTransaction(ctx, w.db, work); err != nil {
+		return err
+	}
+	w.signalChange()
+	return nil
 }
 
 func lockDirectory(directory string) (workspacePermissions, windows.Handle, error) {

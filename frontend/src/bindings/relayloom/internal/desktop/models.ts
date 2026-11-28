@@ -19,6 +19,8 @@ export interface ArtifactStatus {
     "digest"?: string;
     "lastSuccess"?: string;
     "diagnostics": generation$0.Diagnostic[] | null;
+    "desiredEpoch": string;
+    "appliedEpoch": string;
 }
 
 export interface Capabilities {

@@ -60,7 +60,7 @@ func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImpo
 		return 0, err
 	}
 	var revision int64
-	err = inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err = w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1
 			WHERE id=1 AND change_seq=? RETURNING change_seq`, value.Revision).Scan(&revision)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -178,7 +178,7 @@ func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryIm
 		return 0, err
 	}
 	var revision int64
-	err = inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err = w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&revision); err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryIm
 
 func (w *Workspace) RemoveSourceEntry(ctx context.Context, value SourceEntryImport) (int64, error) {
 	var revision int64
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1
 			AND change_seq=? RETURNING change_seq`, value.Revision).Scan(&revision); err != nil {
 			return err

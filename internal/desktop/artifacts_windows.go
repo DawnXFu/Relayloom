@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -13,10 +15,12 @@ import (
 )
 
 type ArtifactStatus struct {
-	State       string                  `json:"state"`
-	Digest      string                  `json:"digest,omitempty"`
-	LastSuccess string                  `json:"lastSuccess,omitempty"`
-	Diagnostics []generation.Diagnostic `json:"diagnostics"`
+	State        string                  `json:"state"`
+	Digest       string                  `json:"digest,omitempty"`
+	LastSuccess  string                  `json:"lastSuccess,omitempty"`
+	Diagnostics  []generation.Diagnostic `json:"diagnostics"`
+	DesiredEpoch string                  `json:"desiredEpoch"`
+	AppliedEpoch string                  `json:"appliedEpoch"`
 }
 
 func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequest) Result[ArtifactStatus] {
@@ -27,10 +31,15 @@ func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequ
 		return problem[ArtifactStatus]("ARTIFACT_READ_FAILED", "无法读取生成状态。")
 	}
 	defer clear(state.Artifact)
+	plan, err := s.workspace.workspace.ReadGenerationPlan(ctx, request.ID)
+	if err != nil {
+		return problem[ArtifactStatus]("ARTIFACT_READ_FAILED", "无法读取目标调度状态。")
+	}
 	status := ArtifactStatus{State: "missing", Digest: state.Digest, LastSuccess: state.LastSuccess, Diagnostics: state.Diagnostics}
+	status.DesiredEpoch, status.AppliedEpoch = strconv.FormatInt(plan.DesiredEpoch, 10), strconv.FormatInt(plan.AppliedEpoch, 10)
 	if state.Digest != "" {
 		status.State = "current"
-		if len(state.Diagnostics) > 0 {
+		if len(state.Diagnostics) > 0 || plan.DesiredEpoch != plan.AppliedEpoch {
 			status.State = "stale"
 		}
 	}
@@ -43,16 +52,7 @@ func (s *ConfigService) ServiceStartup(ctx context.Context, _ application.Servic
 	s.generationStopped = make(chan struct{})
 	go func() {
 		defer close(s.generationStopped)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			s.generatePending(ctx)
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
+		s.generationLoop(ctx)
 	}()
 	return nil
 }
@@ -68,72 +68,190 @@ func (s *ConfigService) ServiceShutdown() error {
 	return nil
 }
 
+type generationJob struct {
+	configID       string
+	input          generation.FullSnapshot
+	issues         []generation.Diagnostic
+	plan           sqlite.GenerationPlan
+	workspaceEpoch uint64
+	previous       generation.State
+	validator      generation.TargetValidator
+}
+
+func (j generationJob) readyAt() time.Time {
+	return minTime(time.UnixMilli(j.plan.LastDirtyAt).Add(300*time.Millisecond), time.UnixMilli(j.plan.FirstDirtyAt).Add(2*time.Second))
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+func (s *ConfigService) generationLoop(ctx context.Context) {
+	completed := make(chan string, 2)
+	active := make(map[string]bool)
+	var running sync.WaitGroup
+	defer running.Wait()
+	for ctx.Err() == nil {
+		jobs, retry := s.generationJobs(ctx, active)
+		var next time.Time
+		if retry {
+			next = time.Now().Add(300 * time.Millisecond)
+		}
+		for _, job := range jobs {
+			id := job.input.Target.ID
+			if len(active) < cap(completed) && !job.readyAt().After(time.Now()) {
+				active[id] = true
+				running.Go(func() {
+					s.generate(ctx, job)
+					completed <- id
+				})
+				continue
+			}
+			clear(job.previous.Artifact)
+			if len(active) < cap(completed) {
+				next = minTime(next, job.readyAt())
+			}
+		}
+		var timer *time.Timer
+		var ready <-chan time.Time
+		if !next.IsZero() {
+			timer = time.NewTimer(time.Until(next))
+			ready = timer.C
+		}
+		select {
+		case <-ctx.Done():
+		case <-s.workspace.workspace.Changes():
+		case id := <-completed:
+			delete(active, id)
+		case <-ready:
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+	}
+}
+
 func (s *ConfigService) generatePending(ctx context.Context) {
+	jobs, _ := s.generationJobs(ctx, nil)
+	for _, job := range jobs {
+		s.generate(ctx, job)
+	}
+}
+
+func (s *ConfigService) generationJobs(ctx context.Context, active map[string]bool) ([]generationJob, bool) {
 	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
 	workspace := s.workspace.workspace
 	settings, err := workspace.Settings(ctx)
-	if err != nil || s.processedWorkspace == workspace && s.processedSequence == settings.Revision {
-		s.workspace.mu.Unlock()
-		return
+	if err != nil {
+		return nil, true
 	}
 	configs, err := workspace.Configurations(ctx)
-	s.workspace.mu.Unlock()
 	if err != nil {
-		return
+		return nil, true
 	}
+	var jobs []generationJob
+	retry := false
 	for _, config := range configs {
 		for _, target := range config.Targets {
-			if ctx.Err() != nil || !s.generateOne(ctx, workspace, config, target, settings.Revision) {
-				return
+			job, err := s.planTarget(ctx, config, target, settings.Revision)
+			if err != nil {
+				retry = true
+				continue
+			}
+			if job.plan.DesiredEpoch != job.plan.AppliedEpoch && !active[target.ID] {
+				jobs = append(jobs, job)
+			} else {
+				clear(job.previous.Artifact)
 			}
 		}
 	}
-	s.processedWorkspace = workspace
-	s.processedSequence = settings.Revision
+	return jobs, retry
 }
 
-func (s *ConfigService) generateOne(ctx context.Context, workspace *sqlite.Workspace, config resources.Configuration, target resources.Target, sequence int64) bool {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	if workspace != s.workspace.workspace {
-		return false
-	}
-	settings, err := workspace.Settings(ctx)
-	if err != nil || settings.Revision != sequence {
-		return false
-	}
-	state, err := workspace.GenerationState(ctx, target.ID)
+func (s *ConfigService) planTarget(ctx context.Context, config resources.Configuration, target resources.Target, sequence int64) (generationJob, error) {
+	job := generationJob{configID: config.ID, workspaceEpoch: s.workspace.generation, validator: s.validator}
+	workspace := s.workspace.workspace
+	previous, err := workspace.GenerationState(ctx, target.ID)
 	if err != nil {
-		return false
+		return job, err
 	}
-	defer clear(state.Artifact)
-	if state.Sequence == sequence {
-		return true
+	input, issues, err := s.resolveTarget(ctx, config, target, previous.Selected)
+	if err != nil {
+		clear(previous.Artifact)
+		return job, err
 	}
-	state.Sequence = sequence
-	state.Diagnostics = nil
+	policy := ""
 	if target.Format != "uri_base64" {
-		state.Diagnostics = []generation.Diagnostic{{Code: "KERNEL_VALIDATION_PENDING", SubjectID: config.ID, TargetID: target.ID, Field: "targets"}}
-		return workspace.SaveGeneration(ctx, target.ID, state) == nil
+		if fp, ok := job.validator.(interface{ Fingerprint(string) string }); ok {
+			policy = fp.Fingerprint(target.Format)
+		}
 	}
-	snapshot, data, issues, err := s.compileTarget(ctx, config, target, state.Selected)
-	defer clear(data)
+	hash, err := generation.DependencyHash(input, config, issues, policy)
 	if err != nil {
-		issues = append(issues, generation.Diagnostic{Code: "GENERATION_FAILED", SubjectID: config.ID, TargetID: target.ID, Field: "targets"})
+		clear(previous.Artifact)
+		return job, err
+	}
+	job.plan, err = workspace.PlanGeneration(ctx, target.ID, sequence, hash, time.Now().UnixMilli())
+	job.input, job.issues, job.previous = input, issues, previous
+	if err != nil {
+		clear(previous.Artifact)
+	}
+	return job, err
+}
+
+func (s *ConfigService) generate(ctx context.Context, job generationJob) {
+	target := job.input.Target
+	state := job.previous
+	defer clear(state.Artifact)
+	var data []byte
+	var err error
+	issues := job.issues
+	if len(issues) == 0 {
+		data, issues, err = renderTarget(job.input)
+	}
+	defer clear(data)
+	report := func(code string) {
+		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: job.configID, TargetID: target.ID, Field: "targets"})
+	}
+	if err != nil {
+		report("GENERATION_FAILED")
+	}
+	if len(data) > generation.MaxArtifactBytes {
+		report("ARTIFACT_LIMIT")
+	}
+	if len(issues) == 0 && target.Format != "uri_base64" {
+		if job.validator == nil {
+			report("KERNEL_NOT_CONFIGURED")
+		} else {
+			for _, issue := range job.validator.Validate(ctx, target.Format, data) {
+				issue.SubjectID, issue.TargetID = job.configID, target.ID
+				issues = append(issues, issue)
+			}
+		}
 	}
 	state.Diagnostics = issues
 	if len(issues) == 0 && len(data) > 0 {
+		state.LastSuccess = time.Now().UTC().Format(time.RFC3339Nano)
 		digest := sha256.Sum256(data)
-		encodedDigest := hex.EncodeToString(digest[:])
-		if state.Digest != encodedDigest || state.LastSuccess == "" {
-			state.LastSuccess = time.Now().UTC().Format(time.RFC3339)
-		}
-		state.Digest = encodedDigest
+		state.Digest = hex.EncodeToString(digest[:])
 		state.Artifact = data
-		state.Selected = make(map[string]string, len(snapshot.Nodes))
-		for _, item := range snapshot.Nodes {
+		state.Selected = make(map[string]string, len(job.input.Nodes))
+		for _, item := range job.input.Nodes {
 			state.Selected[item.NodeID] = item.Definition.ID
 		}
 	}
-	return workspace.SaveGeneration(ctx, target.ID, state) == nil
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	if ctx.Err() != nil || job.workspaceEpoch != s.workspace.generation ||
+		s.workspace.workspace.SaveGeneration(ctx, target.ID, job.plan, state) != nil {
+		return
+	}
+	if app := application.Get(); app != nil {
+		app.Event.Emit("target.generation.changed", ChangeEvent{Type: "target.generation.changed",
+			Seq: strconv.FormatInt(job.plan.ObservedSeq, 10), SubjectKind: "configuration", SubjectID: job.configID, TargetID: target.ID})
+	}
 }

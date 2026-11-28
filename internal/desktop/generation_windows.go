@@ -101,36 +101,52 @@ func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Confi
 // compileTarget resolves and renders the workspace snapshot. Preflight uses it
 // without launching a kernel. The generation worker owns validation and publication.
 func (s *ConfigService) compileTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []byte, []generation.Diagnostic, error) {
-	if target.Format == "uri_base64" {
-		snapshot, issues, err := s.resolveURI(ctx, config, target, previous)
-		if err != nil || len(issues) > 0 {
-			return snapshot, nil, issues, err
-		}
-		content, err := targeturi.Compile(snapshot)
-		return snapshot, content, issues, err
+	full, issues, err := s.resolveTarget(ctx, config, target, previous)
+	if err != nil || len(issues) > 0 {
+		return full.Snapshot, nil, issues, err
 	}
-	compatible, compile := targetmihomo.Compatible, targetmihomo.Compile
-	if target.Format == "singbox" {
-		compatible, compile = targetsingbox.Compatible, targetsingbox.Compile
+	data, issues, err := renderTarget(full)
+	return full.Snapshot, data, issues, err
+}
+
+func renderTarget(full generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+	switch full.Target.Format {
+	case "uri_base64":
+		data, err := targeturi.Compile(full.Snapshot)
+		return data, nil, err
+	case "singbox":
+		return targetsingbox.Compile(full)
+	}
+	return targetmihomo.Compile(full)
+}
+
+func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.FullSnapshot, []generation.Diagnostic, error) {
+	compatible := targetmihomo.Compatible
+	switch target.Format {
+	case "uri_base64":
+		compatible = targeturi.Compatible
+	case "singbox":
+		compatible = targetsingbox.Compatible
 	}
 	snapshot, issues, err := s.resolveNodes(ctx, config, target, previous, compatible)
-	if err != nil || len(issues) > 0 {
-		return snapshot, nil, issues, err
+	full := generation.FullSnapshot{Snapshot: snapshot}
+	if target.Format == "uri_base64" || err != nil {
+		return full, issues, err
 	}
 	workspace := s.workspace.workspace
 	groups, err := workspace.GroupGraph(ctx)
 	if err != nil {
-		return snapshot, nil, nil, err
+		return full, nil, err
 	}
 	rules, err := workspace.RuleGraph(ctx)
 	if err != nil {
-		return snapshot, nil, nil, err
+		return full, nil, err
 	}
 	var routing resources.RoutingPolicy
 	if config.RoutingPolicyID != "" {
 		policies, err := workspace.RoutingPolicies(ctx)
 		if err != nil {
-			return snapshot, nil, nil, err
+			return full, nil, err
 		}
 		for _, policy := range policies {
 			if policy.ID == config.RoutingPolicyID {
@@ -143,7 +159,7 @@ func (s *ConfigService) compileTarget(ctx context.Context, config resources.Conf
 	if config.DNSPolicyID != "" {
 		policies, err := workspace.DNSPolicies(ctx)
 		if err != nil {
-			return snapshot, nil, nil, err
+			return full, nil, err
 		}
 		for _, policy := range policies {
 			if policy.ID == config.DNSPolicyID {
@@ -152,12 +168,8 @@ func (s *ConfigService) compileTarget(ctx context.Context, config resources.Conf
 			}
 		}
 	}
-	full, issues := generation.ResolvePolicies(config, snapshot, groups.ConfigurationScope(config), groups, rules, routing, dns)
-	if len(issues) > 0 {
-		return snapshot, nil, issues, nil
-	}
-	content, issues, err := compile(full)
-	return snapshot, content, issues, err
+	full, policyIssues := generation.ResolvePolicies(config, snapshot, groups.ConfigurationScope(config), groups, rules, routing, dns)
+	return full, append(issues, policyIssues...), nil
 }
 
 func (s *ConfigService) readTargetNodes(ctx context.Context, sourceID string, ids []string, nodes map[string]generation.Node) (bool, error) {

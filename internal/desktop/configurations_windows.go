@@ -7,8 +7,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
-	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/internal/infrastructure/kernel"
 )
 
 type ConfigDraft struct {
@@ -36,12 +37,11 @@ type ConfigService struct {
 	pending            *pendingConfig
 	stopGeneration     context.CancelFunc
 	generationStopped  chan struct{}
-	processedWorkspace *sqlite.Workspace
-	processedSequence  int64
+	validator          generation.TargetValidator
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
-	return &ConfigService{workspace: workspace}
+	return &ConfigService{workspace: workspace, validator: kernel.NewValidator(kernel.KernelConfig{})}
 }
 
 func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configuration] {

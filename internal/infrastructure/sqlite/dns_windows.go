@@ -42,7 +42,7 @@ func (w *Workspace) DNSPolicies(ctx context.Context) ([]resources.DNSPolicy, err
 }
 
 func (w *Workspace) SaveDNSPolicy(ctx context.Context, policy resources.DNSPolicy, previous *resources.DNSPolicy, copies []resources.RuleSet) (resources.DNSPolicy, error) {
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
 			return err
@@ -107,7 +107,7 @@ func saveDNSIdentity(ctx context.Context, tx *sql.Tx, owner, id, kind string) er
 
 func (w *Workspace) DeleteDNSPolicy(ctx context.Context, id string, expectedSeq int64) (string, error) {
 	var seq int64
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
 			return err
 		}

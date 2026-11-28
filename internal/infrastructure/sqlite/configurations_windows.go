@@ -42,7 +42,7 @@ func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configurati
 }
 
 func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration, groups []resources.Group) (resources.Configuration, error) {
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
 			return err
@@ -138,7 +138,7 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 
 func (w *Workspace) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
 	var seq int64
-	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
 			return err
 		}
