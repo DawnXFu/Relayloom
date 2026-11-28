@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"relayloom/frontend"
+	"relayloom/internal/desktop"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -20,12 +21,16 @@ func main() {
 	}
 }
 
-func run() (err error) {
+func run() error {
 	localData, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
 	if err != nil {
 		return fmt.Errorf("locate local application data: %w", err)
 	}
-	workspace, err := sqlite.OpenWorkspace(context.Background(), filepath.Join(localData, "Relayloom-v2"))
+	return runWorkspace(filepath.Join(localData, "Relayloom-v2"))
+}
+
+func runWorkspace(directory string) (err error) {
+	workspace, err := sqlite.OpenWorkspace(context.Background(), directory)
 	if err != nil {
 		return fmt.Errorf("workspace startup refused: %w", err)
 	}
@@ -34,10 +39,14 @@ func run() (err error) {
 	if err != nil {
 		return fmt.Errorf("prepare WebView2 profile: %w", err)
 	}
+	application.RegisterEvent[desktop.ChangeEvent]("workspace.changed")
 	app := application.New(application.Options{
-		Name:    "Relayloom",
-		Assets:  application.AssetOptions{Handler: application.BundledAssetFileServer(frontend.Assets)},
-		Windows: application.WindowsOptions{WebviewUserDataPath: profile},
+		Name: "Relayloom",
+		Assets: application.AssetOptions{
+			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
+		},
+		Windows:  application.WindowsOptions{WebviewUserDataPath: profile},
+		Services: []application.Service{application.NewService(desktop.NewWorkspaceService(workspace))},
 	})
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Relayloom", Width: 1180, Height: 760, URL: "/",

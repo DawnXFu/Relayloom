@@ -71,20 +71,11 @@ func RestoreWorkspace(ctx context.Context, directory string, in io.Reader) error
 	if err := permissions.checkDatabasePaths(path); err != nil {
 		return err
 	}
-	staging, err := os.CreateTemp(directory, "restore-*.sqlite")
+	name, err := stageBackup(ctx, directory, in)
 	if err != nil {
 		return err
 	}
-	name := staging.Name()
 	defer removeStagingDatabase(name)
-	err = readBackup(in, staging)
-	closeErr := staging.Close()
-	if err := errors.Join(err, closeErr); err != nil {
-		return err
-	}
-	if err := validateBackup(ctx, name); err != nil {
-		return err
-	}
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		if err := requireNoSidecars(path); err != nil {
 			return err
@@ -97,18 +88,111 @@ func RestoreWorkspace(ctx context.Context, directory string, in io.Reader) error
 	if err != nil {
 		return err
 	}
-	var busy, frames, checkpointed int
-	err = db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &checkpointed)
-	if err := errors.Join(err, db.Close()); err != nil {
+	if err := errors.Join(checkpoint(ctx, db), db.Close()); err != nil {
 		return err
-	}
-	if busy != 0 || frames != checkpointed {
-		return errors.New("current workspace could not be checkpointed")
 	}
 	if err := requireNoSidecars(path); err != nil {
 		return err
 	}
 	return moveDatabase(name, path, true)
+}
+
+type PreparedRestore struct {
+	path  string
+	owner *Workspace
+}
+
+func (w *Workspace) PrepareRestore(ctx context.Context, input io.Reader) (*PreparedRestore, error) {
+	path, err := stageBackup(ctx, w.directory, input)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedRestore{path: path, owner: w}, nil
+}
+
+func (p *PreparedRestore) Close() {
+	if p.path != "" {
+		removeStagingDatabase(p.path)
+		p.path = ""
+	}
+}
+
+// ApplyRestore must be called while application services are quiescent. The
+// workspace lock remains held for the entire replacement and reopen.
+func (w *Workspace) ApplyRestore(ctx context.Context, prepared *PreparedRestore) error {
+	if prepared.owner != w || prepared.path == "" {
+		return errors.New("invalid restore candidate")
+	}
+	defer prepared.Close()
+	var seq int64
+	if err := w.db.QueryRowContext(ctx, `SELECT change_seq FROM workspace_meta WHERE id=1`).Scan(&seq); err != nil {
+		return err
+	}
+	if err := advanceRestoreSequence(ctx, prepared.path, seq); err != nil {
+		return err
+	}
+	if err := checkpoint(ctx, w.db); err != nil {
+		return err
+	}
+	path := filepath.Join(w.directory, "workspace.sqlite")
+	replaceErr := w.db.Close()
+	if replaceErr == nil {
+		replaceErr = requireNoSidecars(path)
+	}
+	if replaceErr == nil {
+		replaceErr = moveDatabase(prepared.path, path, true)
+	}
+	// Once the database is closed, leave the workspace ready even if the
+	// client cancelled while replacement was being finalized.
+	db, id, aead, openErr := openLockedWorkspace(context.WithoutCancel(ctx), path, w.permissions)
+	if openErr == nil {
+		w.db, w.id, w.aead = db, id, aead
+	}
+	return errors.Join(replaceErr, openErr)
+}
+
+func advanceRestoreSequence(ctx context.Context, path string, current int64) error {
+	db, err := sql.Open("sqlite", databaseURL(path, "rw"))
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `
+		UPDATE workspace_meta SET change_seq=max(change_seq, ?)+1 WHERE id=1`, current)
+	if err := errors.Join(err, db.Close()); err != nil {
+		return err
+	}
+	return requireNoSidecars(path)
+}
+
+func checkpoint(ctx context.Context, db *sql.DB) error {
+	var busy, frames, checkpointed int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || frames != checkpointed {
+		return errors.New("current workspace could not be checkpointed")
+	}
+	return nil
+}
+
+func stageBackup(ctx context.Context, directory string, in io.Reader) (string, error) {
+	staging, err := os.CreateTemp(directory, "restore-*.sqlite")
+	if err != nil {
+		return "", err
+	}
+	name := staging.Name()
+	err = errors.Join(readBackup(in, staging), staging.Close())
+	if err == nil {
+		err = validateBackup(ctx, name)
+	}
+	if err == nil {
+		err = requireNoSidecars(name)
+	}
+	if err != nil {
+		removeStagingDatabase(name)
+		return "", err
+	}
+	return name, nil
 }
 
 func readBackup(in io.Reader, out *os.File) error {
