@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Typograph
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService, SourceService } from '../../bindings/relayloom/internal/desktop';
 import type { Result } from '../../bindings/relayloom/internal/desktop/models';
-import type { Target } from '../../bindings/relayloom/internal/domain/resources/models';
+import type { Configuration, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 
 function unwrap<T>(result: Result<T>): T {
   if (result.ok && result.data != null) return result.data;
@@ -83,6 +83,8 @@ function Subscription({ targetId }: { targetId: string }) {
 export function NodeConfigurations() {
   const client = useQueryClient();
   const [form] = Form.useForm<{ name: string; sources: string[] }>();
+  const [editing, setEditing] = useState<Configuration>();
+  const [removing, setRemoving] = useState<Configuration>();
   const configs = useQuery({ queryKey: ['configurations'], queryFn: async () => unwrap(await ConfigService.List()) });
   const sources = useQuery({
     queryKey: ['sources', 'configuration-candidates'],
@@ -97,32 +99,74 @@ export function NodeConfigurations() {
       return options;
     },
   });
-  const create = useMutation({
-    mutationFn: async ({ name, sources }: { name: string; sources: string[] }) => unwrap(await ConfigService.Create({
-      definition: {
-        id: '', revision: '', name: name.trim(), scope: sources.map((id) => ({ kind: 'source', id })),
+  const save = useMutation({
+    mutationFn: async ({ name, sources }: { name: string; sources: string[] }) => {
+      const selected = sources.map((id) => ({ kind: 'source', id }));
+      if (editing) {
+        const previous = editing.scope ?? [];
+        const scope = previous.filter((ref) => ref.kind !== 'source' || sources.includes(ref.id));
+        scope.push(...selected.filter((candidate) => !scope.some((ref) => ref.kind === 'source' && ref.id === candidate.id)));
+        return unwrap(await ConfigService.Update({ definition: { ...editing, name: name.trim(), scope }, expectedRevision: editing.revision }));
+      }
+      return unwrap(await ConfigService.Create({ definition: {
+        id: '', revision: '', name: name.trim(), scope: selected,
         routingBindings: [], dnsBindings: [], connectionPreferences: [], targets: [{ id: '', format: 'uri_base64' }],
-      },
-    })),
-    onSuccess: () => { form.resetFields(); void client.invalidateQueries({ queryKey: ['configurations'] }); },
+      } }));
+    },
+    onSuccess: () => { setEditing(undefined); form.resetFields(); void client.invalidateQueries({ queryKey: ['configurations'] }); },
+  });
+  const previewRemoval = useMutation({
+    mutationFn: async (config: Configuration) => unwrap(await ConfigService.PreviewDelete({ id: config.id, expectedRevision: config.revision })),
+  });
+  const remove = useMutation({
+    mutationFn: async (token: string) => unwrap(await ConfigService.Delete({ token })),
+    onSuccess: () => {
+      if (editing?.id === removing?.id) { setEditing(undefined); form.resetFields(); }
+      setRemoving(undefined);
+      void client.invalidateQueries({ queryKey: ['configurations'] });
+    },
   });
   return <section aria-labelledby="node-configurations-title">
     <Typography.Title level={2} id="node-configurations-title">节点订阅配置</Typography.Title>
-    <Form form={form} layout="vertical" onFinish={(values) => create.mutate(values)}>
+    <Form form={form} layout="vertical" onFinish={(values) => save.mutate(values)}>
       <Form.Item name="name" label="配置名称" rules={[{ required: true, whitespace: true, message: '请输入配置名称' }]}>
         <Input maxLength={160} />
       </Form.Item>
       <Form.Item name="sources" label="来源" rules={[{ required: true, type: 'array', min: 1, message: '请选择来源' }]}>
         <Select mode="multiple" options={sources.data} loading={sources.isLoading} optionFilterProp="label" />
       </Form.Item>
-      <Button htmlType="submit" type="primary" loading={create.isPending}>创建节点订阅</Button>
+      <Space wrap>
+        <Button htmlType="submit" type="primary" loading={save.isPending}>{editing ? '保存配置' : '创建节点订阅'}</Button>
+        {editing && <Button onClick={() => { setEditing(undefined); form.resetFields(); save.reset(); }}>取消编辑</Button>}
+      </Space>
     </Form>
-    {(create.error ?? configs.error ?? sources.error) && <Alert type="error" message={(create.error ?? configs.error ?? sources.error)?.message} />}
+    {(save.error ?? configs.error ?? sources.error) && <Alert type="error" message={(save.error ?? configs.error ?? sources.error)?.message} />}
     {configs.data?.filter((config) => config.targets?.some((target) => target.format === 'uri_base64')).map((config) => (
       <div key={config.id}>
         <Typography.Title level={3}>{config.name}</Typography.Title>
         {config.targets?.filter((target) => target.format === 'uri_base64').map((target) => <Artifact key={target.id} target={target} />)}
+        {config.targets?.every((target) => target.format === 'uri_base64') && <Space wrap>
+          <Button onClick={() => {
+            save.reset();
+            setEditing(config);
+            form.setFieldsValue({ name: config.name, sources: (config.scope ?? []).filter((ref) => ref.kind === 'source').map((ref) => ref.id) });
+          }}>编辑配置</Button>
+          <Button danger disabled={previewRemoval.isPending || remove.isPending} onClick={() => {
+            remove.reset();
+            previewRemoval.reset();
+            setRemoving(config);
+            previewRemoval.mutate(config);
+          }}>删除配置</Button>
+        </Space>}
       </div>
     ))}
+    <Modal open={Boolean(removing)} title="删除节点订阅配置" okText="删除配置" cancelText="取消"
+      okButtonProps={{ danger: true, disabled: !previewRemoval.data?.token || previewRemoval.isPending }}
+      confirmLoading={remove.isPending} onCancel={() => setRemoving(undefined)}
+      onOk={() => { if (previewRemoval.data?.token) remove.mutate(previewRemoval.data.token); }}>
+      <p>删除「{removing?.name}」会永久撤销其订阅地址并移除已生成的产物。</p>
+      {(previewRemoval.error ?? remove.error) && <Alert type="error" message={(previewRemoval.error ?? remove.error)?.message} />}
+      {remove.error && removing && <Button onClick={() => { remove.reset(); previewRemoval.mutate(removing); }}>重新检查影响</Button>}
+    </Modal>
   </section>;
 }
