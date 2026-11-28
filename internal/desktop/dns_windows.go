@@ -257,6 +257,10 @@ func (s *PoliciesService) PreviewDeleteDNS(ctx context.Context, request RuleImpa
 	if policy.Revision != request.ExpectedRevision {
 		return problem[GroupImpact]("REVISION_CONFLICT", "DNS 策略已更改。")
 	}
+	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, policy.ID)
+	if err != nil {
+		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
@@ -267,7 +271,7 @@ func (s *PoliciesService) PreviewDeleteDNS(ctx context.Context, request RuleImpa
 	}
 	token := id.String()
 	s.pendingDNS = &dnsDeletion{id: policy.ID, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: token, Dependents: []string{}})
+	return success(GroupImpact{Token: token, Dependents: dependents})
 }
 
 func (s *PoliciesService) DeleteDNS(ctx context.Context, confirmation GroupConfirmation) Result[string] {

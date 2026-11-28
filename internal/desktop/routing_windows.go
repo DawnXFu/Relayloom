@@ -221,6 +221,10 @@ func (s *PoliciesService) PreviewDeleteRouting(ctx context.Context, request Rule
 	if policy.Revision != request.ExpectedRevision {
 		return problem[GroupImpact]("REVISION_CONFLICT", "策略已更改。")
 	}
+	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, policy.ID)
+	if err != nil {
+		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
@@ -230,7 +234,7 @@ func (s *PoliciesService) PreviewDeleteRouting(ctx context.Context, request Rule
 		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
 	}
 	s.pending = &routingDelete{id: policy.ID, token: id.String(), seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: id.String(), Dependents: []string{}})
+	return success(GroupImpact{Token: id.String(), Dependents: dependents})
 }
 
 func (s *PoliciesService) DeleteRouting(ctx context.Context, confirm GroupConfirmation) Result[string] {

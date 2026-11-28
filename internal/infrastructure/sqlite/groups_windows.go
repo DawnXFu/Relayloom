@@ -73,15 +73,6 @@ func (w *Workspace) SaveGroup(ctx context.Context, group resources.Group, create
 			return err
 		}
 		group.Revision = strconv.FormatInt(seq, 10)
-		plain, err := json.Marshal(group)
-		if err != nil {
-			return err
-		}
-		defer clear(plain)
-		sealed, err := w.SealPayload(PayloadIdentity{ObjectID: group.ID, Kind: "proxy-group", Version: 1}, plain)
-		if err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS proxy_group (
 			id TEXT PRIMARY KEY REFERENCES object_identity(id), payload BLOB NOT NULL
 		) STRICT;
@@ -101,26 +92,34 @@ func (w *Workspace) SaveGroup(ctx context.Context, group resources.Group, create
 		} else if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET owner_id=NULLIF(?,'') WHERE id=? AND kind='proxy_group' AND tombstone=0`, group.Owner, group.ID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_group VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, group.ID, sealed); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM proxy_group_member WHERE group_id=?`, group.ID); err != nil {
-			return err
-		}
-		for order, member := range group.Members {
-			var id, builtin any
-			if member.Kind == "builtin" {
-				builtin = member.ID
-			} else {
-				id = member.ID
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_group_member VALUES (?,?,?,?,?)`, group.ID, order, member.Kind, id, builtin); err != nil {
-				return err
-			}
-		}
-		return nil
+		return w.writeGroup(ctx, tx, group)
 	})
 	return group, err
+}
+
+func (w *Workspace) writeGroup(ctx context.Context, tx *sql.Tx, group resources.Group) error {
+	sealed, err := w.sealRoutingValue(group.ID, "proxy-group", group)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_group VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, group.ID, sealed); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM proxy_group_member WHERE group_id=?`, group.ID); err != nil {
+		return err
+	}
+	for order, member := range group.Members {
+		var id, builtin any
+		if member.Kind == "builtin" {
+			builtin = member.ID
+		} else {
+			id = member.ID
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO proxy_group_member VALUES (?,?,?,?,?)`, group.ID, order, member.Kind, id, builtin); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (w *Workspace) DeleteGroup(ctx context.Context, id string, expectedSeq int64) (string, error) {

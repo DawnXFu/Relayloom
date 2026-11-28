@@ -253,6 +253,10 @@ func (s *ResourcesService) previewGroup(ctx context.Context, request GroupEdit, 
 			return problem[GroupImpact](issue.Code, "代理组的引用当前无法公共化。")
 		}
 	}
+	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, group.ID)
+	if err != nil {
+		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
@@ -263,7 +267,7 @@ func (s *ResourcesService) previewGroup(ctx context.Context, request GroupEdit, 
 	}
 	token := hex.EncodeToString(random[:])
 	s.pending = &groupConfirmation{group: group, action: action, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: token, Dependents: graph.GroupDependents(group.ID)})
+	return success(GroupImpact{Token: token, Dependents: append(graph.GroupDependents(group.ID), dependents...)})
 }
 
 func (s *ResourcesService) DeleteGroup(ctx context.Context, confirm GroupConfirmation) Result[string] {

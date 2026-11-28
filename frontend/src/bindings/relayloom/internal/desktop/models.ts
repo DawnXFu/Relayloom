@@ -19,6 +19,17 @@ export interface ChangeEvent {
     "targetId"?: string;
 }
 
+export interface ConfigDraft {
+    "definition": resources$0.Configuration;
+    "expectedRevision"?: string;
+}
+
+export interface ConfigImpact {
+    "token": string;
+    "removedTargets": string[] | null;
+    "missingBindings": string[] | null;
+}
+
 export interface DNSDraft {
     "policy": resources$0.DNSPolicy;
     "expectedRevision"?: string;
