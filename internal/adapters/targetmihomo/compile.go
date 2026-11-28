@@ -3,133 +3,200 @@ package targetmihomo
 import (
 	"errors"
 	"net/netip"
-	"net/url"
+	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+	"relayloom/internal/adapters/targetconfig"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
 func Compatible(c source.Connection) bool {
-	switch c.Protocol {
-	case "ss":
-		return c.TLS == nil && c.Transport == (source.Transport{}) && c.Cipher != "" && c.Flow == "" && c.Obfs == "" && c.ObfsSecret == ""
-	default:
+	if !targetconfig.ValidConnection(c) {
 		return false
 	}
+	if c.Protocol == "hysteria2" && c.UDP != nil && !*c.UDP {
+		return false
+	}
+	if c.Protocol == "vless" && c.TLS.ALPN != nil {
+		// Mihomo's Reality handshake uses the fingerprint's ALPN. Its
+		// regular WebSocket and gRPC transports set their own ALPN.
+		if c.TLS.Reality != nil {
+			return false
+		}
+		switch c.Transport.Kind {
+		case "ws":
+			return slices.Equal(c.TLS.ALPN, []string{"http/1.1"})
+		case "grpc":
+			return slices.Equal(c.TLS.ALPN, []string{"h2"})
+		}
+	}
+	return true
 }
 
-func Compile(snapshot generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
-	if snapshot.Target.Format != "mihomo" || len(snapshot.Routes) == 0 || !snapshot.Routes[len(snapshot.Routes)-1].Final {
+func proxy(node generation.Selection) map[string]any {
+	c := node.Definition.Connection
+	p := map[string]any{
+		"name": generation.StableTag("node", node.NodeID),
+		"type": c.Protocol, "server": c.Server, "port": c.Port,
+	}
+	if c.Protocol != "vless" {
+		p["password"] = c.Credential
+	}
+	if c.UDP != nil && c.Protocol != "hysteria2" {
+		p["udp"] = *c.UDP
+	}
+	if c.Protocol == "ss" {
+		p["cipher"] = c.Cipher
+		return p
+	}
+	tls := c.TLS
+	if tls.Insecure {
+		p["skip-cert-verify"] = true
+	}
+	if tls.ALPN != nil {
+		p["alpn"] = tls.ALPN
+	}
+	if c.Protocol != "vless" {
+		if tls.ServerName != "" {
+			p["sni"] = tls.ServerName
+		}
+		if c.Obfs != "" {
+			p["obfs"], p["obfs-password"] = c.Obfs, c.ObfsSecret
+		}
+		return p
+	}
+	p["uuid"], p["tls"] = c.Credential, true
+	if tls.ServerName != "" {
+		p["servername"] = tls.ServerName
+	}
+	if c.Flow != "" {
+		p["flow"] = c.Flow
+	}
+	if fp := targetconfig.TLSFingerprint(*tls); fp != "" {
+		p["client-fingerprint"] = fp
+	}
+	if r := tls.Reality; r != nil {
+		p["reality-opts"] = map[string]string{"public-key": targetconfig.RealityKey(r.PublicKey), "short-id": r.ShortID}
+	}
+	switch c.Transport.Kind {
+	case "ws":
+		opts := map[string]any{"path": c.Transport.Path}
+		if c.Transport.Host != "" {
+			opts["headers"] = map[string]string{"Host": c.Transport.Host}
+		}
+		p["network"], p["ws-opts"] = "ws", opts
+	case "grpc":
+		p["network"], p["grpc-opts"] = "grpc", map[string]string{"grpc-service-name": c.Transport.ServiceName}
+	}
+	return p
+}
+
+func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+	if !targetconfig.ValidRoutes(s, "mihomo") {
 		return nil, nil, errors.New("invalid Mihomo snapshot")
 	}
 	issues := []generation.Diagnostic{}
 	report := func(code, id, field string) {
-		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: snapshot.Target.ID, Field: field})
+		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	proxies := make([]map[string]any, 0, len(snapshot.Nodes))
-	for _, item := range snapshot.Nodes {
-		connection := item.Definition.Connection
-		if !Compatible(connection) {
-			report("TARGET_INCOMPATIBLE", item.Definition.ID, "scope")
+	out := targetconfig.ResolveOutbounds(s, true, report)
+	dns := targetconfig.ResolveDNS(s, out, defaultUDP, report)
+	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text"}
+	providers := targetconfig.ResolveProviders(s, out, dns, formats, report)
+	proxies := make([]map[string]any, 0, len(s.Nodes))
+	for _, node := range s.Nodes {
+		if !Compatible(node.Definition.Connection) {
+			report("TARGET_INCOMPATIBLE", node.Definition.ID, "scope")
 			continue
 		}
-		proxy := map[string]any{"name": "node-" + item.NodeID, "type": "ss", "server": connection.Server, "port": connection.Port, "cipher": connection.Cipher, "password": connection.Credential}
-		if connection.UDP != nil {
-			proxy["udp"] = *connection.UDP
-		}
-		proxies = append(proxies, proxy)
+		proxies = append(proxies, proxy(node))
 	}
-	groups := make([]map[string]any, 0, len(snapshot.Groups))
-	for _, group := range snapshot.Groups {
-		members := group.Members
-		if group.Mode == "fixed" && group.Selected != nil {
-			members = []resources.Ref{*group.Selected}
-		} else if group.Mode != "select" {
-			report("TARGET_GROUP_MODE_UNVERIFIED", group.ID, "scope")
-			continue
+	groups := make([]map[string]any, 0, len(s.Groups))
+	for _, group := range s.Groups {
+		g := map[string]any{"name": generation.StableTag("group", group.ID), "type": "select", "proxies": out.Tags(group.ID), "empty-fallback": "REJECT"}
+		if group.Mode == "urltest" {
+			g["type"], g["url"] = "url-test", targetconfig.ProbeURL
+			g["interval"], g["tolerance"] = targetconfig.ProbeIntervalSeconds, targetconfig.ProbeToleranceMS
 		}
-		tags := make([]string, 0, len(members))
-		for _, member := range members {
-			tags = append(tags, generation.OutboundTag(member))
-		}
-		groups = append(groups, map[string]any{"name": "group-" + group.ID, "type": "select", "proxies": tags})
+		groups = append(groups, g)
 	}
-	rules := []string{}
-	for _, route := range snapshot.Routes {
-		outbound := generation.OutboundTag(route.Outbound)
-		if route.Final {
-			rules = append(rules, "MATCH,"+outbound)
-			continue
-		}
-		for _, remote := range route.Remote {
-			report("REMOTE_RULE_BOOTSTRAP_UNVERIFIED", remote.ID, "rules")
-		}
-		for _, atom := range route.Atoms {
-			kind := map[string]string{"domain": "DOMAIN", "suffix": "DOMAIN-SUFFIX", "keyword": "DOMAIN-KEYWORD", "cidr": "IP-CIDR"}[atom.Kind]
-			if kind == "" {
-				report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
-				continue
+	config := map[string]any{
+		"mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "mixed-port": 7890,
+		"proxies": proxies, "proxy-groups": groups, "rules": compileRoutes(s, out, report),
+	}
+	ruleProviders := make(map[string]any, len(providers))
+	if len(providers) > 0 {
+		for _, provider := range providers {
+			node := provider.Node
+			tag := generation.StableTag("rule", node.ID)
+			format := formats[node.Remote.Format]
+			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[node.Remote.MatchKind]
+			ruleProviders[tag] = map[string]any{
+				"type": "http", "behavior": behavior, "format": format, "url": node.Remote.URL,
+				"proxy":    generation.OutboundTag(provider.Outbound),
+				"interval": 86400,
 			}
-			if atom.Kind == "cidr" {
-				prefix, err := netip.ParsePrefix(atom.Value)
-				if err != nil {
-					report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
-					continue
-				}
-				if prefix.Addr().Is6() {
-					kind = "IP-CIDR6"
-				}
-			}
-			rules = append(rules, kind+","+atom.Value+","+outbound)
 		}
 	}
-	config := map[string]any{"mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "mixed-port": 7890, "proxies": proxies, "proxy-groups": groups, "rules": rules}
-	if len(snapshot.Resolvers) > 0 {
-		if len(snapshot.DNSMatches) > 1 {
-			report("DNS_MATCH_ORDER_UNVERIFIED", snapshot.DefaultResolverID, "dnsPolicyId")
-		}
-		endpoints := make(map[string]string)
-		for _, resolver := range snapshot.Resolvers {
-			address, err := url.Parse(resolver.Protocol + "://" + resolver.Address)
-			if err != nil || resolver.BootstrapID != "" || resolver.Outbound.ID == "REJECT" {
-				report("TARGET_DNS_INCOMPATIBLE", resolver.ID, "dnsPolicyId")
-				continue
-			}
-			if _, err := netip.ParseAddr(address.Hostname()); err != nil {
-				report("DNS_BOOTSTRAP_UNVERIFIED", resolver.ID, "dnsPolicyId")
-				continue
-			}
-			endpoints[resolver.ID] = address.String() + "#" + generation.OutboundTag(resolver.Outbound)
-		}
-		policy := map[string]string{}
-		for _, match := range snapshot.DNSMatches {
-			for _, remote := range match.Remote {
-				report("TARGET_DNS_INCOMPATIBLE", remote.ID, "dnsPolicyId")
-			}
-			for _, atom := range match.Atoms {
-				key := atom.Value
-				switch atom.Kind {
-				case "suffix":
-					key = "+." + strings.TrimPrefix(key, ".")
-				case "domain":
-				default:
-					report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
-					continue
-				}
-				policy[key] = endpoints[match.ResolverID]
-			}
-		}
-		if endpoints[snapshot.DefaultResolverID] == "" {
-			report("TARGET_DNS_INCOMPATIBLE", snapshot.DefaultResolverID, "dnsPolicyId")
-		}
-		config["dns"] = map[string]any{"enable": true, "enhanced-mode": "redir-host", "use-hosts": false, "use-system-hosts": false, "nameserver": []string{endpoints[snapshot.DefaultResolverID]}, "nameserver-policy": policy}
+	if len(s.Resolvers) > 0 {
+		config["dns"] = compileDNS(s, dns, out, providers, ruleProviders, report)
+	}
+	if len(ruleProviders) > 0 {
+		config["rule-providers"] = ruleProviders
 	}
 	if len(issues) > 0 {
 		return nil, issues, nil
 	}
 	data, err := yaml.Marshal(config)
 	return data, issues, err
+}
+
+func defaultUDP(c source.Connection) bool { return c.Protocol == "hysteria2" }
+
+func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) []string {
+	rules := []string{}
+	for _, route := range s.Routes {
+		tag := generation.OutboundTag(route.Outbound)
+		maySkipUDP := out.MaySkipUDP(route.Outbound, defaultUDP)
+		add := func(condition, options string) {
+			rules = append(rules, condition+","+tag+options)
+			if maySkipUDP {
+				// The tunnel skips an otherwise matching TCP-only outbound
+				// for UDP. Keep that traffic inside this classification.
+				rules = append(rules, condition+",REJECT"+options)
+			}
+		}
+		if route.Final {
+			add("MATCH", "")
+			continue
+		}
+		for _, atom := range route.Atoms {
+			if !resources.ValidRuleAtom(atom) {
+				report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
+				continue
+			}
+			kind := map[string]string{"domain": "DOMAIN", "suffix": "DOMAIN-SUFFIX", "keyword": "DOMAIN-KEYWORD", "cidr": "IP-CIDR"}[atom.Kind]
+			value := strings.ToLower(atom.Value)
+			options := ""
+			if atom.Kind == "cidr" {
+				prefix, _ := netip.ParsePrefix(atom.Value)
+				if prefix.Addr().Is6() {
+					kind = "IP-CIDR6"
+				}
+				options = ",no-resolve"
+			}
+			add(kind+","+value, options)
+		}
+		for _, node := range route.Remote {
+			options := ""
+			if node.Remote != nil && node.Remote.MatchKind != "domain" {
+				options = ",no-resolve"
+			}
+			add("RULE-SET,"+generation.StableTag("rule", node.ID), options)
+		}
+	}
+	return rules
 }

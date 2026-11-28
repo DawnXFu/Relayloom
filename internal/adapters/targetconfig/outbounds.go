@@ -1,0 +1,175 @@
+package targetconfig
+
+import (
+	"net/netip"
+	"slices"
+
+	"relayloom/internal/application/generation"
+	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
+)
+
+type Report func(code, id, field string)
+
+const (
+	ProbeURL             = "https://www.gstatic.com/generate_204"
+	ProbeIntervalSeconds = 300
+	ProbeToleranceMS     = 50
+)
+
+var Direct = resources.Ref{Kind: "builtin", ID: "DIRECT"}
+var Reject = resources.Ref{Kind: "builtin", ID: "REJECT"}
+
+type Outbounds struct {
+	nodes  map[string]source.Connection
+	groups map[string][]resources.Ref
+}
+
+func ResolveOutbounds(s generation.FullSnapshot, allowReject bool, report Report) Outbounds {
+	out := Outbounds{nodes: make(map[string]source.Connection), groups: make(map[string][]resources.Ref)}
+	for _, node := range s.Nodes {
+		if _, exists := out.nodes[node.NodeID]; exists || node.NodeID == "" {
+			report("TARGET_OUTBOUND_ID_CONFLICT", node.NodeID, "scope")
+		}
+		out.nodes[node.NodeID] = node.Definition.Connection
+	}
+	for _, group := range s.Groups {
+		if _, exists := out.groups[group.ID]; exists || group.ID == "" {
+			report("TARGET_OUTBOUND_ID_CONFLICT", group.ID, "scope")
+		}
+		out.groups[group.ID] = effectiveMembers(group, report)
+	}
+	visited := make(map[string]uint8)
+	var visit func(id string)
+	visit = func(id string) {
+		if visited[id] == 1 {
+			report("TARGET_GROUP_CYCLE", id, "scope")
+		}
+		if visited[id] != 0 {
+			return
+		}
+		visited[id] = 1
+		for _, ref := range out.groups[id] {
+			switch {
+			case ref.Kind == "source":
+				report("EMPTY_SOURCE", ref.ID, "scope")
+			case !out.Contains(ref) || ref == Reject && !allowReject:
+				report("TARGET_GROUP_MEMBER_INCOMPATIBLE", id, "scope")
+			case ref.Kind == "group":
+				visit(ref.ID)
+			}
+		}
+		visited[id] = 2
+	}
+	for _, group := range s.Groups {
+		visit(group.ID)
+		if group.Mode == "urltest" && !out.Any(groupRef(group.ID), func(ref resources.Ref, _ source.Connection) bool { return ref != Reject }) {
+			report("TARGET_GROUP_MEMBER_INCOMPATIBLE", group.ID, "scope")
+		}
+	}
+	for _, route := range s.Routes {
+		if !out.Contains(route.Outbound) {
+			report("BINDING_MISSING", route.ID, "routingBindings")
+		}
+		if !route.Final && len(route.Atoms)+len(route.Remote) == 0 {
+			report("EMPTY_RULE_SCOPE", route.ID, "rules")
+		}
+	}
+	return out
+}
+
+func groupRef(id string) resources.Ref { return resources.Ref{Kind: "group", ID: id} }
+
+func effectiveMembers(g resources.Group, report Report) []resources.Ref {
+	if len(g.Members) == 0 {
+		report("EMPTY_GROUP", g.ID, "scope")
+		return nil
+	}
+	switch g.Mode {
+	case "fixed":
+		if g.Selected == nil || !slices.Contains(g.Members, *g.Selected) ||
+			slices.Contains(g.Members[slices.Index(g.Members, *g.Selected)+1:], *g.Selected) {
+			report("AMBIGUOUS_FIXED_MEMBER", g.ID, "scope")
+			return nil
+		}
+		return []resources.Ref{*g.Selected}
+	case "select", "urltest":
+		return g.Members
+	default:
+		report("TARGET_GROUP_MODE_INCOMPATIBLE", g.ID, "scope")
+		return nil
+	}
+}
+
+func (o Outbounds) Contains(ref resources.Ref) bool {
+	switch ref.Kind {
+	case "node":
+		_, exists := o.nodes[ref.ID]
+		return exists
+	case "group":
+		_, exists := o.groups[ref.ID]
+		return exists
+	case "builtin":
+		return ref == Direct || ref == Reject
+	}
+	return false
+}
+
+func (o Outbounds) Tags(groupID string) []string {
+	members := o.groups[groupID]
+	tags := make([]string, 0, len(members))
+	seen := make(map[resources.Ref]bool)
+	for _, ref := range members {
+		if !seen[ref] {
+			seen[ref] = true
+			tags = append(tags, generation.OutboundTag(ref))
+		}
+	}
+	return tags
+}
+
+func (o Outbounds) Any(root resources.Ref, predicate func(resources.Ref, source.Connection) bool) bool {
+	seen := make(map[resources.Ref]bool)
+	var visit func(resources.Ref) bool
+	visit = func(ref resources.Ref) bool {
+		if seen[ref] {
+			return false
+		}
+		seen[ref] = true
+		if ref.Kind == "group" {
+			return slices.ContainsFunc(o.groups[ref.ID], visit)
+		}
+		return predicate(ref, o.nodes[ref.ID])
+	}
+	return visit(root)
+}
+
+func (o Outbounds) NeedsNodeDNS(ref resources.Ref) bool {
+	return o.Any(ref, func(ref resources.Ref, c source.Connection) bool {
+		return ref.Kind == "node" && !IPLiteral(c.Server)
+	})
+}
+
+func IPLiteral(host string) bool {
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Zone() == ""
+}
+
+func (o Outbounds) CanDial(ref resources.Ref, udp bool, defaultUDP func(source.Connection) bool) bool {
+	return o.Contains(ref) && !o.Any(ref, func(out resources.Ref, c source.Connection) bool {
+		return out == Reject || out.Kind == "node" && udp && !SupportsUDP(c, defaultUDP)
+	})
+}
+
+func (o Outbounds) MaySkipUDP(ref resources.Ref, defaultUDP func(source.Connection) bool) bool {
+	return o.Any(ref, func(out resources.Ref, c source.Connection) bool {
+		return out.Kind == "node" && !SupportsUDP(c, defaultUDP)
+	})
+}
+
+func SupportsUDP(c source.Connection, defaultUDP func(source.Connection) bool) bool {
+	if c.UDP != nil {
+		return *c.UDP
+	}
+	return defaultUDP(c)
+}

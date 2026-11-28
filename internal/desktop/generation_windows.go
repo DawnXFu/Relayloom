@@ -98,6 +98,8 @@ func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Confi
 	return snapshot, append(selectionIssues, issues...), nil
 }
 
+// compileTarget resolves and renders the workspace snapshot. Preflight uses it
+// without launching a kernel. The generation worker owns validation and publication.
 func (s *ConfigService) compileTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []byte, []generation.Diagnostic, error) {
 	if target.Format == "uri_base64" {
 		snapshot, issues, err := s.resolveURI(ctx, config, target, previous)

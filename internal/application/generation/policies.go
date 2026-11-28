@@ -1,7 +1,9 @@
 package generation
 
 import (
+	"encoding/hex"
 	"slices"
+	"strings"
 
 	"relayloom/internal/domain/resources"
 )
@@ -101,28 +103,30 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 				report("EMPTY_SOURCE", member.ID, "scope")
 			}
 		}
-		for i := range group.Members {
-			if group.Members[i].Kind != "source" {
-				continue
-			}
-			if group.Selected != nil && *group.Selected == group.Members[i] {
-				nodes := groups.SourceNodes[group.Members[i].ID]
-				if len(nodes) != 1 {
-					report("AMBIGUOUS_FIXED_MEMBER", group.ID, "scope")
-					continue
-				}
+		if group.Selected != nil && group.Selected.Kind == "source" && slices.Contains(group.Members, *group.Selected) {
+			nodes := groups.SourceNodes[group.Selected.ID]
+			if len(nodes) != 1 {
+				report("AMBIGUOUS_FIXED_MEMBER", group.ID, "scope")
+			} else {
 				selected := resources.Ref{Kind: "node", ID: nodes[0]}
 				group.Selected = &selected
 			}
 		}
 		members := make([]resources.Ref, 0, len(group.Members))
+		seen := make(map[resources.Ref]bool)
+		appendMember := func(ref resources.Ref) {
+			if !seen[ref] {
+				seen[ref] = true
+				members = append(members, ref)
+			}
+		}
 		for _, member := range group.Members {
 			if member.Kind != "source" {
-				members = append(members, member)
+				appendMember(member)
 				continue
 			}
 			for _, id := range groups.SourceNodes[member.ID] {
-				members = append(members, resources.Ref{Kind: "node", ID: id})
+				appendMember(resources.Ref{Kind: "node", ID: id})
 			}
 		}
 		group.Members = members
@@ -138,7 +142,10 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		}
 		out.Routes = append(out.Routes, route)
 	}
-	if config.DNSPolicyID != "" && dns.ID != config.DNSPolicyID {
+	if config.DNSPolicyID == "" {
+		return out, issues
+	}
+	if dns.ID != config.DNSPolicyID {
 		report("MISSING_REFERENCE", config.DNSPolicyID, "dnsPolicyId")
 	}
 	out.DefaultResolverID = dns.DefaultResolverID
@@ -156,5 +163,16 @@ func OutboundTag(ref resources.Ref) string {
 	if ref.Kind == "builtin" {
 		return ref.ID
 	}
-	return ref.Kind + "-" + ref.ID
+	return StableTag(ref.Kind, ref.ID)
+}
+
+// StableTag preserves ordinary IDs and encodes all other IDs in a disjoint
+// namespace. The result can also be used in comma-separated rules and paths.
+func StableTag(prefix, id string) string {
+	if strings.ContainsFunc(id, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-')
+	}) {
+		id = "_" + hex.EncodeToString([]byte(id))
+	}
+	return prefix + "-" + id
 }

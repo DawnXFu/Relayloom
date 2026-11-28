@@ -3,132 +3,141 @@ package targetsingbox
 import (
 	"encoding/json"
 	"errors"
-	"net/netip"
-	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
+	"relayloom/internal/adapters/targetconfig"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
 func Compatible(c source.Connection) bool {
-	return c.Protocol == "ss" && c.TLS == nil && c.Transport == (source.Transport{}) && c.Cipher != "" && c.Flow == "" && c.Obfs == "" && c.ObfsSecret == ""
+	if !targetconfig.ValidConnection(c) {
+		return false
+	}
+	if c.Protocol == "vless" && c.Transport.Kind == "grpc" && c.TLS.ALPN != nil {
+		return slices.Equal(c.TLS.ALPN, []string{"h2"})
+	}
+	return true
 }
 
-func Compile(snapshot generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
-	if snapshot.Target.Format != "singbox" || len(snapshot.Routes) == 0 || !snapshot.Routes[len(snapshot.Routes)-1].Final {
+func proxy(node generation.Selection) map[string]any {
+	c := node.Definition.Connection
+	p := map[string]any{
+		"tag":  generation.StableTag("node", node.NodeID),
+		"type": c.Protocol, "server": c.Server, "server_port": c.Port,
+	}
+	if c.UDP != nil && !*c.UDP {
+		p["network"] = "tcp"
+	}
+	switch c.Protocol {
+	case "ss":
+		p["type"], p["method"], p["password"] = "shadowsocks", c.Cipher, c.Credential
+		return p
+	case "vless":
+		p["uuid"] = c.Credential
+		if c.Flow != "" {
+			p["flow"] = c.Flow
+		}
+		switch c.Transport.Kind {
+		case "ws":
+			opts := map[string]any{"type": "ws", "path": c.Transport.Path}
+			if c.Transport.Host != "" {
+				opts["headers"] = map[string]string{"Host": c.Transport.Host}
+			}
+			p["transport"] = opts
+		case "grpc":
+			p["transport"] = map[string]string{"type": "grpc", "service_name": c.Transport.ServiceName}
+		}
+	default:
+		p["password"] = c.Credential
+		if c.Obfs != "" {
+			p["obfs"] = map[string]string{"type": c.Obfs, "password": c.ObfsSecret}
+		}
+	}
+	tls := map[string]any{"enabled": true}
+	if c.TLS.ServerName != "" {
+		tls["server_name"] = c.TLS.ServerName
+	}
+	if c.TLS.Insecure {
+		tls["insecure"] = true
+	}
+	if c.TLS.ALPN != nil {
+		tls["alpn"] = c.TLS.ALPN
+	}
+	if fp := targetconfig.TLSFingerprint(*c.TLS); fp != "" {
+		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
+	}
+	if r := c.TLS.Reality; r != nil {
+		tls["reality"] = map[string]any{"enabled": true, "public_key": targetconfig.RealityKey(r.PublicKey), "short_id": r.ShortID}
+	}
+	p["tls"] = tls
+	return p
+}
+
+func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+	if !targetconfig.ValidRoutes(s, "singbox") {
 		return nil, nil, errors.New("invalid sing-box snapshot")
 	}
 	issues := []generation.Diagnostic{}
 	report := func(code, id, field string) {
-		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: snapshot.Target.ID, Field: field})
+		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
+	out := targetconfig.ResolveOutbounds(s, false, report)
+	dns := targetconfig.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
+	formats := map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
+	providers := targetconfig.ResolveProviders(s, out, dns, formats, report)
 	outbounds := []map[string]any{{"type": "direct", "tag": "DIRECT"}}
-	for _, node := range snapshot.Nodes {
-		c := node.Definition.Connection
-		if !Compatible(c) {
+	for _, node := range s.Nodes {
+		if !Compatible(node.Definition.Connection) {
 			report("TARGET_INCOMPATIBLE", node.Definition.ID, "scope")
 			continue
 		}
-		outbound := map[string]any{"type": "shadowsocks", "tag": "node-" + node.NodeID, "server": c.Server, "server_port": c.Port, "method": c.Cipher, "password": c.Credential}
-		if c.UDP != nil && !*c.UDP {
-			outbound["network"] = "tcp"
-		}
-		outbounds = append(outbounds, outbound)
+		outbounds = append(outbounds, proxy(node))
 	}
-	for _, group := range snapshot.Groups {
-		members := group.Members
-		if group.Mode == "fixed" && group.Selected != nil {
-			members = []resources.Ref{*group.Selected}
-		} else if group.Mode != "select" {
-			report("TARGET_GROUP_MODE_UNVERIFIED", group.ID, "scope")
-			continue
+	for _, group := range s.Groups {
+		g := map[string]any{"type": "selector", "tag": generation.StableTag("group", group.ID), "outbounds": out.Tags(group.ID)}
+		if group.Mode == "urltest" {
+			g["type"], g["url"] = "urltest", targetconfig.ProbeURL
+			g["interval"], g["tolerance"] = strconv.Itoa(targetconfig.ProbeIntervalSeconds)+"s", targetconfig.ProbeToleranceMS
 		}
-		tags := make([]string, 0, len(members))
-		for _, member := range members {
-			if member.ID == "REJECT" {
-				report("TARGET_GROUP_MEMBER_INCOMPATIBLE", group.ID, "scope")
-				continue
-			}
-			tags = append(tags, generation.OutboundTag(member))
-		}
-		outbounds = append(outbounds, map[string]any{"type": "selector", "tag": "group-" + group.ID, "outbounds": tags})
+		outbounds = append(outbounds, g)
 	}
-	rules := []map[string]any{{"action": "sniff"}}
-	if len(snapshot.Resolvers) > 0 {
-		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+	route := compileRoutes(s, report)
+	config := map[string]any{
+		"inbounds":  []map[string]any{{"type": "mixed", "tag": "local", "listen": "127.0.0.1", "listen_port": 7891}},
+		"outbounds": outbounds, "route": route,
 	}
-	for _, route := range snapshot.Routes {
-		action := map[string]any{"action": "route", "outbound": generation.OutboundTag(route.Outbound)}
-		if route.Outbound.ID == "REJECT" {
-			action = map[string]any{"action": "reject"}
-		}
-		if route.Final {
-			rules = append(rules, action)
-			continue
-		}
-		for _, remote := range route.Remote {
-			report("REMOTE_RULE_BOOTSTRAP_UNVERIFIED", remote.ID, "rules")
-		}
-		for _, atom := range route.Atoms {
-			field := ruleField(atom.Kind)
-			if field == "" {
-				report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
-				continue
+	if len(providers) > 0 {
+		sets := make([]map[string]any, 0, len(providers))
+		for _, provider := range providers {
+			node := provider.Node
+			// An explicitly instantiated HTTP client uses its own dialer.
+			// Empty direct outbounds are rejected as detours by sing-box.
+			client := map[string]any{"version": 2}
+			if provider.Outbound != targetconfig.Direct {
+				client["detour"] = generation.OutboundTag(provider.Outbound)
 			}
-			rule := map[string]any{field: []string{atom.Value}}
-			for key, value := range action {
-				rule[key] = value
+			if s.DefaultResolverID != "" && !targetconfig.IPLiteral(provider.Address.Hostname()) {
+				// Pin a transport so the download cannot enter the DNS
+				// matching rules that may depend on this very rule set.
+				client["domain_resolver"] = resolverTag(s.DefaultResolverID)
 			}
-			rules = append(rules, rule)
+			sets = append(sets, map[string]any{
+				"type": "remote", "tag": generation.StableTag("rule", node.ID), "format": formats[node.Remote.Format],
+				"url": node.Remote.URL, "http_client": client,
+			})
 		}
+		route["rule_set"] = sets
+		config["experimental"] = map[string]any{"cache_file": map[string]any{
+			"enabled": true, "path": generation.StableTag("relayloom-rules", s.Target.ID) + ".db",
+		}}
 	}
-	config := map[string]any{"inbounds": []map[string]any{{"type": "mixed", "tag": "local", "listen": "127.0.0.1", "listen_port": 7891}}, "outbounds": outbounds, "route": map[string]any{"rules": rules}}
-	if len(snapshot.Resolvers) > 0 {
-		servers := make([]map[string]any, 0, len(snapshot.Resolvers))
-		for _, resolver := range snapshot.Resolvers {
-			address, err := url.Parse(resolver.Protocol + "://" + resolver.Address)
-			if err != nil || resolver.Outbound.ID == "REJECT" {
-				report("TARGET_DNS_INCOMPATIBLE", resolver.ID, "dnsPolicyId")
-				continue
-			}
-			server := map[string]any{"type": resolver.Protocol, "tag": resolver.ID, "server": address.Hostname()}
-			if port := address.Port(); port != "" {
-				number, _ := strconv.Atoi(port)
-				server["server_port"] = number
-			}
-			if resolver.Protocol == "https" && address.Path != "" {
-				server["path"] = address.Path
-			}
-			if resolver.Outbound.ID != "DIRECT" {
-				server["detour"] = generation.OutboundTag(resolver.Outbound)
-			}
-			if _, err := netip.ParseAddr(address.Hostname()); err != nil {
-				if resolver.BootstrapID == "" || resolver.Outbound.ID != "DIRECT" {
-					report("DNS_BOOTSTRAP_UNVERIFIED", resolver.ID, "dnsPolicyId")
-					continue
-				}
-				server["domain_resolver"] = resolver.BootstrapID
-			}
-			servers = append(servers, server)
-		}
-		dnsRules := []map[string]any{}
-		for _, match := range snapshot.DNSMatches {
-			for _, remote := range match.Remote {
-				report("TARGET_DNS_INCOMPATIBLE", remote.ID, "dnsPolicyId")
-			}
-			for _, atom := range match.Atoms {
-				field := ruleField(atom.Kind)
-				if field == "" || field == "ip_cidr" {
-					report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
-					continue
-				}
-				dnsRules = append(dnsRules, map[string]any{field: []string{strings.TrimPrefix(atom.Value, ".")}, "action": "route", "server": match.ResolverID})
-			}
-		}
-		config["dns"] = map[string]any{"servers": servers, "rules": dnsRules, "final": snapshot.DefaultResolverID}
+	if len(s.Resolvers) > 0 {
+		config["dns"] = compileDNS(s, dns, report)
+		route["default_domain_resolver"] = resolverTag(dns.NodeResolver)
 	}
 	if len(issues) > 0 {
 		return nil, issues, nil
@@ -136,6 +145,92 @@ func Compile(snapshot generation.FullSnapshot) ([]byte, []generation.Diagnostic,
 	data, err := json.MarshalIndent(config, "", "  ")
 	return data, issues, err
 }
+
+func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[string]any {
+	rules := []map[string]any{{"action": "sniff"}}
+	if len(s.Resolvers) > 0 {
+		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
+	}
+	route := map[string]any{}
+	for _, row := range s.Routes {
+		reject := row.Outbound == targetconfig.Reject
+		tag := generation.OutboundTag(row.Outbound)
+		add := func(field, value string) {
+			rule := map[string]any{"action": "reject"}
+			if field != "" {
+				rule[field] = []string{value}
+			}
+			if !reject {
+				rule["action"], rule["outbound"] = "route", tag
+			}
+			rules = append(rules, rule)
+		}
+		if row.Final {
+			if reject {
+				add("", "")
+			} else {
+				route["final"] = tag
+			}
+			continue
+		}
+		for _, atom := range row.Atoms {
+			if !resources.ValidRuleAtom(atom) {
+				report("TARGET_RULE_INCOMPATIBLE", row.ID, "rules")
+				continue
+			}
+			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
+		}
+		for _, node := range row.Remote {
+			add("rule_set", generation.StableTag("rule", node.ID))
+		}
+	}
+	route["rules"] = rules
+	return route
+}
+
+func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, report targetconfig.Report) map[string]any {
+	servers := make([]map[string]any, 0, len(s.Resolvers))
+	for _, r := range s.Resolvers {
+		address := d.Resolvers[r.ID].Address
+		if address == nil {
+			continue
+		}
+		server := map[string]any{"type": r.Protocol, "tag": resolverTag(r.ID), "server": address.Hostname()}
+		if port := address.Port(); port != "" {
+			server["server_port"], _ = strconv.Atoi(port)
+		}
+		if r.Protocol == "https" {
+			server["path"] = address.EscapedPath()
+		}
+		// A typed server without a detour uses its own direct dialer.
+		if r.Outbound != targetconfig.Direct {
+			server["detour"] = generation.OutboundTag(r.Outbound)
+		}
+		if r.BootstrapID != "" {
+			server["domain_resolver"] = resolverTag(r.BootstrapID)
+		}
+		servers = append(servers, server)
+	}
+	rules := []map[string]any{}
+	for _, match := range s.DNSMatches {
+		add := func(field, value string) {
+			rules = append(rules, map[string]any{field: []string{value}, "action": "route", "server": resolverTag(match.ResolverID)})
+		}
+		for _, atom := range match.Atoms {
+			if !targetconfig.ValidDNSAtom(atom) {
+				report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
+				continue
+			}
+			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
+		}
+		for _, node := range match.Remote {
+			add("rule_set", generation.StableTag("rule", node.ID))
+		}
+	}
+	return map[string]any{"servers": servers, "rules": rules, "final": resolverTag(s.DefaultResolverID)}
+}
+
+func resolverTag(id string) string { return generation.StableTag("dns", id) }
 
 func ruleField(kind string) string {
 	return map[string]string{"domain": "domain", "suffix": "domain_suffix", "keyword": "domain_keyword", "cidr": "ip_cidr"}[kind]

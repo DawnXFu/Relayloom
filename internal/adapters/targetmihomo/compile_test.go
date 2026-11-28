@@ -1,0 +1,227 @@
+package targetmihomo
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+	"relayloom/internal/application/generation"
+	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
+)
+
+const fixtureUUID = "04e21f9e-b9c9-4b1b-a2fe-2ad8cf996305"
+
+var direct = resources.Ref{Kind: "builtin", ID: "DIRECT"}
+var reject = resources.Ref{Kind: "builtin", ID: "REJECT"}
+
+func mihomoFixture() generation.FullSnapshot {
+	return generation.FullSnapshot{
+		Snapshot: generation.Snapshot{Target: resources.Target{ID: "test", Format: "mihomo"}},
+		Routes:   []generation.Route{{ID: "final", Outbound: reject, Final: true}},
+	}
+}
+
+func decodeMihomo(t *testing.T, snapshot generation.FullSnapshot) map[string]any {
+	t.Helper()
+	payload, issues, err := Compile(snapshot)
+	if err != nil || len(issues) != 0 {
+		t.Fatalf("compile failed: %v %v", issues, err)
+	}
+	var result map[string]any
+	if err := yaml.Unmarshal(payload, &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func wantMihomoIssue(t *testing.T, snapshot generation.FullSnapshot, code string) {
+	t.Helper()
+	if data, issues, err := Compile(snapshot); len(data) != 0 || err != nil || !slices.ContainsFunc(issues, func(i generation.Diagnostic) bool { return i.Code == code }) {
+		t.Fatalf("expected %s with no artifact, got %v %v", code, issues, err)
+	}
+}
+
+func TestMihomoProtocols(t *testing.T) {
+	cases := []struct {
+		name       string
+		connection source.Connection
+		fields     map[string]any
+	}{
+		{"ss", source.Connection{Protocol: "ss", Cipher: "aes-128-gcm", UDP: new(true)}, map[string]any{"cipher": "aes-128-gcm", "password": fixtureUUID, "udp": true}},
+		{"vless tls", source.Connection{Protocol: "vless", TLS: &source.TLS{ServerName: "edge.example", Fingerprint: "chrome", ALPN: []string{"h2", "http/1.1"}, Insecure: true}, Transport: source.Transport{Kind: "tcp"}, Flow: "xtls-rprx-vision"}, map[string]any{"uuid": fixtureUUID, "tls": true, "flow": "xtls-rprx-vision", "servername": "edge.example", "client-fingerprint": "chrome", "skip-cert-verify": true, "alpn": []any{"h2", "http/1.1"}}},
+		{"vless ws", source.Connection{Protocol: "vless", TLS: &source.TLS{}, Transport: source.Transport{Kind: "ws", Path: "/v?x=1", Host: "ws.example"}}, map[string]any{"network": "ws", "ws-opts": map[string]any{"path": "/v?x=1", "headers": map[string]any{"Host": "ws.example"}}}},
+		{"vless grpc", source.Connection{Protocol: "vless", TLS: &source.TLS{}, Transport: source.Transport{Kind: "grpc", ServiceName: "fixture"}}, map[string]any{"network": "grpc", "grpc-opts": map[string]any{"grpc-service-name": "fixture"}}},
+		{"vless reality", source.Connection{Protocol: "vless", TLS: fixtureReality(), Transport: source.Transport{Kind: "tcp"}, Flow: "xtls-rprx-vision"}, map[string]any{"reality-opts": map[string]any{"public-key": strings.Repeat("A", 43), "short-id": "abcd"}, "client-fingerprint": "chrome"}},
+		{"vless reality grpc", source.Connection{Protocol: "vless", TLS: fixtureReality(), Transport: source.Transport{Kind: "grpc", ServiceName: "fixture"}}, map[string]any{"network": "grpc", "reality-opts": map[string]any{"public-key": strings.Repeat("A", 43), "short-id": "abcd"}}},
+		{"trojan", source.Connection{Protocol: "trojan", TLS: &source.TLS{ServerName: "edge.example", Insecure: true, ALPN: []string{"h2"}}, Transport: source.Transport{Kind: "tcp"}}, map[string]any{"sni": "edge.example", "skip-cert-verify": true, "alpn": []any{"h2"}, "password": fixtureUUID}},
+		{"hysteria2", source.Connection{Protocol: "hysteria2", TLS: &source.TLS{ServerName: "edge.example", Insecure: true}, Obfs: "salamander", ObfsSecret: "synthetic"}, map[string]any{"sni": "edge.example", "skip-cert-verify": true, "obfs": "salamander", "obfs-password": "synthetic", "password": fixtureUUID}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := tc.connection
+			c.Server, c.Port, c.Credential = "2001:db8::1", 443, fixtureUUID
+			snapshot := mihomoFixture()
+			snapshot.Nodes = []generation.Selection{{NodeID: "n,\"\nMATCH", Definition: generation.Definition{ID: "d", Name: "DIRECT", Connection: c}}}
+			snapshot.Routes[0].Outbound = resources.Ref{Kind: "node", ID: snapshot.Nodes[0].NodeID}
+			config := decodeMihomo(t, snapshot)
+			proxy := config["proxies"].([]any)[0].(map[string]any)
+			if proxy["server"] != c.Server || proxy["port"] != int(c.Port) || proxy["type"] != c.Protocol {
+				t.Fatal("proxy endpoint changed")
+			}
+			tag := proxy["name"].(string)
+			if !strings.HasPrefix(tag, "node-") || strings.ContainsAny(tag, ",\n\"") || config["rules"].([]any)[0] != "MATCH,"+tag {
+				t.Fatal("unsafe or inconsistent proxy identity")
+			}
+			for field, expected := range tc.fields {
+				if !reflect.DeepEqual(proxy[field], expected) {
+					t.Errorf("field %s: got %v, want %v", field, proxy[field], expected)
+				}
+			}
+		})
+	}
+}
+
+func fixtureReality() *source.TLS {
+	return &source.TLS{ServerName: "edge.example", Fingerprint: "chrome", Reality: &source.Reality{PublicKey: strings.Repeat("A", 43), ShortID: "abcd"}}
+}
+
+func TestMihomoRejectsFieldsItCannotPreserve(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*source.Connection)
+	}{
+		{"spiderX", func(c *source.Connection) { c.TLS.Reality.SpiderX = "/custom" }},
+		{"Reality WS", func(c *source.Connection) { c.Flow = ""; c.Transport = source.Transport{Kind: "ws", Path: "/v"} }},
+		{"transport stray field", func(c *source.Connection) { c.Transport.Host = "ignored.example" }},
+		{"invalid flow", func(c *source.Connection) { c.Flow = "something-else" }},
+		{"unrepresentable Reality ALPN", func(c *source.Connection) { c.TLS.ALPN = []string{"custom"} }},
+		{"ignored credential field", func(c *source.Connection) { c.Cipher = "aes-128-gcm" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := source.Connection{Protocol: "vless", Server: "127.0.0.1", Port: 443, Credential: fixtureUUID, TLS: fixtureReality(), Transport: source.Transport{Kind: "tcp"}, Flow: "xtls-rprx-vision"}
+			tc.change(&c)
+			if Compatible(c) {
+				t.Fatal("incompatible connection selected")
+			}
+			s := mihomoFixture()
+			s.Nodes = []generation.Selection{{NodeID: "n", Definition: generation.Definition{ID: "d", Connection: c}}}
+			wantMihomoIssue(t, s, "TARGET_INCOMPATIBLE")
+		})
+	}
+}
+
+func TestMihomoGroupsAndRouting(t *testing.T) {
+	s := mihomoFixture()
+	selected := resources.Ref{Kind: "group", ID: "manual"}
+	s.Groups = []resources.Group{
+		{ID: "fixed", Mode: "fixed", Members: []resources.Ref{reject, selected}, Selected: &selected},
+		{ID: "manual", Mode: "select", Members: []resources.Ref{reject, {Kind: "group", ID: "auto"}, direct}},
+		{ID: "auto", Mode: "urltest", Members: []resources.Ref{direct}},
+	}
+	provider := resources.RuleNode{ID: "provider", Remote: &resources.RemoteRule{URL: "http://127.0.0.1:8765/rules", Format: "mihomo_yaml", MatchKind: "mixed"}}
+	s.Routes = append([]generation.Route{
+		{ID: "route1", Outbound: direct, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "one.example"}, {Kind: "suffix", Value: "example"}, {Kind: "keyword", Value: "key"}, {Kind: "cidr", Value: "192.0.2.0/24"}, {Kind: "cidr", Value: "2001:db8::/32"}}, Remote: []resources.RuleNode{provider}},
+		{ID: "route2", Outbound: selected, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "two.example"}}},
+	}, s.Routes...)
+	config := decodeMihomo(t, s)
+	if !reflect.DeepEqual(config["rules"], []any{"DOMAIN,one.example,DIRECT", "DOMAIN-SUFFIX,example,DIRECT", "DOMAIN-KEYWORD,key,DIRECT", "IP-CIDR,192.0.2.0/24,DIRECT,no-resolve", "IP-CIDR6,2001:db8::/32,DIRECT,no-resolve", "RULE-SET,rule-provider,DIRECT,no-resolve", "DOMAIN,two.example,group-manual", "MATCH,REJECT"}) {
+		t.Fatalf("route order or matching changed: %v", config["rules"])
+	}
+	if _, exists := config["dns"]; exists {
+		t.Fatal("native default overridden")
+	}
+	providers := config["rule-providers"].(map[string]any)
+	if providers["rule-provider"].(map[string]any)["proxy"] != "DIRECT" {
+		t.Fatal("provider has no independent download path")
+	}
+	groups := config["proxy-groups"].([]any)
+	fixed := groups[0].(map[string]any)
+	manual := groups[1].(map[string]any)
+	auto := groups[2].(map[string]any)
+	if !reflect.DeepEqual(fixed["proxies"], []any{"group-manual"}) || !reflect.DeepEqual(manual["proxies"], []any{"REJECT", "group-auto", "DIRECT"}) ||
+		auto["type"] != "url-test" || auto["url"] == nil || auto["interval"] == nil || auto["tolerance"] == nil {
+		t.Fatalf("group semantics changed: %v", groups)
+	}
+	s.Groups[0].Selected = nil
+	wantMihomoIssue(t, s, "AMBIGUOUS_FIXED_MEMBER")
+	s.Groups[0].Selected = &selected
+	s.Groups[2].Members = nil
+	wantMihomoIssue(t, s, "EMPTY_GROUP")
+	s.Groups[2].Members = []resources.Ref{{Kind: "source", ID: "empty"}}
+	wantMihomoIssue(t, s, "EMPTY_SOURCE")
+}
+
+func TestMihomoDNS(t *testing.T) {
+	s := mihomoFixture()
+	s.Resolvers = []generation.Resolver{
+		{DNSResolver: resources.DNSResolver{ID: "root", Protocol: "udp", Address: "127.0.0.1:5300"}, Outbound: direct},
+		{DNSResolver: resources.DNSResolver{ID: "tcp", Protocol: "tcp", Address: "[::1]:5301"}, Outbound: direct},
+		{DNSResolver: resources.DNSResolver{ID: "tls", Protocol: "tls", Address: "127.0.0.1:853"}, Outbound: direct},
+		{DNSResolver: resources.DNSResolver{ID: "web", Protocol: "https", Address: "doh.example/dns-query", BootstrapID: "root"}, Outbound: direct},
+	}
+	s.DefaultResolverID = "web"
+	s.DNSMatches = []generation.DNSMatch{
+		{ResolverID: "tcp", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "example"}}},
+		{ResolverID: "tls", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example"}}},
+		{ResolverID: "root", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "other.example.net"}}},
+	}
+	config := decodeMihomo(t, s)["dns"].(map[string]any)
+	if !reflect.DeepEqual(config["nameserver"], []any{"https://doh.example/dns-query#DIRECT"}) ||
+		!reflect.DeepEqual(config["default-nameserver"], []any{"udp://127.0.0.1:5300#DIRECT"}) {
+		t.Fatal("wrong resolver or bootstrap")
+	}
+	policy := config["nameserver-policy"].(map[string]any)
+	for name, server := range map[string]string{"example": "tcp://[::1]:5301#DIRECT", ".example": "tls://127.0.0.1:853#DIRECT", "+.other.example.net": "udp://127.0.0.1:5300#DIRECT"} {
+		if policy[name] != server {
+			t.Errorf("wrong DNS matching for %s: %v", name, policy)
+		}
+	}
+	s.DNSMatches[0], s.DNSMatches[1] = s.DNSMatches[1], s.DNSMatches[0]
+	wantMihomoIssue(t, s, "DNS_MATCH_ORDER_INCOMPATIBLE")
+	s.DNSMatches = nil
+	s.Resolvers[0].BootstrapID = "web"
+	wantMihomoIssue(t, s, "DNS_BOOTSTRAP_CYCLE")
+	s.Routes = append([]generation.Route{{ID: "remote", Outbound: direct, Remote: []resources.RuleNode{{ID: "provider", Remote: &resources.RemoteRule{URL: "https://rules.example/file", Format: "mihomo_text", MatchKind: "domain"}}}}}, s.Routes...)
+	wantMihomoIssue(t, s, "REMOTE_RULE_BOOTSTRAP_CYCLE")
+	s.Resolvers[0].BootstrapID = ""
+	s.Routes[0].Remote[0].Remote.Format = "singbox_source"
+	wantMihomoIssue(t, s, "REMOTE_RULE_INCOMPATIBLE")
+}
+
+func TestMihomoRejectsBootstrapThatWouldUseProxyDNS(t *testing.T) {
+	s := mihomoFixture()
+	proxy := resources.Ref{Kind: "node", ID: "hop"}
+	s.Nodes = []generation.Selection{{NodeID: proxy.ID, Definition: generation.Definition{Connection: source.Connection{
+		Protocol: "ss", Server: "127.0.0.1", Port: 443, Cipher: "aes-128-gcm", Credential: "fixture", UDP: new(true),
+	}}}}
+	s.Resolvers = []generation.Resolver{
+		{DNSResolver: resources.DNSResolver{ID: "root", Protocol: "udp", Address: "127.0.0.1"}, Outbound: direct},
+		{DNSResolver: resources.DNSResolver{ID: "web", Protocol: "https", Address: "dns.example/query", BootstrapID: "root"}, Outbound: proxy},
+	}
+	s.DefaultResolverID = "web"
+	wantMihomoIssue(t, s, "TARGET_DNS_BOOTSTRAP_INCOMPATIBLE")
+	s.Resolvers[1].Outbound = reject
+	wantMihomoIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
+}
+
+func TestMihomoGuardsUDPAndRemoteDownload(t *testing.T) {
+	s := mihomoFixture()
+	proxy := resources.Ref{Kind: "node", ID: "tcp"}
+	s.Nodes = []generation.Selection{{NodeID: proxy.ID, Definition: generation.Definition{Connection: source.Connection{
+		Protocol: "ss", Server: "127.0.0.1", Port: 443, Cipher: "aes-128-gcm", Credential: "fixture", UDP: new(false),
+	}}}}
+	s.Routes = []generation.Route{
+		{ID: "one", Outbound: proxy, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "One.Example"}}},
+		{ID: "final", Outbound: direct, Final: true},
+	}
+	config := decodeMihomo(t, s)
+	if !reflect.DeepEqual(config["rules"], []any{"DOMAIN,one.example,node-tcp", "DOMAIN,one.example,REJECT", "MATCH,DIRECT"}) {
+		t.Fatal("UDP could escape its first matching classification")
+	}
+	s.Routes[0].Outbound = reject
+	s.Routes[0].Remote = []resources.RuleNode{{ID: "remote", Remote: &resources.RemoteRule{URL: "http://127.0.0.1/rules", Format: "mihomo_text", MatchKind: "domain"}}}
+	wantMihomoIssue(t, s, "REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED")
+}

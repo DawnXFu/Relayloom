@@ -20,7 +20,7 @@ func ParseRuleFile(text string) ([]RuleAtom, error) {
 		kind, value, found := strings.Cut(line, ",")
 		kinds := map[string]string{"DOMAIN": "domain", "DOMAIN-SUFFIX": "suffix", "DOMAIN-KEYWORD": "keyword", "IP-CIDR": "cidr", "IP-CIDR6": "cidr"}
 		atom := RuleAtom{Kind: kinds[strings.TrimSpace(kind)], Value: strings.TrimSpace(value)}
-		if !found || !validAtom(atom) || len(atoms) == 10000 {
+		if !found || !ValidRuleAtom(atom) || len(atoms) == 10000 {
 			return nil, fmt.Errorf("invalid rule on line %d", lineNumber)
 		}
 		if atom.Kind == "cidr" {
@@ -102,7 +102,7 @@ func ValidateRuleNode(node RuleNode) string {
 		return "INVALID_INPUT"
 	}
 	for _, atom := range node.Atoms {
-		if !validAtom(atom) {
+		if !ValidRuleAtom(atom) {
 			return "INVALID_RULE_ATOM"
 		}
 	}
@@ -113,7 +113,7 @@ func validRuleName(value string) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= 160 && !strings.ContainsAny(value, "\r\n\x00")
 }
 
-func validAtom(atom RuleAtom) bool {
+func ValidRuleAtom(atom RuleAtom) bool {
 	value := atom.Value
 	switch atom.Kind {
 	case "cidr":
