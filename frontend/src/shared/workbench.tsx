@@ -1,0 +1,190 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Alert, Button, Drawer, Empty, Input, Modal, Space, Spin, Tag, Tooltip } from 'antd';
+import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined } from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
+import { failureMessage, ServiceError } from './api';
+import { draftChanged, leaveDecision } from './presentation';
+
+type ActiveDraft = { save: () => Promise<boolean>; discard: () => void };
+type Location = { title: string; close: () => void } | undefined;
+type Workbench = {
+  guard(action: () => void): void;
+  register(draft: ActiveDraft): () => void;
+  drawer(title: string, content: ReactNode): void;
+  closeDrawer(): void;
+  locate(location: Location): void;
+  location: Location;
+};
+
+const WorkbenchContext = createContext<Workbench | null>(null);
+
+export function useWorkbench() {
+  return useContext(WorkbenchContext)!;
+}
+
+export function WorkbenchProvider({ children }: { children: ReactNode }) {
+  const active = useRef<ActiveDraft[]>([]);
+  const [pending, setPending] = useState<{ action: () => void; draft: ActiveDraft }>();
+  const [saving, setSaving] = useState(false);
+  const [drawer, setDrawer] = useState<{ title: string; content: ReactNode }>();
+  const [location, locate] = useState<Location>();
+  const methods: Workbench = {
+    guard(action) {
+      const draft = active.current.at(-1);
+      if (draft) setPending({ action, draft });
+      else action();
+    },
+    register(draft) {
+      active.current.push(draft);
+      return () => { active.current = active.current.filter((item) => item !== draft); };
+    },
+    drawer(title, content) { setDrawer({ title, content }); },
+    closeDrawer() { setDrawer(undefined); },
+    locate,
+    location,
+  };
+  async function resolve(choice: 'save' | 'discard' | 'stay') {
+    if (!pending || saving) return;
+    let saved = false;
+    if (choice === 'save') {
+      setSaving(true);
+      try {
+        saved = await pending.draft.save();
+      } finally {
+        setSaving(false);
+      }
+    }
+    if (choice === 'discard') pending.draft.discard();
+    const { action } = pending;
+    setPending(undefined);
+    if (leaveDecision(choice, saved)) action();
+  }
+  return <WorkbenchContext.Provider value={methods}>
+    {children}
+    <Drawer title={drawer?.title} open={Boolean(drawer)} onClose={methods.closeDrawer} size="min(460px, 100vw)"
+      keyboard zIndex={1060} destroyOnHidden>
+      {drawer?.content}
+    </Drawer>
+    <Modal title="还有未保存的更改" open={Boolean(pending)} onCancel={() => void resolve('stay')} zIndex={1100}
+      closable={!saving} keyboard={!saving} mask={{ closable: false }}
+      footer={<Space><Button disabled={saving} onClick={() => void resolve('stay')}>继续编辑</Button>
+        <Button disabled={saving} onClick={() => void resolve('discard')}>放弃更改</Button>
+        <Button type="primary" loading={saving} onClick={() => void resolve('save')}>保存并离开</Button></Space>}>
+      <p>离开前可以保存或放弃当前草稿。</p>
+    </Modal>
+  </WorkbenchContext.Provider>;
+}
+
+export function useDraftGuard(dirty: boolean, save: () => Promise<boolean>, discard: () => void) {
+  const workbench = useWorkbench();
+  const actions = useRef({ save, discard });
+  actions.current = { save, discard };
+  useEffect(() => {
+    if (dirty) return workbench.register({ save: () => actions.current.save(), discard: () => actions.current.discard() });
+    // Keep registration stable while reading new callbacks through the ref.
+  }, [dirty]);
+}
+
+export function DetailModal<T>({ title, initial, save, close, okText = '保存', children }: {
+  title: string; initial: T; save: (value: T) => Promise<void>; close: () => void; okText?: string;
+  children: (value: T, update: (value: T) => void) => ReactNode;
+}) {
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const wb = useWorkbench();
+  const dirty = draftChanged(initial, value);
+  async function commit() {
+    if (busy) return false;
+    setError(undefined);
+    setBusy(true);
+    try {
+      await save(value);
+      close();
+      return true;
+    } catch (err) {
+      setError(err);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  useDraftGuard(dirty, commit, close);
+  return <Modal title={title} open centered width={920} okText={okText} cancelText="取消" confirmLoading={busy}
+    mask={{ closable: false }} onOk={() => void commit()} onCancel={() => { if (!busy) wb.guard(close); }}
+    styles={{ body: { maxHeight: 'min(64vh, 640px)', overflowY: 'auto', paddingInlineEnd: 6 } }}>
+    <div className="editor-grid">
+      {error != null && <Alert showIcon type="error" title={failureMessage(error)}
+        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => issue.message).join('、')} />}
+      {children(value, setValue)}
+    </div>
+  </Modal>;
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+export function DataState({ error, loading, empty, text, children }: {
+  error?: unknown; loading?: boolean; empty?: boolean; text?: string; children: ReactNode;
+}) {
+  if (error) return <Alert showIcon type="error" title={failureMessage(error)} />;
+  if (loading) return <div className="feedback"><Spin aria-label="正在读取" /></div>;
+  if (empty) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text || '暂无数据'} />;
+  return children;
+}
+
+export function useAction() {
+  const query = useQueryClient();
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  return {
+    busy,
+    notice: error != null && <Alert showIcon type="error" title={failureMessage(error)} closable onClose={() => setError(undefined)} />,
+    run: (action: () => Promise<void>) => {
+      if (busy) return;
+      setError(undefined);
+      setBusy(true);
+      void action().then(() => query.invalidateQueries()).catch(setError).finally(() => setBusy(false));
+    },
+  };
+}
+
+export type PickOption<T> = { key: string; value: T; label: string; description?: string; disabled?: boolean };
+
+export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
+  options: PickOption<T>[]; selected: string[]; onPick: (value: T) => void; onClose: () => void;
+}) {
+  const [search, setSearch] = useState('');
+  const shown = options.filter((row) => !search || (row.label + ' ' + (row.description ?? '')).toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  return <div className="editor-grid">
+    <Input.Search aria-label="搜索资源" placeholder="搜索资源" value={search} onChange={(e) => setSearch(e.target.value)} />
+    <DataState empty={!shown.length} text="没有匹配的资源">
+      {shown.map((row) => <div className="picker-row" key={row.key}>
+        <span><strong>{row.label}</strong>{row.description && <small>{row.description}</small>}</span>
+        <Button disabled={row.disabled || selected.includes(row.key)} onClick={() => { onPick(row.value); onClose(); }}>
+          {selected.includes(row.key) ? '已选择' : row.disabled ? '不可引用' : '选择'}
+        </Button>
+      </div>)}
+    </DataState>
+  </div>;
+}
+
+export function Reorder({ index, count, move, remove }: { index: number; count: number; move: (to: number) => void; remove?: () => void }) {
+  return <Space size={4}>
+    <Tooltip title="上移"><Button size="small" aria-label="上移" icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => move(index - 1)} /></Tooltip>
+    <Tooltip title="下移"><Button size="small" aria-label="下移" icon={<ArrowDownOutlined />} disabled={index >= count - 1} onClick={() => move(index + 1)} /></Tooltip>
+    {remove && <Tooltip title="移除"><Button size="small" aria-label="移除" icon={<CloseOutlined />} onClick={remove} /></Tooltip>}
+  </Space>;
+}
+
+export function moved<T>(values: T[], from: number, to: number): T[] {
+  const next = [...values];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+}
+
+export function ScopeTags({ items }: { items: string[] }) {
+  return items.length ? <Space wrap>{items.map((value) => <Tag key={value}>{value}</Tag>)}</Space> : <span className="muted">暂无直接引用</span>;
+}

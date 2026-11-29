@@ -240,6 +240,10 @@ export interface KernelUpdate {
     "approvals": KernelApproval[] | null;
 }
 
+export interface KernelVerificationRequest {
+    "format": string;
+}
+
 export interface ManualDefinitionDraft {
     "name": string;
     "uri": string;

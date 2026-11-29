@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 	"golang.org/x/sys/windows"
 
 	"relayloom/frontend"
@@ -53,7 +54,7 @@ func runWorkspace(directory string) (err error) {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
 		},
-		Windows: application.WindowsOptions{WebviewUserDataPath: profile},
+		Windows: application.WindowsOptions{WebviewUserDataPath: profile, DisableQuitOnLastWindowClosed: true},
 		Services: []application.Service{
 			application.NewService(workspaceService),
 			application.NewService(desktop.NewTasksService(workspaceService)),
@@ -64,8 +65,20 @@ func runWorkspace(directory string) (err error) {
 			application.NewService(desktop.NewDiagnosticsService(workspaceService, configService)),
 		},
 	})
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Relayloom", Width: 1180, Height: 760, URL: "/",
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "Relayloom", Width: 1280, Height: 800, URL: "/",
 	})
+	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		event.Cancel()
+		window.Hide()
+	})
+	restore := func() { window.Show(); window.Restore(); window.Focus() }
+	menu := app.NewMenu()
+	menu.Add("打开 Relayloom").OnClick(func(*application.Context) { restore() })
+	menu.AddSeparator()
+	menu.Add("退出 Relayloom").OnClick(func(*application.Context) { app.Quit() })
+	tray := app.SystemTray.New()
+	tray.SetIcon(trayIcon()).SetMenu(menu).OnDoubleClick(restore)
+	tray.SetTooltip("Relayloom")
 	return app.Run()
 }

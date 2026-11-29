@@ -57,6 +57,7 @@ export type {
     KernelApproval,
     KernelStatus,
     KernelUpdate,
+    KernelVerificationRequest,
     ManualDefinitionDraft,
     ManualDefinitionRemove,
     PageRequest,

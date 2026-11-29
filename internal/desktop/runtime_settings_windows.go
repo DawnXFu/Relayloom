@@ -69,6 +69,32 @@ type KernelStatus struct {
 	Approvals []KernelApproval `json:"approvals"`
 }
 
+type KernelVerificationRequest struct {
+	Format string `json:"format"`
+}
+
+func (s *WorkspaceService) VerifyKernel(ctx context.Context, request KernelVerificationRequest) Result[KernelStatus] {
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		return problem[KernelStatus]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+	}
+	var status KernelStatus
+	switch request.Format {
+	case "mihomo":
+		status = kernelBinaryStatus(runtime.Mihomo)
+	case "singbox":
+		status = kernelBinaryStatus(runtime.SingBox)
+	default:
+		return problem[KernelStatus]("INVALID_INPUT", "请选择 Mihomo 或 sing-box。")
+	}
+	issues := runtime.validator().WithApprovedBinary(ctx, request.Format, func(context.Context, string, string) error { return nil })
+	status.State = "verified"
+	if len(issues) > 0 {
+		status.State = issues[0].Code
+	}
+	return success(status)
+}
+
 func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runtimeSettings, error) {
 	var value runtimeSettings
 	data, err := workspace.RuntimeSettings(ctx)

@@ -27,3 +27,126 @@ main {
 .page-header p {
   color: #5e6c7c;
 }
+
+:root {
+  --sidebar-width: 208px;
+  --topbar-height: 44px;
+  --workspace-bg: #f9fafc;
+  --sidebar-bg: #fafbfd;
+  --surface: #fff;
+  --line: #e7ebf0;
+  --muted: #5e6c7c;
+  --accent: #216fae;
+  --selected: #edf4fb;
+}
+
+* { box-sizing: border-box; }
+
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+  background: var(--workspace-bg);
+}
+
+.app-shell.collapsed { --sidebar-width: 56px; }
+
+.sidebar {
+  background: var(--sidebar-bg);
+  border-inline-end: 1px solid var(--line);
+  overflow-y: auto;
+  padding: 0 8px 16px;
+}
+
+.brand, .topbar, .breadcrumbs, .top-actions, .section-header, .section-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand { height: var(--topbar-height); margin-bottom: 8px; white-space: nowrap; padding-inline: 4px; }
+.brand-mark { color: var(--accent); font-size: 20px; line-height: 1; }
+.collapsed .brand { height: auto; padding-block: 8px; flex-direction: column; gap: 4px; }
+
+.nav-heading { margin: 16px 8px 4px; color: var(--muted); font-size: 12px; }
+.nav-heading hr { border: 0; border-top: 1px solid var(--line); }
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-inline-start: 2px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.nav-link .anticon { font-size: 16px; }
+.nav-link:hover { background: var(--workspace-bg); }
+.nav-link.selected { background: var(--selected); color: var(--accent); border-inline-start-color: var(--accent); font-weight: 600; }
+.nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.collapsed .nav-link { padding-inline: 0; justify-content: center; }
+
+.workspace { min-width: 0; display: grid; grid-template-rows: var(--topbar-height) minmax(0, 1fr); }
+.workspace main { overflow: auto; min-width: 0; }
+.topbar { justify-content: space-between; padding-inline: 16px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.breadcrumbs { min-width: 0; }
+.top-actions { flex: none; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.page, .page-grid, .editor-grid, .form-card, .expanded-panel, .inline-detail {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.page > *, .page-grid > *, .editor-grid > *, .form-card > *, .expanded-panel > *, .inline-detail > * { min-width: 0; }
+.page-grid, .page { gap: 16px; }
+.page-header h1 { font-size: 24px; font-weight: 600; }
+.page h2, .page-grid h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.search-box { max-width: 320px; }
+.section-toolbar, .section-header { justify-content: space-between; flex-wrap: wrap; }
+.field { display: grid; gap: 4px; min-width: 0; }
+.field .ant-input-number { width: 100%; }
+.field-columns, .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.field-columns { align-items: end; }
+.form-card, .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.form-card p, .panel p { margin: 0; }
+.expanded-panel, .inline-detail { padding: 8px; }
+.muted, small { color: var(--muted); font-size: 12px; }
+.feedback { padding: 24px; text-align: center; }
+.refresh-delta { display: block; margin-top: 4px; }
+
+.editor-row, .picker-row, .target-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 44px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.editor-row > :first-child, .picker-row > :first-child { flex: 1; min-width: min(100%, 110px); }
+.picker-row small { display: block; margin-top: 4px; }
+.target-title { min-width: 132px; }
+.target-actions { margin-inline-start: auto; }
+.target-diagnostics:not(:empty) { flex-basis: 100%; }
+.sensitive-address { font-family: Consolas, monospace; overflow-wrap: anywhere; }
+.workspace .ant-table-wrapper { max-width: 100%; }
+.workspace .ant-table-container { overflow: auto; }
+
+@media (max-width: 900px) {
+  .workspace main { padding: 16px; }
+  .topbar { padding-inline: 8px 12px; }
+  .target-actions { margin-inline-start: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

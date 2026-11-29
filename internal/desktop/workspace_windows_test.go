@@ -19,7 +19,7 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 			names = append(names, method.Name)
 		}
 	}
-	expected := []string{"Backup", "GetCapabilities", "GetSettings", "GetStatus", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings"}
+	expected := []string{"Backup", "GetCapabilities", "GetSettings", "GetStatus", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings", "VerifyKernel"}
 	if !slices.Equal(names, expected) {
 		t.Fatalf("unexpected exported service methods %v", names)
 	}

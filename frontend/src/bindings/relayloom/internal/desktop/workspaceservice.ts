@@ -40,3 +40,7 @@ export function RestorePreview(): $CancellablePromise<$models.Result<$models.Res
 export function UpdateSettings(update: $models.SettingsUpdate): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.UpdateSettings", update);
 }
+
+export function VerifyKernel(request: $models.KernelVerificationRequest): $CancellablePromise<$models.Result<$models.KernelStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.VerifyKernel", request);
+}

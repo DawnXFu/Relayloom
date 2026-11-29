@@ -1,239 +1,254 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Segmented, Space, Table } from 'antd';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Events } from '@wailsio/runtime';
-import { DefinitionChanged, SourceRefreshChanged, WorkspaceChanged } from '../../bindings/events';
-import { SourceService } from '../../bindings/relayloom/internal/desktop';
-import type { ImportPreview, Result, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
+import { Alert, Button, Input, Modal, Segmented, Select, Space, Table, Tabs, Tag } from 'antd';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
+import type { DefinitionSummary, DetectionScope, ImportPreview, SourceEntrySummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
+import { read } from '../../shared/api';
+import { detectionCounts, diagnosticLabel } from '../../shared/presentation';
+import { DataState, DetailModal, Field, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
 
-const sourcesKey = ['sources'] as const;
-
-const failures: Record<string, string> = {
-  EMPTY_INPUT: '输入为空。',
-  INPUT_LIMIT: '输入超过大小限制。',
-  NON_SUBSCRIPTION_PAGE: '服务器返回了网页，无法导入代理节点。',
-  SOURCE_AUTH_FAILED: '服务器拒绝访问，请检查订阅凭据。',
-  SOURCE_NETWORK_FAILED: '无法获取订阅，请检查地址与网络。',
-  NO_COMPLETE_RECORDS: '未找到连接参数完整且可识别的节点。',
-};
-
-function unwrap<T>(result: Result<T>): T {
-  if (result.ok && result.data !== null && result.data !== undefined) return result.data;
-  throw new SourceProblem(result.error?.message ?? '无法读取来源操作结果，请重新打开来源列表。');
-}
-
-class SourceProblem extends Error {}
-
-type InputKind = 'url' | 'file' | 'text';
+const kinds = { url: '订阅地址', file: '本机文件', text: '粘贴节点' };
+type Kind = keyof typeof kinds;
 
 export function SourceImports() {
-  const client = useQueryClient();
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<InputKind>('url');
-  const [input, setInput] = useState('');
-  const [fileHandle, setFileHandle] = useState('');
-  const [preview, setPreview] = useState<ImportPreview>();
-  const [selected, setSelected] = useState<SourceSummary>();
-  const [appendToSource, setAppendToSource] = useState<SourceSummary>();
-  const [entryURL, setEntryURL] = useState<string>();
-  const [removal, setRemoval] = useState<{ token: string; missingNodes: number }>();
-
+  const wb = useWorkbench();
+  const action = useAction();
+  const [opened, open] = useState<SourceSummary>();
+  const [importing, setImporting] = useState<{ source?: SourceSummary; manual?: boolean }>();
+  const sources = useInfiniteQuery({ queryKey: ['sources'], initialPageParam: '',
+    queryFn: ({ pageParam }) => read(SourceService.List({ cursor: pageParam })),
+    getNextPageParam: (page) => page.nextCursor || undefined });
   useEffect(() => {
-    const invalidate = () => { void client.invalidateQueries({ queryKey: sourcesKey }); };
-    const offSources = Events.On(DefinitionChanged, invalidate);
-    const offWorkspace = Events.On(WorkspaceChanged, invalidate);
-    const offRefresh = Events.On(SourceRefreshChanged, invalidate);
-    return () => { offSources(); offWorkspace(); offRefresh(); };
-  }, [client]);
-
-  const sources = useInfiniteQuery({
-    queryKey: sourcesKey,
-    initialPageParam: '',
-    queryFn: async ({ pageParam }) => unwrap(await SourceService.List({ cursor: pageParam })),
-    getNextPageParam: (last) => last.nextCursor || undefined,
-  });
-  const records = useInfiniteQuery({
-    queryKey: [...sourcesKey, 'records', selected?.entryId],
-    enabled: Boolean(selected?.entryId),
-    initialPageParam: 0,
-    queryFn: async ({ pageParam }) => {
-      if (!selected) throw new Error('请选择一个来源。');
-      return unwrap(await SourceService.ListRawRecords({ entryId: selected.entryId, after: pageParam }));
-    },
-    getNextPageParam: (last) => last.next || undefined,
-  });
-  const entry = useQuery({
-    queryKey: [...sourcesKey, 'entry', selected?.entryId],
-    enabled: Boolean(selected?.entryId),
-    queryFn: async () => unwrap(await SourceService.GetEntry({ entryId: selected?.entryId ?? '' })),
-  });
-  const refresh = useMutation({
-    mutationFn: async (entryId: string) => unwrap(await SourceService.RefreshEntry({ entryId })),
-    onSettled: () => { void client.invalidateQueries({ queryKey: sourcesKey }); },
-  });
-  const updateEntry = useMutation({
-    mutationFn: async ({ entryId, url, expectedRevision }: { entryId: string; url: string; expectedRevision: string }) =>
-      unwrap(await SourceService.UpdateEntry({ entryId, url, expectedRevision })),
-    onSuccess: () => {
-      setEntryURL(undefined);
-      void client.invalidateQueries({ queryKey: sourcesKey });
-    },
-  });
-  const previewRemoval = useMutation({
-    mutationFn: async (entryId: string) => unwrap(await SourceService.PreviewRemoveEntry({ entryId })),
-    onSuccess: setRemoval,
-  });
-  const removeEntry = useMutation({
-    mutationFn: async (token: string) => unwrap(await SourceService.RemoveEntry({ token })),
-    onSettled: () => setRemoval(undefined),
-    onSuccess: () => {
-      setSelected(undefined);
-      void client.invalidateQueries({ queryKey: sourcesKey });
-    },
-  });
-  const pick = useMutation({
-    mutationFn: async () => unwrap(await SourceService.PickImportFile()),
-    onSuccess: (value) => {
-      if (!value.cancelled && value.handle) {
-        setFileHandle(value.handle);
-        setPreview(undefined);
-      }
-    },
-  });
-  const analyze = useMutation({
-    mutationFn: async () => unwrap(await SourceService.PreviewImport({
-      name,
-      kind,
-      url: kind === 'url' ? input : undefined,
-      text: kind === 'text' ? input : undefined,
-      inputHandle: kind === 'file' ? fileHandle : undefined,
-      sourceId: appendToSource?.id,
-    })),
-    onMutate: () => { setPreview(undefined); commit.reset(); },
-    onSuccess: setPreview,
-    onSettled: () => setFileHandle(''),
-  });
-  const commit = useMutation({
-    mutationFn: async (token: string) => unwrap(await SourceService.CommitImport({ token })),
-    onSuccess: () => {
-      setInput('');
-      setName('');
-      setAppendToSource(undefined);
-      setPreview(undefined);
-      void client.invalidateQueries({ queryKey: sourcesKey });
-    },
-  });
-  const busy = pick.isPending || analyze.isPending || commit.isPending;
-  const error = commit.error ?? analyze.error ?? pick.error ?? sources.error ?? records.error ??
-    refresh.error ?? entry.error ?? previewRemoval.error ?? removeEntry.error;
-  const edit = () => {
-    setPreview(undefined);
-    pick.reset();
-    analyze.reset();
-    commit.reset();
-  };
-
-  return (
-    <section aria-labelledby="source-imports-title">
-      <h2 id="source-imports-title">代理来源</h2>
-      <Space orientation="vertical" size="middle">
-        {error && <Alert type="error" title={error instanceof SourceProblem ? error.message : '无法完成来源操作，请重新读取。'} />}
-        {appendToSource ? <Space>
-          <span>追加入口到 {appendToSource.name}</span>
-          <Button onClick={() => { edit(); setAppendToSource(undefined); }}>取消追加</Button>
-        </Space> : <Input
-          aria-label="来源名称" placeholder="来源名称" value={name} maxLength={160} disabled={busy}
-          onChange={(event) => { edit(); setName(event.target.value); }}
-        />}
-        <Segmented<InputKind>
-          value={kind} disabled={busy} options={[
-            { label: '订阅地址', value: 'url' },
-            { label: '本机文件', value: 'file' },
-            { label: '粘贴节点', value: 'text' },
-          ]}
-          onChange={(next) => { edit(); setKind(next); setInput(''); setFileHandle(''); }}
-        />
-        {kind === 'url' && <Input.Password
-          aria-label="订阅地址" placeholder="https://…" value={input} maxLength={8192} disabled={busy}
-          onChange={(event) => { edit(); setInput(event.target.value); }}
-        />}
-        {kind === 'text' && <Input.TextArea
-          aria-label="节点链接或 Base64" placeholder="节点链接或 Base64" value={input} maxLength={262144}
-          autoSize={{ minRows: 3, maxRows: 8 }} disabled={busy}
-          onChange={(event) => { edit(); setInput(event.target.value); }}
-        />}
-        {kind === 'file' && <Button loading={pick.isPending} disabled={busy} onClick={() => pick.mutate()}>
-          {fileHandle ? '重新选择导入文件' : '选择导入文件'}
-        </Button>}
-        <Space wrap>
-          <Button
-            disabled={busy || !(appendToSource || name.trim()) || !(kind === 'file' ? fileHandle : input.trim())}
-            loading={analyze.isPending} onClick={() => analyze.mutate()}
-          >预览导入</Button>
-          {preview?.token && <Button type="primary" disabled={busy} loading={commit.isPending}
-            onClick={() => { if (preview.token) commit.mutate(preview.token); }}
-          >确认导入</Button>}
-        </Space>
-        {preview && <Alert type={preview.code || preview.issueCount ? 'warning' : 'info'}
-          title={preview.code ? failures[preview.code] ?? `无法导入（${preview.code}）` :
-            `${preview.completeCount} 条完整节点，${preview.issueCount} 条异常，${preview.otherCount} 条非节点内容`}
-        />}
-      </Space>
-      <Table<SourceSummary>
-        aria-label="来源列表" rowKey={(item) => item.entryId || item.id} pagination={false} size="small" loading={sources.isPending}
-        dataSource={sources.data?.pages.flatMap((page) => page.items ?? []).filter((item) => item !== null)}
+    wb.locate(opened && { title: opened.name, close: () => open(undefined) });
+    return () => wb.locate(undefined);
+  }, [opened]);
+  return <section className="page">
+    <div className="page-header"><h1>代理来源</h1><Space wrap>
+      <Button onClick={() => setImporting({ manual: true })}>新增自建节点</Button>
+      <Button onClick={() => wb.drawer('检测全部节点', <DetectionPanel scope="all" />)}>检测全部</Button>
+      <Button type="primary" onClick={() => setImporting({})}>导入来源</Button>
+    </Space></div>
+    {action.notice}
+    <DataState loading={sources.isPending} error={sources.error} empty={!sources.data?.pages.some(page => page.items?.length)} text="暂无来源">
+      <Table<SourceSummary> rowKey="id" size="small" pagination={false}
+        dataSource={sources.data?.pages.flatMap(page => page.items ?? [])}
+        expandable={{ expandedRowKeys: opened ? [opened.id] : [], onExpand: (next, row) => wb.guard(() => open(next ? row : undefined)),
+          expandedRowRender: (row) => <SourceDetail source={row} /> }}
         columns={[
-          { title: '名称', render: (_, item) => <Button type="link" onClick={() => { setSelected(item); refresh.reset(); }}>{item.name}</Button> },
-          { title: '入口类型', dataIndex: 'kind', render: (value: InputKind) => ({ url: '订阅地址', file: '本机文件', text: '粘贴输入' })[value] ?? '无入口' },
-          { title: '操作', render: (_, item) => <Button disabled={busy} onClick={() => { edit(); setAppendToSource(item); }}>追加入口</Button> },
-        ]}
-      />
-      {sources.hasNextPage && <Button loading={sources.isFetchingNextPage} onClick={() => void sources.fetchNextPage()}>更多来源</Button>}
-      {selected?.entryId && <>
-        <h3>{selected.name}的解析记录</h3>
-        {selected.kind === 'url' && <Space wrap>
-          <Button loading={refresh.isPending} onClick={() => refresh.mutate(selected.entryId)}>刷新入口</Button>
-          <Button disabled={!entry.data} onClick={() => { updateEntry.reset(); setEntryURL(''); }}>更换订阅地址</Button>
-        </Space>}
-        <Button danger loading={previewRemoval.isPending} onClick={() => previewRemoval.mutate(selected.entryId)}>移除入口</Button>
-        {entry.data?.refresh.state && entry.data.refresh.state !== 'static' && (() => {
-          const result = entry.data.refresh;
-          const state = ({ updated: '已更新', unchanged: '内容未变化', failed: '刷新失败，保留上次有效内容', pending: '待刷新' } as Record<string, string>)[result.state] ?? result.state;
-          return <Alert type={result.state === 'failed' ? 'warning' : 'info'} title={state}
-            description={[result.code, result.lastSuccess && `上次成功 ${new Date(result.lastSuccess).toLocaleString()}`,
-              result.state === 'updated' && `新增 ${result.added}，移除 ${result.removed}，变更 ${result.changed}`,
-              result.metadataChanged && '服务元信息已变化', result.conflicts > 0 && `身份关联冲突 ${result.conflicts} 条`].filter(Boolean).join(' · ')}
-          />;
-        })()}
-        <Table
-          aria-label="脱敏解析记录" rowKey="index" pagination={false} size="small" loading={records.isPending}
-          dataSource={records.data?.pages.flatMap((page) => page.items ?? []).filter((item) => item !== null)}
-          columns={[
-            { title: '序号', dataIndex: 'index' },
-            { title: '协议', dataIndex: 'protocol' },
-            { title: '状态', dataIndex: 'state', render: (state: string) => ({
-              complete: '完整', unsupported: '暂不支持', error: '异常', non_node: '非节点',
-            })[state] ?? state },
-            { title: '诊断', render: (_, row) => row.identityConflict ? '节点身份关联有冲突' : row.code },
-          ]}
-        />
-        {records.hasNextPage && <Button loading={records.isFetchingNextPage} onClick={() => void records.fetchNextPage()}>更多记录</Button>}
-      </>}
-      <Modal title="更换订阅地址" open={entryURL !== undefined} okText="保存" cancelText="取消"
-        confirmLoading={updateEntry.isPending} onCancel={() => setEntryURL(undefined)}
-        onOk={() => {
-          if (selected && entry.data && entryURL) updateEntry.mutate({ entryId: selected.entryId, expectedRevision: entry.data.revision, url: entryURL });
-        }}
-      >
-        {updateEntry.error && <Alert title={updateEntry.error instanceof SourceProblem ? updateEntry.error.message : '无法保存入口。'} type="error" />}
-        <Input.Password aria-label="新的订阅地址" value={entryURL ?? ''} onChange={(event) => setEntryURL(event.target.value)} />
-      </Modal>
-      <Modal title="移除入口" open={Boolean(removal)} okText="确认移除" cancelText="取消"
-        okButtonProps={{ danger: true }} confirmLoading={removeEntry.isPending}
-        onCancel={() => setRemoval(undefined)} onOk={() => { if (removal) removeEntry.mutate(removal.token); }}
-      >
-        <p>移除后有 {removal?.missingNodes ?? 0} 个逻辑节点失去来源。现有引用将保留。</p>
-      </Modal>
-    </section>
-  );
+          { title: '名称', render: (_, row) => <Button type="link" onClick={() => wb.guard(() => open(opened?.id === row.id ? undefined : row))}>{row.name}</Button> },
+          { title: '导入日期', render: (_, row) => row.importedAt ? new Date(row.importedAt).toLocaleString() : '—' },
+          { title: '操作', render: (_, row) => <Space wrap>
+            <Button size="small" onClick={() => setImporting({ source: row })}>追加入口</Button>
+            <Button size="small" onClick={() => action.run(async () => { await read(SourceService.RefreshSource({ sourceId: row.id })); })}>刷新来源</Button>
+            <Button size="small" onClick={() => wb.drawer('来源检测 · ' + row.name, <DetectionPanel scope="source" subjectId={row.id} />)}>检测</Button>
+          </Space> },
+        ]} />
+    </DataState>
+    {sources.hasNextPage && <Button onClick={() => void sources.fetchNextPage()}>更多来源</Button>}
+    {importing?.manual ? <ManualEditor close={() => setImporting(undefined)} />
+      : importing && <ImportModal source={importing.source} close={() => setImporting(undefined)} />}
+  </section>;
+}
+
+function ImportModal({ source, close }: { source?: SourceSummary; close: () => void }) {
+  const wb = useWorkbench();
+  const client = useQueryClient();
+  const action = useAction();
+  const [name, setName] = useState('');
+  const [kind, setKind] = useState<Kind>('url');
+  const [input, setInput] = useState('');
+  const [handle, setHandle] = useState('');
+  const [preview, setPreview] = useState<ImportPreview>();
+  const [previewRequired, setPreviewRequired] = useState(false);
+  async function commit() {
+    if (!preview?.token) return false;
+    await read(SourceService.CommitImport({ token: preview.token }));
+    await client.invalidateQueries({ queryKey: ['sources'] });
+    close();
+    return true;
+  }
+  useDraftGuard(Boolean(name || input || handle || preview), async () => {
+    try {
+      if (action.busy) return false;
+      if (!preview?.token) {
+        setPreviewRequired(true);
+        return false;
+      }
+      return await commit();
+    }
+    catch (error) { action.run(async () => { throw error; }); return false; }
+  }, close);
+  return <Modal open centered title={source ? '追加入口 · ' + source.name : '导入来源'} onCancel={() => wb.guard(close)} mask={{ closable: false }}
+    footer={<Space>
+      <Button onClick={() => wb.guard(close)}>取消</Button>
+      <Button loading={action.busy && !preview?.token} disabled={action.busy || !(source || name.trim()) || !(kind === 'file' ? handle : input.trim())}
+        onClick={() => action.run(async () => {
+          setPreviewRequired(false);
+          setPreview(undefined);
+          try {
+            setPreview(await read(SourceService.PreviewImport({ name, kind, sourceId: source?.id, url: kind === 'url' ? input : undefined,
+              text: kind === 'text' ? input : undefined, inputHandle: kind === 'file' ? handle : undefined })));
+          } finally { setHandle(''); }
+        })}>预览导入</Button>
+      <Button type="primary" loading={action.busy && Boolean(preview?.token)} disabled={!preview?.token}
+        onClick={() => action.run(async () => { await commit(); })}>确认导入</Button>
+    </Space>}>
+    <div className="editor-grid">
+      {action.notice}
+      {previewRequired && <Alert type="info" title="保存前请先预览导入。" />}
+      {!source && <Field label="来源名称"><Input value={name} onChange={(e) => { setName(e.target.value); setPreview(undefined); }} /></Field>}
+      <Segmented value={kind} options={(Object.keys(kinds) as Kind[]).map((value) => ({ value, label: kinds[value] }))}
+        onChange={(value) => { setKind(value); setInput(''); setHandle(''); setPreview(undefined); }} />
+      {kind === 'url' && <Field label="订阅地址"><Input.Password value={input} onChange={(e) => { setInput(e.target.value); setPreview(undefined); }} /></Field>}
+      {kind === 'text' && <Field label="节点链接或 Base64"><Input.TextArea rows={5} value={input} onChange={(e) => { setInput(e.target.value); setPreview(undefined); }} /></Field>}
+      {kind === 'file' && <Button onClick={() => action.run(async () => {
+        const result = await read(SourceService.PickImportFile());
+        if (!result.cancelled) { setHandle(result.handle ?? ''); setPreview(undefined); }
+      })}>{handle ? '重新选择文件' : '选择本机文件'}</Button>}
+      {preview && <Alert type={preview.code || preview.issueCount ? 'warning' : 'info'}
+        title={preview.code ? diagnosticLabel(preview.code) : [preview.completeCount + ' 条完整节点', preview.issueCount + ' 条异常', preview.otherCount + ' 条非节点内容'].join(' · ')} />}
+    </div>
+  </Modal>;
+}
+
+function SourceDetail({ source }: { source: SourceSummary }) {
+  const wb = useWorkbench();
+  const client = useQueryClient();
+  const action = useAction();
+  const [entry, setEntry] = useState<SourceEntrySummary>();
+  const [editing, setEditing] = useState<SourceEntrySummary>();
+  const [tab, setTab] = useState('entries');
+  const [manual, setManual] = useState<DefinitionSummary>();
+  const [removal, setRemoval] = useState<{ token: string; missingNodes: number }>();
+  const [deleteManual, setDeleteManual] = useState<DefinitionSummary>();
+  const entries = useQuery({ queryKey: ['sources', source.id, 'entries'],
+    queryFn: () => read(SourceService.ListEntries({ sourceId: source.id })) });
+  const nodes = useQuery({ queryKey: ['sources', source.id, 'nodes'], enabled: tab === 'nodes',
+    queryFn: () => read(SourceService.ListNodes({ sourceId: source.id })) });
+  return <div className="inline-detail">{action.notice}
+    <Tabs size="small" activeKey={tab} onChange={(next) => wb.guard(() => setTab(next))} items={[
+      { key: 'entries', label: '来源入口与记录', children: <>
+        <DataState loading={entries.isPending} error={entries.error}>
+          <Table<SourceEntrySummary> rowKey="id" dataSource={entries.data ?? []} size="small" pagination={false} columns={[
+            { title: '入口类型', render: (_, row) => kinds[row.kind as Kind] ?? row.kind },
+            { title: '刷新状态', render: (_, row) => <>
+              <Tag color={row.status.refresh.state === 'failed' ? 'warning' : 'default'}>{({ updated: '已更新', unchanged: '无变化', failed: '刷新失败', pending: '待刷新', static: '静态' } as Record<string, string>)[row.status.refresh.state] ?? row.status.refresh.state}</Tag>
+              {row.status.refresh.code && <span>{diagnosticLabel(row.status.refresh.code)}</span>}
+              {row.status.refresh.state === 'updated' && <small className="refresh-delta">
+                增 {row.status.refresh.added} · 删 {row.status.refresh.removed} · 改 {row.status.refresh.changed}
+                {row.status.refresh.metadataChanged && ' · 服务信息已更新'}
+                {row.status.refresh.conflicts > 0 && ' · 身份冲突 ' + row.status.refresh.conflicts}
+              </small>}
+            </> },
+            { title: '上次成功', render: (_, row) => row.status.refresh.lastSuccess ? new Date(row.status.refresh.lastSuccess).toLocaleString() : '—' },
+            { title: '操作', render: (_, row) => <Space wrap>
+              <Button size="small" onClick={() => setEntry(entry?.id === row.id ? undefined : row)}>解析记录</Button>
+              {row.kind === 'url' && <>
+                <Button size="small" onClick={() => action.run(async () => { await read(SourceService.RefreshEntry({ entryId: row.id })); })}>刷新</Button>
+                <Button size="small" onClick={() => setEditing(row)}>更换地址</Button>
+              </>}
+              {!row.manual && <Button size="small" danger onClick={() => action.run(async () => {
+                setRemoval(await read(SourceService.PreviewRemoveEntry({ entryId: row.id })));
+              })}>移除</Button>}
+            </Space> },
+          ]} />
+        </DataState>
+        {entry && <RawRecords entry={entry} />}
+      </> },
+      { key: 'nodes', label: '逻辑节点与检测', children: <div className="editor-grid">
+        <Space><Button onClick={() => wb.drawer('来源检测 · ' + source.name, <DetectionPanel scope="source" subjectId={source.id} />)}>检测概况</Button></Space>
+        <DataState loading={nodes.isPending} error={nodes.error} empty={!nodes.data?.length} text="暂无逻辑节点">
+          {(nodes.data ?? []).map((node) => <div className="panel" key={node.id}>
+            <div className="section-header"><strong>{node.name}</strong>
+              <Button size="small" onClick={() => wb.drawer('逻辑节点检测 · ' + node.name, <DetectionPanel scope="node" subjectId={node.id} />)}>检测节点</Button></div>
+            <Table<DefinitionSummary> rowKey="id" dataSource={node.definitions ?? []} size="small" pagination={false} columns={[
+              { title: '连接定义', dataIndex: 'name' },
+              { title: '协议', render: (_, row) => [row.protocol, row.transport, row.tls && 'TLS'].filter(Boolean).join(' · ') },
+              { title: '操作', render: (_, row) => <Space wrap>
+                <Button size="small" onClick={() => wb.drawer('连接定义检测 · ' + row.name, <DetectionPanel scope="definition" subjectId={row.id} />)}>检测结果</Button>
+                {row.manual && <><Button size="small" onClick={() => setManual(row)}>编辑</Button><Button size="small" danger onClick={() => setDeleteManual(row)}>删除</Button></>}
+              </Space> },
+            ]} />
+          </div>)}
+        </DataState>
+      </div> },
+    ]} />
+    {editing && <DetailModal title="更换订阅地址" initial="" close={() => setEditing(undefined)}
+      save={async (url) => {
+        await read(SourceService.UpdateEntry({ entryId: editing.id, url, expectedRevision: editing.status.revision }));
+        await client.invalidateQueries({ queryKey: ['sources'] });
+      }}>{(url, update) => <Field label="新的订阅地址"><Input.Password value={url} onChange={(e) => update(e.target.value)} /></Field>}</DetailModal>}
+    {manual && <ManualEditor existing={manual} close={() => setManual(undefined)} />}
+    <Modal open={Boolean(removal)} title="移除来源入口" okText="确认移除" cancelText="取消" okButtonProps={{ danger: true }}
+      onCancel={() => setRemoval(undefined)} onOk={() => action.run(async () => {
+        if (!removal) return;
+        await read(SourceService.RemoveEntry({ token: removal.token }));
+        setRemoval(undefined);
+        setEntry(undefined);
+      })}><p>移除后有 {removal?.missingNodes ?? 0} 个逻辑节点失去来源，已有引用会显示缺失影响。</p></Modal>
+    <Modal open={Boolean(deleteManual)} title="删除自建节点" okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }}
+      onCancel={() => setDeleteManual(undefined)} onOk={() => action.run(async () => {
+        if (!deleteManual) return;
+        await read(SourceService.DeleteManualDefinition({ definitionId: deleteManual.id, expectedRevision: deleteManual.revision, confirm: true }));
+        setDeleteManual(undefined);
+      })}><p>删除 {deleteManual?.name} 的连接定义？已使用的节点可能失去有效连接。</p></Modal>
+  </div>;
+}
+
+function ManualEditor({ existing, close }: { existing?: DefinitionSummary; close: () => void }) {
+  const client = useQueryClient();
+  return <DetailModal title={existing ? '编辑自建节点' : '新增自建节点'} initial={{ name: existing?.name ?? '', uri: '' }} close={close} save={async (value) => {
+    await read(existing ? SourceService.UpdateManualDefinition({ ...value, definitionId: existing.id, expectedRevision: existing.revision })
+      : SourceService.CreateManualDefinition(value));
+    await client.invalidateQueries({ queryKey: ['sources'] });
+  }}>{(value, update) => <>
+    <Field label="节点名称"><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
+    <Field label={existing ? '替换连接链接' : '连接链接'}><Input.Password value={value.uri} onChange={(e) => update({ ...value, uri: e.target.value })} /></Field>
+  </>}</DetailModal>;
+}
+
+function RawRecords({ entry }: { entry: SourceEntrySummary }) {
+  const records = useInfiniteQuery({ queryKey: ['sources', 'records', entry.id], initialPageParam: 0,
+    queryFn: ({ pageParam }) => read(SourceService.ListRawRecords({ entryId: entry.id, after: pageParam })),
+    getNextPageParam: (page) => page.next || undefined });
+  return <DataState loading={records.isPending} error={records.error}>
+    <Table rowKey="index" pagination={false} size="small" dataSource={records.data?.pages.flatMap((page) => page.items ?? [])}
+      columns={[
+        { title: '序号', dataIndex: 'index' }, { title: '协议', dataIndex: 'protocol' },
+        { title: '解析状态', dataIndex: 'state', render: (state: string) => ({ complete: '完整', unsupported: '暂未支持', error: '异常', non_node: '非节点' }[state] ?? state) },
+        { title: '诊断', render: (_, record) => record.identityConflict ? '节点身份关联冲突' : record.code && diagnosticLabel(record.code) },
+      ]} />
+    {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>更多记录</Button>}
+  </DataState>;
+}
+
+const probeState: Record<string, string> = { pass: '通过', fail: '失败', not_tested: '未检测', indeterminate: '无法确认' };
+
+function DetectionPanel(scope: DetectionScope) {
+  const action = useAction();
+  const [endpointIds, setEndpoints] = useState<string[]>([]);
+  const key = ['detection', scope.scope, scope.subjectId];
+  const summary = useQuery({ queryKey: [...key, 'summary'], queryFn: () => read(TasksService.GetDetectionSummary(scope)) });
+  const results = useQuery({ queryKey: [...key, 'results'], queryFn: () => read(TasksService.ListDetectionResults(scope)) });
+  const settings = useQuery({ queryKey: ['workspace', 'settings'], queryFn: () => read(WorkspaceService.GetSettings()) });
+  const endpoints = settings.data?.detectionEndpoints ?? [];
+  return <div className="editor-grid">
+    {action.notice}
+    <Field label="检测端点"><Select mode="multiple" value={endpointIds} onChange={setEndpoints} placeholder="使用工作区默认端点"
+      options={endpoints.map((endpoint) => ({ value: endpoint.id, label: endpoint.name }))} /></Field>
+    <Button type="primary" loading={action.busy} onClick={() => action.run(async () => {
+      await read(TasksService.StartDetection({ ...scope, requestId: crypto.randomUUID(), endpointIds: endpointIds.length ? endpointIds : undefined }));
+    })}>开始检测</Button>
+    <DataState loading={summary.isPending} error={summary.error}>
+      <Space wrap>{detectionCounts(summary.data).map((item) => <Tag key={item.label} color={item.color}>{item.label} {item.count}</Tag>)}</Space>
+    </DataState>
+    <DataState loading={results.isPending} error={results.error} empty={!results.data?.length} text="暂无当前连接参数的检测结果">
+      {(results.data ?? []).map((result) => <div className="panel" key={result.definitionId + '/' + result.endpointId}>
+        <strong>{endpoints.find((endpoint) => endpoint.id === result.endpointId)?.name ?? result.endpointId}</strong>
+        <p>TCP {probeState[result.tcpState] ?? result.tcpState} · UDP {probeState[result.udpState] ?? result.udpState}</p>
+        <small>{[result.latencyMs !== undefined && result.latencyMs + ' ms', result.exitIp, result.geo,
+          result.reason && diagnosticLabel(result.reason), new Date(result.checkedAt).toLocaleString()].filter(Boolean).join(' · ')}</small>
+      </div>)}
+    </DataState>
+  </div>;
 }
