@@ -1,0 +1,72 @@
+# G5 测试验收计划与 24 项 M-AC 追踪矩阵
+
+日期：2026-11-29 · 授权记录：[0028](../decisions/0028-g5-acceptance-authorization.md) · 候选基线：`g4/mvp` `daf20be`（G4 闭合提交 `d6e1c86`）
+
+## 1. 固定候选基线（待验收对象）
+
+| 产物 | 路径（本地忽略目录） | G4 基线摘要（SHA-256） | 说明 |
+|---|---|---|---|
+| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `3c25f87750636f6f93a35c440cba7a1ffcc15b328784ac7dc7df344a738b5da5` | 零捆绑内核，默认放行表为空 |
+| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `eab971192d260f8154b02c9ccffcfa5c7c597022926041767f6370ed2bcfaf35` | 随包使用与内核配置说明 |
+| 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `a847a6b01bcdfd6f4f19040d326841058eda226ce024d623c3f524b6f1a78f98` | 对应 [I18 许可清单](../implementation/I18-licenses.md) |
+| 未签名 MSIX 候选 | `build/candidate/relayloom-windows-x64.msix` | `fe6fccdb6697efd8cee311cebc0076307de06550d892ce513366335b67b8d0e6` | 内部解包/测试用，正式签名归 G6 |
+
+## 2. G5 分批执行与分工
+
+### 批次 A · 候选包与自动化/可复现基线核验（Agent 可独立完成）
+- 核对固定候选包文件完整性、SHA-256、第三方许可覆盖、零内核二进制及 `go version -m` 构建元数据。
+- 对固定候选对应的 Go/前端代码与二进制复跑安全扫描（`govulncheck` / `npm audit`）与全量回归，确认可复现性。
+- 整理 M-AC-01～24 中“已有开发合成证据 vs 待补真实场景证据”的差距明细，避免重复劳动。
+
+### 批次 B · 外部内核与目标客户端版本安全放行（需用户指定版本 + 裁决）
+- 用户提供拟用于 G5 的上游官方固定版本：
+  1. **检测及 sing-box 目标内核**：`sing-box`（Windows x64 官方版本与 SHA-256）
+  2. **Mihomo 目标内核 / GUI 客户端**：`Mihomo`（Windows x64 官方版本与 SHA-256）及对应 GUI 客户端版本（若测试 GUI 覆写）
+  3. **纯节点 URI/Base64 客户端**（可选或指定具体客户端与版本）
+- Agent 对用户指定的内核二进制执行 `govulncheck -mode=binary`，对照 [dependency-baseline.md](../technical-design/dependency-baseline.md) 暴露面出具安全评估；用户签署 G5 放行范围（版本、SHA-256、协议与受控测试边界）。
+
+### 批次 C · 真实桌面运行与干净 Windows 验收（需用户真机操作 + Agent 记录）
+- 干净 Windows 11 x64（实体机或干净虚拟机）安装/启动候选包，核验 WebView2 运行时发现与渲染、系统托盘（关窗驻留、双击/菜单恢复、显式退出释放监听）、原生打开/保存对话框（含 `.exe` 选择与备份/恢复）。
+- 记录整机与全进程资源占用（空闲内存、导入/刷新/生成峰值 CPU 与内存、重启恢复完整性）。
+
+### 批次 D · 真实订阅、主动检测与真实客户端流量验收（用户提供授权样本/对端 + 协同执行）
+- 使用用户授权的真实订阅/自建节点、检测端点与已放行内核，验证真实主动检测（TCP/UDP/延迟/IP/Geo、系统网络状态不变）、远程规则更新与离线缓存、两完整目标及纯节点目标的真实客户端导入、实际 TCP/UDP/DNS 出口与无意外直连、GUI 覆写记录。
+
+---
+
+## 3. 24 项 M-AC 验收追踪矩阵（含 0019 补充检查点）
+
+状态约定：`未执行` / `部分验证（仅合成/静态）` / `PASS` / `FAIL` / `豁免（需用户批准）`
+
+| AC | 关联专项 | 当前 G5 状态 | 已有 G4 开发证据（不替代 G5） | G5 尚需补齐的正式验收证据 | 执行方 |
+|---|---|---|---|---|---|
+| M-AC-01 | C-01 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I18](../implementation/I18.md) | 真实/授权多格式样本导入、非节点诊断、未知字段不静默丢弃、来源/入口独立 CRUD 实测 | Agent + 用户提供样本 |
+| M-AC-02 | C-01/03 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I18](../implementation/I18.md) | 真实 URL 手动/定时刷新、换地址保身份、异常响应保护旧快照（含 0019 A 成功 B 失败混合保护） | Agent + 用户提供样本 |
+| M-AC-03 | C-04 | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I12-I13](../implementation/I12-I13.md) | 固定/手选/测速组在真实 Mihomo 与 sing-box 中的实际选择语义与去重顺序验证 | 协同（批次 D） |
+| M-AC-04 | C-02 | 部分验证（仅合成/静态） | [I07](../implementation/I07.md) · [I12-I13](../implementation/I12-I13.md) | 工作台关闭后真实客户端远程规则拉取、缓存与离线重启；许可核对 | 协同（批次 D） |
+| M-AC-05 | C-02/04 | 部分验证（仅合成/静态） | [I08](../implementation/I08.md) · [I12-I13](../implementation/I12-I13.md) | 域名/后缀/关键词/双栈 CIDR 真实 TCP/UDP 出口实测，确认无意外直连与兜底行为 | 协同（批次 D） |
+| M-AC-06 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I08](../implementation/I08.md) · [I10](../implementation/I10.md) | 固定候选桌面 UI 实测策略/组/DNS 复制独立性与共享引用传播（含 0019 空对象保护） | 协同（批次 C） |
+| M-AC-07 | — | 部分验证（仅合成/静态） | [I10](../implementation/I10.md) · [I15](../implementation/I15.md) | 固定候选实测单配置三目标独立增删、单目标不兼容隔离、文件与订阅字节一致 | Agent / 批次 C |
+| M-AC-08 | — | 部分验证（仅合成/静态） | [I10](../implementation/I10.md) · [I14](../implementation/I14.md) | 固定候选实测草稿不传播、保存后自动仅重生成受影响目标（含 0019） | Agent / 批次 C |
+| M-AC-09 | C-04 | 部分验证（仅合成/静态） | [I11](../implementation/I11.md) · [I14](../implementation/I14.md) | 固定候选实测失败隔离、旧有效产物保留与过时提示（最后成功时间）、修复自动恢复 | Agent / 批次 C |
+| M-AC-10 | C-05/06 | 部分验证（仅合成/静态） | [I02](../implementation/I02.md) · [I18](../implementation/I18.md) | 固定候选连续编辑+并发订阅读取零破损、整机/全进程性能与资源占用测量 | Agent + 批次 C |
+| M-AC-11 | C-03 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I10](../implementation/I10.md) | 重启与实际刷新后节点缺失标红、用户定义与绑定保留、不自动换出口或直连 | 协同（批次 C/D） |
+| M-AC-12 | C-05 | 部分验证（仅合成/静态） | [I02](../implementation/I02.md) · [I06](../implementation/I06.md) · [I17](../implementation/I17.md) | 固定候选取消/确认删除、所有权级联墓碑与完整重启恢复（含检测结果与访问状态） | Agent / 批次 C |
+| M-AC-13 | C-05 | 部分验证（仅合成/静态） | [I03](../implementation/I03.md) · [I15](../implementation/I15.md) | 真实客户端订阅缓存、默认关闭/启停/重置/撤销、退出后端口不可达与日志脱敏 | 协同（批次 C/D） |
+| M-AC-14 | C-06 | 部分验证（仅合成/静态） | [I18](../implementation/I18.md) | 端到端全链路实测（两订阅+自建→共享策略+DNS→两配置→三格式真实交付与异常恢复） | 协同（批次 D） |
+| M-AC-15 | C-01/04/06 | 未执行 | [I18](../implementation/I18.md)（仅构建/解包） | 干净 Windows 11 x64 安装/启动、WebView2/托盘/原生对话框人工走查；固定客户端版本导入与 GUI 覆写记录 | 用户真机（批次 C/D） |
+| M-AC-16 | C-01/03 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I05](../implementation/I05.md) | 真实多入口同名/等价关联、跨来源隔离、单入口失败不损另一入口 | 协同（批次 D） |
+| M-AC-17 | C-01/04 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I11](../implementation/I11.md) | 多连接定义自动稳定选择、手动指定不兼容时阻断不降级，在真实客户端验证 | 协同（批次 D） |
+| M-AC-18 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 已放行 sing-box 真实外网代理检测：TCP/UDP 独立结果、延迟、IP/Geo、汇总与无法确认区分 | 协同（批次 B/D） |
+| M-AC-19 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 真实内核检测取消/超时/并发 `KERNEL_BUSY`、检测不改变产物、测试前后系统代理/DNS/TUN 不变 | 协同（批次 B/D） |
+| M-AC-20 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I07](../implementation/I07.md) | 固定候选桌面 UI 实测私有→公共复制/转换、删除保护、非法公共化与循环拒绝 | Agent / 批次 C |
+| M-AC-21 | — | 部分验证（仅合成/静态） | [I08](../implementation/I08.md) · [I10](../implementation/I10.md) | 固定候选实测分类改名/重排/拆分/合并、策略更换仅按身份匹配、未绑定不落兜底 | Agent / 批次 C |
+| M-AC-22 | C-03 | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I10](../implementation/I10.md) · [I11](../implementation/I11.md) | 配置范围展开、私有组纳入、纯节点订阅完整去重且不受无关策略/检测结果过滤 | 协同（批次 C/D） |
+| M-AC-23 | C-02/04 | 部分验证（仅合成/静态） | [I09](../implementation/I09.md) · [I12-I13](../implementation/I12-I13.md) | 真实客户端验证 DNS 策略实际请求出口、引导链、解绑恢复原生默认（无擅自指定 DNS/直连） | 协同（批次 D） |
+| M-AC-24 | C-05/06 | 部分验证（仅合成/静态） | [I02](../implementation/I02.md) · [I18](../implementation/I18.md) | 固定候选实测未知状态格式拒启、完整工作区备份/恢复、输入上限与脱敏隔离 | Agent / 批次 C |
+
+## 4. G5 退出条件
+
+- 全部 24 项 M-AC 均有可追溯证据并达成 `PASS`（或经用户明确批准的有限豁免与支持矩阵修订）。
+- C-01～07 的 G5 真实场景项均完成并关闭或记录剩余风险。
+- 形成 G5 验收总结报告与闭合决策文档（`0029`），经用户审核批准后关闭 G5；G6 发布需另行授权。

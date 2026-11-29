@@ -9,7 +9,7 @@
 
 ## 生命周期约束（0013）
 
-先读 [生命周期](docs/governance/LIFECYCLE.md) 和 [门禁台账](docs/governance/GATES.md)。G1～G4 已关闭。G4 的审核与交接见 [0027](docs/decisions/0027-g4-freeze-closure.md)。启动 G5 验收或 G6 发布前，核对用户对该阶段的单独授权。
+先读 [生命周期](docs/governance/LIFECYCLE.md) 和 [门禁台账](docs/governance/GATES.md)。G1～G4 已关闭，G4 闭合见 [0027](docs/decisions/0027-g4-freeze-closure.md)。G5 已获授权进行中，见 [0028](docs/decisions/0028-g5-acceptance-authorization.md) 与 [G5 验收计划](docs/validation/G5-PLAN.md)。启动 G6 发布或合并/推送前，核对用户单独授权。
 
 ## G1 正式冻结（0018）
 

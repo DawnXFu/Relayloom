@@ -2,13 +2,13 @@
 
 ## 当前正式状态（2026-11-29）
 
-**G1～G4 已正式关闭，G5 待授权。** 用户审核通过并正式批准 G4 PASS。开发基线为 `g4/mvp` 的 `daf20be`。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md) · [门禁台账](GATES.md) · [开发计划](../implementation/PLAN.md) · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md)
+**G1～G4 已正式关闭，G5 已获授权并进入正式验收。** 开发候选基线为 `g4/mvp` 的 `daf20be`（G4 闭合记录 `d6e1c86`）。 [G4 闭合 0027](../decisions/0027-g4-freeze-closure.md) · [G5 授权 0028](../decisions/0028-g5-acceptance-authorization.md) · [门禁台账](GATES.md) · [G5 验收计划](../validation/G5-PLAN.md)
 
 G4 回归复核通过。Go production tests 119 项（含子用例），Go vet 通过，前端单测 5 项及 TypeScript 类型检查通过。Windows x64 便携包和未签名 MSIX 候选已就绪。 [候选与交接](../implementation/I18.md)
 
 ## 下一步
 
-待用户单独授权启动 G5 正式验收，覆盖 24 项 M-AC、C-01～07 的真实场景验证、干净 Windows 及真实客户端验收。G6 发布另行授权。 [G4 交接边界](../decisions/0027-g4-freeze-closure.md#遗留风险与交接)
+按 [G5 验收计划与矩阵](../validation/G5-PLAN.md) 对固定候选逐项执行 24 项 M-AC、C-01～07 真实场景验证、干净 Windows 安装与真机走查以及真实客户端验收。外部内核接入真实对端前须先完成版本安全放行。G6 发布另行授权。
 
 ## 历史阶段状态（2026-11-26）
 
