@@ -1,5 +1,7 @@
 # 工程开发计划
 
+G4 已于 2026-11-29 正式闭合。I01～I18 开发基线为 `daf20be`，G5 与 G6 待各自授权。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md)
+
 ## G4 执行台账
 
 - 2026-11-29 · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) 批准单一检测内核、方案 A、接口收敛与所有权/引用图。对应 I12～I18、M-AC-01/12 等。 [开发证据](I18.md)

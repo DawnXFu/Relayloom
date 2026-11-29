@@ -2,7 +2,15 @@
 
 ## 当前正式状态（2026-11-29）
 
-**G1～G3 已正式关闭。G4 开发完成，待用户审核闭合。** I01～I18 开发证据与 Windows x64 候选已就绪。C-01～07 的正式余项及 24 项 M-AC 由 G5 验收，G5/G6 待各自授权。 [门禁台账](GATES.md) · [开发计划](../implementation/PLAN.md) · [候选与交接](../implementation/I18.md) · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md)
+**G1～G4 已正式关闭，G5 待授权。** 用户审核通过并正式批准 G4 PASS。开发基线为 `g4/mvp` 的 `daf20be`。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md) · [门禁台账](GATES.md) · [开发计划](../implementation/PLAN.md) · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md)
+
+G4 回归复核通过。Go production tests 119 项（含子用例），Go vet 通过，前端单测 5 项及 TypeScript 类型检查通过。Windows x64 便携包和未签名 MSIX 候选已就绪。 [候选与交接](../implementation/I18.md)
+
+## 下一步
+
+待用户单独授权启动 G5 正式验收，覆盖 24 项 M-AC、C-01～07 的真实场景验证、干净 Windows 及真实客户端验收。G6 发布另行授权。 [G4 交接边界](../decisions/0027-g4-freeze-closure.md#遗留风险与交接)
+
+## 历史阶段状态（2026-11-26）
 
 更新于 2026-11-26 · [PRD v2.1](../requirements/PRD.md) · [MVP v2.1](../requirements/MVP.md) · [决策 0010](../decisions/0010-new-project-baseline.md) · [0011](../decisions/0011-rename-everything-to-relayloom.md)
 
@@ -20,20 +28,16 @@
 
 现有实现不因文档更新而自动改变；未执行验收的项目不标为通过。
 
-## 当前回归基线
+## 历史回归基线（Python 后端与 Electron 桌面）
 
 - 后端全量复跑 **380 passed，1 warning**（2026-11-28）。已修正文档迁移后的契约副本路径。 [复跑证据](../technical-design/G3-02-validation-results.md)
 - 桌面：`npm --prefix desktop run typecheck`、`npm run build`、`npm run contract:check` 均通过（2026-11-26）。
 - 契约：`backend/tests/test_contract.py` 校验 `contracts/openapi.yaml` 与实现一致。
 - 遗留警告：Starlette 测试客户端引用 `anyio.abc.BlockingPortal` 弃用别名，属上游问题。
 
-## 下一步
-
-待用户审核 G4 开发证据及 Windows x64 候选，决定是否闭合 G4。正式验收按 G5 授权推进。 [候选与交接](../implementation/I18.md) · [门禁台账](GATES.md)
-
 ## 生命周期管理历史（2026-11-27）
 
-本节为当前阶段管理入口；上表保留原功能进度与证据。当前处于 G1 复核 / G2 产品设计收尾，正式门禁结论见 [GATES](GATES.md)，阶段定义见 [LIFECYCLE](LIFECYCLE.md)。P1 代码实施暂停至适用门禁批准；不重复已确认需求和既有回归。
+本节保留当时的阶段管理记录，上表保留原功能进度与证据。当时处于 G1 复核 / G2 产品设计收尾，正式门禁结论见 [GATES](GATES.md)，阶段定义见 [LIFECYCLE](LIFECYCLE.md)。P1 代码实施暂停至适用门禁批准；不重复已确认需求和既有回归。
 
 ## G1 需求复核进展（2026-11-27）
 
