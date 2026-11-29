@@ -37,14 +37,6 @@ export function DeleteRouting(confirm: $models.GroupConfirmation): $CancellableP
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.DeleteRouting", confirm);
 }
 
-export function GetDNS(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.DNSPolicy>> {
-    return $Call.ByName("relayloom/internal/desktop.PoliciesService.GetDNS", request);
-}
-
-export function GetRouting(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {
-    return $Call.ByName("relayloom/internal/desktop.PoliciesService.GetRouting", request);
-}
-
 export function ListDNS(): $CancellablePromise<$models.Result<resources$0.DNSPolicy[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.PoliciesService.ListDNS");
 }

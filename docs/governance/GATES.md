@@ -5,7 +5,7 @@
 | G1 | 已关闭（2026-11-27，用户整体批准）；仅冻结需求范围，未验兼容 | [PRD v2.2](../requirements/PRD-v2.2.md)、[MVP v2.2](../requirements/MVP-v2.2.md)、[审核](../requirements/G1-FREEZE-REVIEW.md)、[批准与替代关系 0018](../decisions/0018-g1-requirements-freeze.md)；冻结提交为首次包含 0018 的本地提交 |
 | G2 | 已关闭（2026-11-28，用户整体批准）；G2-01～07 已冻结 | [0022](../decisions/0022-g2-product-design-freeze.md)、[产品设计](../product-design/README.md)、[G2-07 整体审核](../product-design/G2-07-freeze-review.md)、[独立原型验证](../product-design/G2-06.5-prototype-validation.md)；V03 替代已批准；R-01～04 留后续。冻结记录提交为首次包含 0022 的本地提交 |
 | G3 | PASS，已关闭（2026-11-28，用户正式批准，审核基线 `4109ac1`）。C-01～07 完整验证仍开放 | [冻结记录 0025](../decisions/0025-g3-freeze-g4-authorization.md) · [准入与余项](../technical-design/G3-07-freeze-review.md) · [安全与许可](../technical-design/dependency-baseline.md) |
-| G4 | 开发完成，待用户审核闭合（2026-11-29） | [I01～I18 证据台账](../implementation/PLAN.md) · [开发回归、候选与交接](../implementation/I18.md) · [许可清单](../implementation/I18-licenses.md) |
+| G4 | 开发完成，待用户审核闭合（2026-11-29） | [I01～I18 证据台账](../implementation/PLAN.md) · [开发回归、候选与交接](../implementation/I18.md) · [许可清单](../implementation/I18-licenses.md) · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) |
 | G5 | 未启动，待授权 | 24 项 M-AC、干净 Windows、目标版本及真实客户端验收 |
 | G6 | 未批准 | 候选包、验收结论、发布授权 |
 

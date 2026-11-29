@@ -198,14 +198,10 @@ func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryIm
 func (w *Workspace) RemoveSourceEntry(ctx context.Context, value SourceEntryImport) (int64, error) {
 	var revision int64
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1
-			AND change_seq=? RETURNING change_seq`, value.Revision).Scan(&revision); err != nil {
+		if err := advanceConfirmedChange(ctx, tx, value.Revision, &revision); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM source_entry WHERE id=? AND source_id=?`, value.EntryID, value.SourceID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=?`, value.EntryID); err != nil {
+		if err := deleteOwnership(ctx, tx, value.EntryID, "source_entry"); err != nil {
 			return err
 		}
 		return w.writeSourceGraph(ctx, tx, value.SourceID, value.Graph, value.Identity)
@@ -244,14 +240,38 @@ func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID s
 }
 
 func (w *Workspace) ImportedSources(ctx context.Context, after string, limit int) ([]ImportedSource, error) {
-	sources := make([]ImportedSource, 0)
 	var exists bool
 	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_source' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return sources, err
+		return nil, err
 	}
+	return w.importedSourceRows(ctx, "p.id > ?", after, limit)
+}
+
+func (w *Workspace) ImportedSource(ctx context.Context, id string) (ImportedSource, error) {
+	exists, err := w.HasProxySource(ctx, id)
+	if err != nil {
+		return ImportedSource{}, err
+	}
+	if !exists {
+		return ImportedSource{}, sql.ErrNoRows
+	}
+	rows, err := w.importedSourceRows(ctx, "p.id = ?", id, 1)
+	if err != nil {
+		return ImportedSource{}, err
+	}
+	if len(rows) == 0 {
+		return ImportedSource{}, sql.ErrNoRows
+	}
+	return rows[0], nil
+}
+
+func (w *Workspace) importedSourceRows(ctx context.Context, condition, id string, limit int) ([]ImportedSource, error) {
+	var sources []ImportedSource
 	rows, err := w.db.QueryContext(ctx, `SELECT p.id, p.name_payload, COALESCE(e.id,''), COALESCE(e.input_kind,''), COALESCE(e.imported_at,'')
-		FROM proxy_source p LEFT JOIN source_entry e ON e.source_id=p.id
-		WHERE COALESCE(e.id,p.id) > ? ORDER BY COALESCE(e.id,p.id) LIMIT ?`, after, limit)
+		FROM proxy_source p LEFT JOIN source_entry e ON e.id=(
+			SELECT id FROM source_entry WHERE source_id=p.id ORDER BY imported_at,id LIMIT 1
+		)
+		WHERE `+condition+` ORDER BY p.id LIMIT ?`, id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -295,4 +315,27 @@ func (w *Workspace) HasSourceEntry(ctx context.Context, entryID string) (bool, e
 	}
 	err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM source_entry WHERE id=?)`, entryID).Scan(&exists)
 	return exists, err
+}
+
+func (w *Workspace) RenameSource(ctx context.Context, id, name string, expectedSeq int64) (int64, error) {
+	sealed, err := w.SealPayload(PayloadIdentity{ObjectID: id, Kind: "source-name", Version: 1}, []byte(name))
+	if err != nil {
+		return 0, err
+	}
+	var seq int64
+	err = w.changeTransaction(ctx, func(tx *sql.Tx) error {
+		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE proxy_source SET name_payload=? WHERE id=?`, sealed, id)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if count != 1 {
+			return errors.Join(err, sql.ErrNoRows)
+		}
+		return err
+	})
+	return seq, err
 }

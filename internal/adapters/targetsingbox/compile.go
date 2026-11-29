@@ -143,7 +143,45 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 		return nil, issues, nil
 	}
 	data, err := json.MarshalIndent(config, "", "  ")
-	return data, issues, err
+	if err != nil || len(data) > generation.MaxArtifactBytes {
+		return data, issues, err
+	}
+	var parsed struct {
+		Inbounds []struct {
+			Type   string `json:"type"`
+			Listen string `json:"listen"`
+		} `json:"inbounds"`
+		Outbounds []struct {
+			Type string `json:"type"`
+			Tag  string `json:"tag"`
+		} `json:"outbounds"`
+		Route struct {
+			Final string `json:"final"`
+			Rules []struct {
+				Action string `json:"action"`
+			} `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil || len(parsed.Inbounds) != 1 ||
+		parsed.Inbounds[0].Type != "mixed" || parsed.Inbounds[0].Listen != "127.0.0.1" ||
+		len(parsed.Outbounds) != len(outbounds) || len(parsed.Route.Rules) == 0 ||
+		(parsed.Route.Final == "" && parsed.Route.Rules[len(parsed.Route.Rules)-1].Action != "reject") {
+		clear(data)
+		return nil, nil, errors.New("invalid compiled sing-box structure")
+	}
+	finalFound := parsed.Route.Final == ""
+	for _, item := range parsed.Outbounds {
+		if item.Tag == "" || item.Type == "" {
+			clear(data)
+			return nil, nil, errors.New("invalid compiled sing-box outbound")
+		}
+		finalFound = finalFound || item.Tag == parsed.Route.Final
+	}
+	if !finalFound {
+		clear(data)
+		return nil, nil, errors.New("invalid compiled sing-box final route")
+	}
+	return data, issues, nil
 }
 
 func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[string]any {

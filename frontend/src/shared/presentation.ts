@@ -27,6 +27,7 @@ export function detectionCounts(summary?: { allPass: number; partialPass: number
 }
 
 const diagnosticLabels: Record<string, string> = {
+  KERNEL_BUSY: '外部检测内核正忙',
   KERNEL_NOT_CONFIGURED: '尚未配置内核',
   KERNEL_UNAPPROVED: '内核摘要或版本未放行',
   KERNEL_VALIDATION_FAILED: '内核校验失败',

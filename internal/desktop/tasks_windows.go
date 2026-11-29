@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +17,7 @@ import (
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
+	"relayloom/internal/infrastructure/kernel"
 )
 
 type DetectionScope struct {
@@ -38,20 +38,25 @@ type RetryDetectionRequest struct {
 type sourceIdentityDelta struct{ prior, next source.IdentityState }
 
 type TasksService struct {
-	workspace    *WorkspaceService
-	runner       detectionapp.ProbeRunner
-	wakeup       chan struct{}
-	stop         context.CancelFunc
-	stopped      chan struct{}
-	activeID     string
-	cancelActive context.CancelFunc
-	taskTimeout  time.Duration
+	workspace      *WorkspaceService
+	runner         detectionapp.ProbeRunner
+	wakeup         chan struct{}
+	stop           context.CancelFunc
+	stopped        chan struct{}
+	pendingID      string
+	releasePending func()
+	activeID       string
+	cancelActive   context.CancelFunc
+	taskTimeout    time.Duration
 }
 
 func NewTasksService(workspace *WorkspaceService) *TasksService {
 	s := &TasksService{workspace: workspace, wakeup: make(chan struct{}, 1), taskTimeout: 30 * time.Second}
 	workspace.autoDetection = s.enqueueAutomatic
 	workspace.interruptDetection = func(ctx context.Context) {
+		if release := s.takePending(); release != nil {
+			release()
+		}
 		if s.cancelActive != nil {
 			s.cancelActive()
 		}
@@ -90,6 +95,11 @@ func (s *TasksService) ServiceShutdown() error {
 	if s.stop != nil {
 		s.stop()
 		<-s.stopped
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	if release := s.takePending(); release != nil {
+		release()
 	}
 	return nil
 }
@@ -136,7 +146,7 @@ func (s *TasksService) List(ctx context.Context, query DetectionTaskList) Result
 	return success(tasks)
 }
 
-func (s *TasksService) Get(ctx context.Context, request GroupRequest) Result[detectionapp.Task] {
+func (s *TasksService) getTask(ctx context.Context, request GroupRequest) Result[detectionapp.Task] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	task, _, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
@@ -162,6 +172,10 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	if err := w.UpdateDetectionTask(ctx, task, previous); err != nil {
 		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "无法取消检测任务。")
 	}
+	if s.pendingID == task.ID {
+		release := s.takePending()
+		release()
+	}
 	if s.activeID == task.ID && s.cancelActive != nil {
 		s.cancelActive()
 	}
@@ -170,12 +184,18 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 }
 
 func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.Request) Result[detectionapp.Task] {
+	if kernel.DetectionGate.Busy() {
+		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	return s.enqueue(ctx, request, nil)
 }
 
 func (s *TasksService) RetryEligibleTask(ctx context.Context, request RetryDetectionRequest) Result[detectionapp.Task] {
+	if kernel.DetectionGate.Busy() {
+		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	task, inputs, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
@@ -209,10 +229,32 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 	if err != nil {
 		return
 	}
-	_ = s.enqueue(ctx, detectionapp.Request{Scope: "source", SubjectID: sourceID, RequestID: id.String()}, changed)
+	request := detectionapp.Request{Scope: "source", SubjectID: sourceID, RequestID: id.String()}
+	result := s.enqueue(ctx, request, changed)
+	if result.Error == nil || result.Error.Code != kernel.BusyCode {
+		return
+	}
+	w := s.workspace.workspace
+	if w.EnsureDetection(ctx) != nil {
+		return
+	}
+	task := detectionapp.Task{ID: id.String(), Kind: "detection", SubjectID: sourceID, State: "failed",
+		Reason: kernel.BusyCode, Diagnostics: []string{kernel.BusyCode}, FinishedAt: timestamp()}
+	if w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request}) == nil {
+		s.emitTask(ctx, task)
+	}
 }
 
 func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request, limitDefinitions map[string]bool) Result[detectionapp.Task] {
+	release, ok := kernel.DetectionGate.TryLock()
+	if !ok {
+		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+	}
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	scope := DetectionScope{Scope: request.Scope, SubjectID: request.SubjectID}
 	if !validDetectionScope(scope) || len(request.RequestID) == 0 || len(request.RequestID) > 128 || len(request.EndpointIDs) > 16 ||
 		strings.ContainsFunc(request.RequestID, func(c rune) bool { return c < 33 || c > 126 }) {
@@ -262,6 +304,8 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
 		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "检测队列不可用。")
 	}
+	s.pendingID, s.releasePending = task.ID, release
+	release = nil // the worker or queued cancellation now owns the reservation
 	s.emitTask(ctx, task)
 	s.wake()
 	return success(task)
@@ -413,21 +457,31 @@ func (s *TasksService) emitTask(ctx context.Context, task detectionapp.Task) {
 	}
 }
 
+// takePending transfers the reservation while workspace.mu is held.
+func (s *TasksService) takePending() func() {
+	release := s.releasePending
+	s.pendingID, s.releasePending = "", nil
+	return release
+}
+
 func (s *TasksService) runNext(hostCtx context.Context) bool {
 	s.workspace.mu.Lock()
-	w := s.workspace.workspace
-	tasks, err := w.ListDetectionTasks(hostCtx, "queued", 1)
-	if err != nil || len(tasks) == 0 {
+	id := s.pendingID
+	release := s.takePending()
+	if release == nil {
 		s.workspace.mu.Unlock()
 		return false
 	}
-	task, inputs, err := w.ReadDetectionTask(hostCtx, tasks[0].ID, false)
-	if err != nil {
+	w := s.workspace.workspace
+	task, inputs, err := w.ReadDetectionTask(hostCtx, id, false)
+	if err != nil || task.State != "queued" {
+		release()
 		s.workspace.mu.Unlock()
 		return false
 	}
 	task.State, task.StartedAt = "running", timestamp()
 	if err := w.UpdateDetectionTask(hostCtx, task, "queued"); err != nil {
+		release()
 		s.workspace.mu.Unlock()
 		return false
 	}
@@ -454,6 +508,7 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
+	defer release()
 	if s.activeID == task.ID {
 		s.activeID, s.cancelActive = "", nil
 	}
@@ -484,71 +539,39 @@ func (s *TasksService) executeProbes(ctx context.Context, epoch uint64, task *de
 	for _, item := range current {
 		present[item.DefinitionID] = item.Fingerprint
 	}
-	type work struct {
-		definition detection.Definition
-		endpoint   detection.Endpoint
-	}
-	next := make(chan work)
-	results := make(chan detection.Result, 4)
-	var workers sync.WaitGroup
-	for range 4 {
-		workers.Go(func() {
-			for job := range next {
-				if ctx.Err() != nil {
-					return
-				}
-				d := job.definition
-				result := detection.Result{TCPState: detection.Indeterminate, UDPState: detection.Indeterminate, Reason: "DEFINITION_CHANGED"}
-				if connection, exists := params[d.DefinitionID]; exists && present[d.DefinitionID] == d.Fingerprint {
-					result = runner.Probe(ctx, connection, job.endpoint)
-				}
-				result.DefinitionID, result.Fingerprint, result.EndpointID, result.CheckedAt = d.DefinitionID, d.Fingerprint, job.endpoint.ID, timestamp()
-				select {
-				case results <- result:
-				case <-ctx.Done():
-					return
-				}
-			}
-		})
-	}
-	go func() {
-		defer close(next)
-		for _, d := range inputs.Definitions {
-			for _, e := range inputs.Endpoints {
-				select {
-				case next <- work{d, e}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}
-	}()
-	go func() { workers.Wait(); close(results) }()
 	usable := false
-	for result := range results {
-		if ctx.Err() != nil {
-			continue
-		}
-		s.workspace.mu.Lock()
-		if s.workspace.generation == epoch && ctx.Err() == nil {
-			if err := s.workspace.workspace.SaveDetectionResult(ctx, result); err != nil {
-				task.Reason = "DETECTION_SAVE_FAILED"
-			} else {
-				task.Progress++
-				if result.TCPState == detection.Pass || result.UDPState == detection.Pass || result.TCPState == detection.Fail || result.UDPState == detection.Fail {
-					usable = true
-				}
-				if result.Reason != "" && !slices.Contains(task.Diagnostics, result.Reason) && len(task.Diagnostics) < 16 {
-					task.Diagnostics = append(task.Diagnostics, result.Reason)
-				}
-				if task.Progress == task.Total || task.Progress%8 == 0 || task.Total <= 8 {
-					if s.workspace.workspace.UpdateDetectionTask(ctx, *task, "running") == nil {
-						s.emitTask(ctx, *task)
+probes:
+	for _, d := range inputs.Definitions {
+		for _, endpoint := range inputs.Endpoints {
+			if ctx.Err() != nil {
+				break probes
+			}
+			result := detection.Result{TCPState: detection.Indeterminate, UDPState: detection.Indeterminate, Reason: "DEFINITION_CHANGED"}
+			if connection, exists := params[d.DefinitionID]; exists && present[d.DefinitionID] == d.Fingerprint {
+				result = runner.Probe(ctx, connection, endpoint)
+			}
+			result.DefinitionID, result.Fingerprint, result.EndpointID, result.CheckedAt = d.DefinitionID, d.Fingerprint, endpoint.ID, timestamp()
+			s.workspace.mu.Lock()
+			if s.workspace.generation == epoch && ctx.Err() == nil {
+				if err := s.workspace.workspace.SaveDetectionResult(ctx, result); err != nil {
+					task.Reason = "DETECTION_SAVE_FAILED"
+				} else {
+					task.Progress++
+					if result.TCPState == detection.Pass || result.UDPState == detection.Pass || result.TCPState == detection.Fail || result.UDPState == detection.Fail {
+						usable = true
+					}
+					if result.Reason != "" && !slices.Contains(task.Diagnostics, result.Reason) && len(task.Diagnostics) < 16 {
+						task.Diagnostics = append(task.Diagnostics, result.Reason)
+					}
+					if task.Progress == task.Total || task.Progress%8 == 0 || task.Total <= 8 {
+						if s.workspace.workspace.UpdateDetectionTask(ctx, *task, "running") == nil {
+							s.emitTask(ctx, *task)
+						}
 					}
 				}
 			}
+			s.workspace.mu.Unlock()
 		}
-		s.workspace.mu.Unlock()
 	}
 	if !usable && task.Reason == "" {
 		task.Reason = "DETECTION_INDETERMINATE"

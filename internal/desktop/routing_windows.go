@@ -45,19 +45,6 @@ func (s *PoliciesService) ListRouting(ctx context.Context) Result[[]resources.Ro
 	return success(items)
 }
 
-func (s *PoliciesService) GetRouting(ctx context.Context, request GroupRequest) Result[resources.RoutingPolicy] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	policy, err := s.routing(ctx, request.ID)
-	if err != nil {
-		return problem[resources.RoutingPolicy]("POLICY_READ_FAILED", "无法读取分流策略。")
-	}
-	if policy == nil {
-		return problem[resources.RoutingPolicy]("NOT_FOUND", "找不到分流策略。")
-	}
-	return success(*policy)
-}
-
 func (s *PoliciesService) routing(ctx context.Context, id string) (*resources.RoutingPolicy, error) {
 	items, err := s.workspace.workspace.RoutingPolicies(ctx)
 	if err != nil {
@@ -221,7 +208,7 @@ func (s *PoliciesService) PreviewDeleteRouting(ctx context.Context, request Rule
 	if policy.Revision != request.ExpectedRevision {
 		return problem[GroupImpact]("REVISION_CONFLICT", "策略已更改。")
 	}
-	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, policy.ID)
+	dependents, err := s.workspace.deletionImpact(ctx, policy.ID)
 	if err != nil {
 		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
 	}
@@ -234,7 +221,7 @@ func (s *PoliciesService) PreviewDeleteRouting(ctx context.Context, request Rule
 		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
 	}
 	s.pending = &routingDelete{id: policy.ID, token: id.String(), seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: id.String(), Dependents: dependents})
+	return success(GroupImpact{Token: id.String(), Dependents: dependencyIDs(dependents.Dependents)})
 }
 
 func (s *PoliciesService) DeleteRouting(ctx context.Context, confirm GroupConfirmation) Result[string] {

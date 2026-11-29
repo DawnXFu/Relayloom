@@ -36,5 +36,5 @@
 ## 系统运行时与外部程序
 
 - Windows 11 x64 候选使用系统已安装的 Microsoft Edge WebView2 Runtime。候选未携带运行时或其安装程序。干净系统中的运行时发现、安装路径及显示行为由 G5 复核。
-- Mihomo 的 GPL-3.0 与 sing-box 的 GPL-3.0-or-later 内核由用户在放行后沿上游渠道独立取得。仓库构建及候选打包包含零个 GPLv3 内核二进制，且无下载或镜像步骤。生产默认允许列表为空。显式设置本机路径后，内核仍须同时匹配已放行的 SHA-256 和版本。缺失或未放行返回可见诊断，失败保护最近有效结果。 [版本及许可边界](../technical-design/dependency-baseline.md)
+- G4 应用只接入外部检测用的 sing-box（GPL-3.0-or-later）。由用户在安全放行后按上游渠道取得，并通过原生文件选择和 SHA-256、版本允许项配置。生产默认允许项为空。Mihomo YAML 与 sing-box JSON 的生成由 Go 完成。Mihomo（GPL-3.0）作为真实客户端的运行验收归 G5。仓库和候选包含零个 GPLv3 内核二进制，构建没有内核下载或镜像步骤。 [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
 - 首版候选使用自建、用户文件及远程定义入口。预置规则需要独立许可审查。产品本身的分发条款、最终通知、包签名和分发等由 G6 审核。

@@ -26,6 +26,7 @@ type FileHandles struct {
 
 type fileHandle struct {
 	data    []byte
+	path    string
 	purpose string
 	expires time.Time
 }
@@ -43,6 +44,10 @@ func (f *FileHandles) AddSelection(path, purpose string) (string, error) {
 	if len(data) > maxImportSize {
 		return "", errors.New("file exceeds import limit")
 	}
+	return f.add(fileHandle{data: data, purpose: purpose})
+}
+
+func (f *FileHandles) add(entry fileHandle) (string, error) {
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return "", err
@@ -62,23 +67,29 @@ func (f *FileHandles) AddSelection(path, purpose string) (string, error) {
 	if f.entries == nil {
 		f.entries = make(map[string]fileHandle)
 	}
-	f.entries[id.String()] = fileHandle{data: data, purpose: purpose, expires: now.Add(fileHandleTTL)}
+	entry.expires = now.Add(fileHandleTTL)
+	f.entries[id.String()] = entry
 	return id.String(), nil
 }
 
 func (f *FileHandles) Consume(id, purpose string) ([]byte, error) {
+	entry, err := f.consume(id, purpose)
+	return entry.data, err
+}
+
+func (f *FileHandles) consume(id, purpose string) (fileHandle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entry, ok := f.entries[id]
 	if !ok || entry.purpose != purpose {
-		return nil, errors.New("invalid file selection")
+		return fileHandle{}, errors.New("invalid file selection")
 	}
 	delete(f.entries, id)
 	if !time.Now().Before(entry.expires) {
 		clear(entry.data)
-		return nil, errors.New("file selection expired")
+		return fileHandle{}, errors.New("file selection expired")
 	}
-	return entry.data, nil
+	return entry, nil
 }
 
 func localSelectedPath(path string) error {

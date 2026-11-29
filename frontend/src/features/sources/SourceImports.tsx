@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Segmented, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
-import type { DefinitionSummary, DetectionScope, ImportPreview, SourceEntrySummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
+import type { DefinitionSummary, DetectionScope, ImportPreview, EntryRemovalPreview, SourceDeleteImpact, SourceEntrySummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { detectionCounts, diagnosticLabel } from '../../shared/presentation';
 import { DataState, DetailModal, Field, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
@@ -13,15 +13,28 @@ type Kind = keyof typeof kinds;
 export function SourceImports() {
   const wb = useWorkbench();
   const action = useAction();
-  const [opened, open] = useState<SourceSummary>();
+  const client = useQueryClient();
+  const [opened, open] = useState<string>();
+  const [renaming, setRenaming] = useState<SourceSummary>();
   const [importing, setImporting] = useState<{ source?: SourceSummary; manual?: boolean }>();
   const sources = useInfiniteQuery({ queryKey: ['sources'], initialPageParam: '',
     queryFn: ({ pageParam }) => read(SourceService.List({ cursor: pageParam })),
     getNextPageParam: (page) => page.nextCursor || undefined });
+  const rows = sources.data?.pages.flatMap(page => page.items ?? []) ?? [];
+  const selected = rows.find((row) => row.id === opened);
   useEffect(() => {
-    wb.locate(opened && { title: opened.name, close: () => open(undefined) });
+    wb.locate(selected && { title: selected.name, close: () => open(undefined) });
     return () => wb.locate(undefined);
-  }, [opened]);
+  }, [selected?.id, selected?.name]);
+
+  function previewDelete(row: SourceSummary) {
+    action.run(async () => {
+      const impact = await read(SourceService.PreviewDelete({ id: row.id, expectedRevision: row.revision }));
+      wb.drawer('删除来源', <SourceDeleteConfirmation name={row.name} impact={impact}
+        onDeleted={() => open((id) => id === row.id ? undefined : id)} />);
+    });
+  }
+
   return <section className="page">
     <div className="page-header"><h1>代理来源</h1><Space wrap>
       <Button onClick={() => setImporting({ manual: true })}>新增自建节点</Button>
@@ -31,23 +44,58 @@ export function SourceImports() {
     {action.notice}
     <DataState loading={sources.isPending} error={sources.error} empty={!sources.data?.pages.some(page => page.items?.length)} text="暂无来源">
       <Table<SourceSummary> rowKey="id" size="small" pagination={false}
-        dataSource={sources.data?.pages.flatMap(page => page.items ?? [])}
-        expandable={{ expandedRowKeys: opened ? [opened.id] : [], onExpand: (next, row) => wb.guard(() => open(next ? row : undefined)),
+        dataSource={rows}
+        expandable={{ expandedRowKeys: opened ? [opened] : [], onExpand: (next, row) => wb.guard(() => open(next ? row.id : undefined)),
           expandedRowRender: (row) => <SourceDetail source={row} /> }}
         columns={[
-          { title: '名称', render: (_, row) => <Button type="link" onClick={() => wb.guard(() => open(opened?.id === row.id ? undefined : row))}>{row.name}</Button> },
+          { title: '名称', render: (_, row) => <Button type="link" onClick={() => wb.guard(() => open(opened === row.id ? undefined : row.id))}>{row.name}</Button> },
           { title: '导入日期', render: (_, row) => row.importedAt ? new Date(row.importedAt).toLocaleString() : '—' },
           { title: '操作', render: (_, row) => <Space wrap>
             <Button size="small" onClick={() => setImporting({ source: row })}>追加入口</Button>
             <Button size="small" onClick={() => action.run(async () => { await read(SourceService.RefreshSource({ sourceId: row.id })); })}>刷新来源</Button>
             <Button size="small" onClick={() => wb.drawer('来源检测 · ' + row.name, <DetectionPanel scope="source" subjectId={row.id} />)}>检测</Button>
+            <Button size="small" onClick={() => wb.guard(() => setRenaming(row))}>重命名</Button>
+            <Button size="small" danger disabled={action.busy} onClick={() => wb.guard(() => previewDelete(row))}>删除来源</Button>
           </Space> },
         ]} />
     </DataState>
     {sources.hasNextPage && <Button onClick={() => void sources.fetchNextPage()}>更多来源</Button>}
+    {renaming && <DetailModal title="重命名来源" initial={renaming.name} close={() => setRenaming(undefined)}
+      save={async (name) => {
+        await read(SourceService.Update({ id: renaming.id, name, expectedRevision: renaming.revision }));
+        await client.invalidateQueries();
+      }}>{(name, update) => <Field label="来源名称"><Input value={name} onChange={(event) => update(event.target.value)} /></Field>}</DetailModal>}
     {importing?.manual ? <ManualEditor close={() => setImporting(undefined)} />
       : importing && <ImportModal source={importing.source} close={() => setImporting(undefined)} />}
   </section>;
+}
+
+function SourceDeleteConfirmation({ name, impact, onDeleted }: {
+  name: string; impact: SourceDeleteImpact; onDeleted: () => void;
+}) {
+  const wb = useWorkbench();
+  const action = useAction();
+  return <div className="editor-grid">
+    {action.notice}
+    <strong>{name}</strong>
+    <p>将删除 {impact.entryCount} 个入口和 {impact.nodeCount} 个逻辑节点。依赖者保留，缺失的引用需要重新选择。</p>
+    <DependencyList label="受影响的代理组" ids={impact.groupIds ?? []} />
+    <DependencyList label="受影响的配置" ids={impact.configurationIds ?? []} />
+    <Space>
+      <Button onClick={wb.closeDrawer}>取消</Button>
+      <Button danger type="primary" loading={action.busy} onClick={() => action.run(async () => {
+        await read(SourceService.Delete({ token: impact.token }));
+        onDeleted();
+        wb.closeDrawer();
+      })}>确认删除来源</Button>
+    </Space>
+  </div>;
+}
+
+function DependencyList({ label, ids }: { label: string; ids: string[] }) {
+  return <div><strong>{label}（{ids.length}）</strong>
+    {ids.length > 0 && <ul>{ids.map((id) => <li key={id}><code>{id}</code></li>)}</ul>}
+  </div>;
 }
 
 function ImportModal({ source, close }: { source?: SourceSummary; close: () => void }) {
@@ -119,8 +167,8 @@ function SourceDetail({ source }: { source: SourceSummary }) {
   const [editing, setEditing] = useState<SourceEntrySummary>();
   const [tab, setTab] = useState('entries');
   const [manual, setManual] = useState<DefinitionSummary>();
-  const [removal, setRemoval] = useState<{ token: string; missingNodes: number }>();
-  const [deleteManual, setDeleteManual] = useState<DefinitionSummary>();
+  const [removal, setRemoval] = useState<EntryRemovalPreview>();
+  const [deleteManual, setDeleteManual] = useState<{ definition: DefinitionSummary; impact: EntryRemovalPreview }>();
   const entries = useQuery({ queryKey: ['sources', source.id, 'entries'],
     queryFn: () => read(SourceService.ListEntries({ sourceId: source.id })) });
   const nodes = useQuery({ queryKey: ['sources', source.id, 'nodes'], enabled: tab === 'nodes',
@@ -166,7 +214,10 @@ function SourceDetail({ source }: { source: SourceSummary }) {
               { title: '协议', render: (_, row) => [row.protocol, row.transport, row.tls && 'TLS'].filter(Boolean).join(' · ') },
               { title: '操作', render: (_, row) => <Space wrap>
                 <Button size="small" onClick={() => wb.drawer('连接定义检测 · ' + row.name, <DetectionPanel scope="definition" subjectId={row.id} />)}>检测结果</Button>
-                {row.manual && <><Button size="small" onClick={() => setManual(row)}>编辑</Button><Button size="small" danger onClick={() => setDeleteManual(row)}>删除</Button></>}
+                {row.manual && <><Button size="small" onClick={() => setManual(row)}>编辑</Button><Button size="small" danger onClick={() => wb.guard(() => action.run(async () => {
+                  const impact = await read(SourceService.PreviewDeleteManualDefinition({ id: row.id, expectedRevision: row.revision }));
+                  setDeleteManual({ definition: row, impact });
+                }))}>删除</Button></>}
               </Space> },
             ]} />
           </div>)}
@@ -185,13 +236,19 @@ function SourceDetail({ source }: { source: SourceSummary }) {
         await read(SourceService.RemoveEntry({ token: removal.token }));
         setRemoval(undefined);
         setEntry(undefined);
-      })}><p>移除后有 {removal?.missingNodes ?? 0} 个逻辑节点失去来源，已有引用会显示缺失影响。</p></Modal>
+      })}>
+      <p>移除后有 {removal?.missingNodes ?? 0} 个逻辑节点失去来源，已有引用会显示缺失影响。</p>
+      <DependencyList label="受影响的资源与配置" ids={(removal?.dependents ?? []).map(({ id }) => id)} />
+    </Modal>
     <Modal open={Boolean(deleteManual)} title="删除自建节点" okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }}
       onCancel={() => setDeleteManual(undefined)} onOk={() => action.run(async () => {
         if (!deleteManual) return;
-        await read(SourceService.DeleteManualDefinition({ definitionId: deleteManual.id, expectedRevision: deleteManual.revision, confirm: true }));
+        await read(SourceService.DeleteManualDefinition({ token: deleteManual.impact.token }));
         setDeleteManual(undefined);
-      })}><p>删除 {deleteManual?.name} 的连接定义？已使用的节点可能失去有效连接。</p></Modal>
+      })}>
+      <p>删除 {deleteManual?.definition.name} 的连接定义后，{deleteManual?.impact.missingNodes ?? 0} 个逻辑节点失去来源。</p>
+      <DependencyList label="受影响的资源与配置" ids={(deleteManual?.impact.dependents ?? []).map(({ id }) => id)} />
+    </Modal>
   </div>;
 }
 

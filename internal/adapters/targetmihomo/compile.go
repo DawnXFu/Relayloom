@@ -151,7 +151,40 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 		return nil, issues, nil
 	}
 	data, err := yaml.Marshal(config)
-	return data, issues, err
+	if err != nil || len(data) > generation.MaxArtifactBytes {
+		return data, issues, err
+	}
+	var parsed struct {
+		Mode    string `yaml:"mode"`
+		Proxies *[]struct {
+			Name string `yaml:"name"`
+			Type string `yaml:"type"`
+		} `yaml:"proxies"`
+		Groups *[]struct {
+			Name    string   `yaml:"name"`
+			Proxies []string `yaml:"proxies"`
+		} `yaml:"proxy-groups"`
+		Rules []string `yaml:"rules"`
+	}
+	if err := yaml.Unmarshal(data, &parsed); err != nil || parsed.Mode != "rule" ||
+		parsed.Proxies == nil || len(*parsed.Proxies) != len(proxies) || parsed.Groups == nil ||
+		len(*parsed.Groups) != len(groups) || len(parsed.Rules) == 0 || !strings.HasPrefix(parsed.Rules[len(parsed.Rules)-1], "MATCH,") {
+		clear(data)
+		return nil, nil, errors.New("invalid compiled Mihomo structure")
+	}
+	for _, item := range *parsed.Proxies {
+		if item.Name == "" || item.Type == "" {
+			clear(data)
+			return nil, nil, errors.New("invalid compiled Mihomo proxy")
+		}
+	}
+	for _, item := range *parsed.Groups {
+		if item.Name == "" || len(item.Proxies) == 0 {
+			clear(data)
+			return nil, nil, errors.New("invalid compiled Mihomo group")
+		}
+	}
+	return data, issues, nil
 }
 
 func defaultUDP(c source.Connection) bool { return c.Protocol == "hysteria2" }

@@ -17,16 +17,12 @@ export function CreateManualDefinition(draft: $models.ManualDefinitionDraft): $C
     return $Call.ByName("relayloom/internal/desktop.SourceService.CreateManualDefinition", draft);
 }
 
-export function DeleteManualDefinition(request: $models.ManualDefinitionRemove): $CancellablePromise<$models.Result<boolean>> {
-    return $Call.ByName("relayloom/internal/desktop.SourceService.DeleteManualDefinition", request);
+export function Delete(confirmation: $models.GroupConfirmation): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.Delete", confirmation);
 }
 
-export function GetDefinition(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.DefinitionSummary>> {
-    return $Call.ByName("relayloom/internal/desktop.SourceService.GetDefinition", request);
-}
-
-export function GetEntry(request: $models.EntryRequest): $CancellablePromise<$models.Result<$models.EntryStatus>> {
-    return $Call.ByName("relayloom/internal/desktop.SourceService.GetEntry", request);
+export function DeleteManualDefinition(confirmation: $models.GroupConfirmation): $CancellablePromise<$models.Result<$models.ImportedSourceChange>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.DeleteManualDefinition", confirmation);
 }
 
 export function GetNode(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.SourceNodeSummary>> {
@@ -53,6 +49,14 @@ export function PickImportFile(): $CancellablePromise<$models.Result<$models.Pic
     return $Call.ByName("relayloom/internal/desktop.SourceService.PickImportFile");
 }
 
+export function PreviewDelete(request: $models.SourceImpactRequest): $CancellablePromise<$models.Result<$models.SourceDeleteImpact>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.PreviewDelete", request);
+}
+
+export function PreviewDeleteManualDefinition(request: $models.SourceImpactRequest): $CancellablePromise<$models.Result<$models.EntryRemovalPreview>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.PreviewDeleteManualDefinition", request);
+}
+
 export function PreviewImport(draft: $models.ImportDraft): $CancellablePromise<$models.Result<$models.ImportPreview>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.PreviewImport", draft);
 }
@@ -71,6 +75,10 @@ export function RefreshSource(request: $models.SourceRequest): $CancellablePromi
 
 export function RemoveEntry(confirmation: $models.EntryRemovalConfirmation): $CancellablePromise<$models.Result<$models.ImportedSourceChange>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.RemoveEntry", confirmation);
+}
+
+export function Update(request: $models.SourceUpdate): $CancellablePromise<$models.Result<$models.SourceSummary>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.Update", request);
 }
 
 export function UpdateEntry(request: $models.EntryUpdate): $CancellablePromise<$models.Result<$models.EntryStatus>> {

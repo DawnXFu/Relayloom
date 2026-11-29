@@ -9,10 +9,6 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
-export function Get(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.Diagnostic>> {
-    return $Call.ByName("relayloom/internal/desktop.DiagnosticsService.Get", request);
-}
-
 export function GetImpact(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.DiagnosticImpact>> {
     return $Call.ByName("relayloom/internal/desktop.DiagnosticsService.GetImpact", request);
 }

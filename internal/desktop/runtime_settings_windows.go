@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/kernel"
@@ -17,24 +20,10 @@ import (
 
 func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
 	return WorkspaceSettings{RefreshMinutes: s.RefreshMinutes, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
-		Mihomo: kernelBinaryStatus(r.Mihomo), SingBox: kernelBinaryStatus(r.SingBox), DetectionEndpoints: r.endpointList(), DefaultDetectionEndpointID: r.defaultEndpoint()}
+		SingBox: kernelBinaryStatus(r.SingBox), DetectionEndpoints: r.endpointList(), DefaultDetectionEndpointID: r.defaultEndpoint()}
 }
 
-func applyRuntimeUpdate(update SettingsUpdate, r *runtimeSettings) bool {
-	if update.Mihomo != nil {
-		binary, ok := readKernelUpdate(*update.Mihomo)
-		if !ok {
-			return false
-		}
-		r.Mihomo = binary
-	}
-	if update.SingBox != nil {
-		binary, ok := readKernelUpdate(*update.SingBox)
-		if !ok {
-			return false
-		}
-		r.SingBox = binary
-	}
+func (s *WorkspaceService) applyRuntimeUpdate(update SettingsUpdate, r *runtimeSettings) bool {
 	if update.DetectionEndpoints != nil {
 		if !detection.ValidEndpoints(*update.DetectionEndpoints) {
 			return false
@@ -44,11 +33,21 @@ func applyRuntimeUpdate(update SettingsUpdate, r *runtimeSettings) bool {
 	if update.DefaultDetectionEndpointID != nil {
 		r.DefaultEndpointID = *update.DefaultDetectionEndpointID
 	}
-	return slices.ContainsFunc(r.endpointList(), func(e detection.Endpoint) bool { return e.ID == r.defaultEndpoint() })
+	if !slices.ContainsFunc(r.endpointList(), func(e detection.Endpoint) bool { return e.ID == r.defaultEndpoint() }) {
+		return false
+	}
+	if update.SingBox != nil {
+		binary, ok := s.readKernelUpdate(*update.SingBox, r.SingBox.Path)
+		if !ok {
+			return false
+		}
+		r.SingBox = binary
+	}
+	return true
 }
 
 type runtimeSettings struct {
-	Mihomo, SingBox   kernel.BinaryConfig
+	SingBox           kernel.BinaryConfig
 	Endpoints         []detection.Endpoint
 	DefaultEndpointID string
 }
@@ -59,8 +58,9 @@ type KernelApproval struct {
 }
 
 type KernelUpdate struct {
-	Path      string           `json:"path"`
-	Approvals []KernelApproval `json:"approvals"`
+	FileHandle string           `json:"fileHandle,omitempty"`
+	KeepPath   bool             `json:"keepPath,omitempty"`
+	Approvals  []KernelApproval `json:"approvals"`
 }
 
 type KernelStatus struct {
@@ -69,25 +69,55 @@ type KernelStatus struct {
 	Approvals []KernelApproval `json:"approvals"`
 }
 
-type KernelVerificationRequest struct {
-	Format string `json:"format"`
+// PickKernelFile returns a one-time handle to a local executable selection.
+func (s *WorkspaceService) PickKernelFile(ctx context.Context) Result[PickedImportFile] {
+	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+		AddFilter("sing-box", "*.exe").PromptForSingleSelection()
+	if err != nil {
+		return problem[PickedImportFile]("FILE_DIALOG_FAILED", "无法选择检测内核文件。")
+	}
+	if path == "" {
+		return success(PickedImportFile{Cancelled: true})
+	}
+	handle, err := s.addKernelSelection(path)
+	if err != nil {
+		return problem[PickedImportFile]("FILE_INPUT_INVALID", "请选择本机的 .exe 文件。")
+	}
+	return success(PickedImportFile{Handle: handle})
 }
 
-func (s *WorkspaceService) VerifyKernel(ctx context.Context, request KernelVerificationRequest) Result[KernelStatus] {
+const kernelFilePurpose = "detection-kernel"
+
+func (s *WorkspaceService) addKernelSelection(path string) (string, error) {
+	if !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return "", errInvalidKernelFile
+	}
+	file, err := openSelectedFile(path)
+	if err != nil {
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		return "", err
+	}
+	return s.kernelFiles.add(fileHandle{path: path, purpose: kernelFilePurpose})
+}
+
+var errInvalidKernelFile = errors.New("invalid kernel executable selection")
+
+func (s *WorkspaceService) VerifyKernel(ctx context.Context) Result[KernelStatus] {
+	s.mu.Lock()
 	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	status, validator := kernelBinaryStatus(runtime.SingBox), runtime.validator()
+	s.mu.Unlock()
 	if err != nil {
 		return problem[KernelStatus]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
 	}
-	var status KernelStatus
-	switch request.Format {
-	case "mihomo":
-		status = kernelBinaryStatus(runtime.Mihomo)
-	case "singbox":
-		status = kernelBinaryStatus(runtime.SingBox)
-	default:
-		return problem[KernelStatus]("INVALID_INPUT", "请选择 Mihomo 或 sing-box。")
+	release, ok := kernel.DetectionGate.TryLock()
+	if !ok {
+		return problem[KernelStatus](kernel.BusyCode, kernel.BusyMessage)
 	}
-	issues := runtime.validator().WithApprovedBinary(ctx, request.Format, func(context.Context, string, string) error { return nil })
+	defer release()
+	issues := validator.WithApprovedBinary(ctx, func(context.Context, string, string) error { return nil })
 	status.State = "verified"
 	if len(issues) > 0 {
 		status.State = issues[0].Code
@@ -107,7 +137,7 @@ func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runt
 }
 
 func (r runtimeSettings) validator() *kernel.Validator {
-	return kernel.NewValidator(kernel.KernelConfig{Mihomo: r.Mihomo, SingBox: r.SingBox})
+	return kernel.NewValidator(kernel.KernelConfig{SingBox: r.SingBox})
 }
 
 func (r runtimeSettings) endpointList() []detection.Endpoint {
@@ -140,13 +170,13 @@ func kernelBinaryStatus(binary kernel.BinaryConfig) KernelStatus {
 	return status
 }
 
-func readKernelUpdate(update KernelUpdate) (kernel.BinaryConfig, bool) {
-	config := kernel.BinaryConfig{Path: strings.TrimSpace(update.Path), Approved: map[string][]string{}}
-	if config.Path == "" {
-		return config, len(update.Approvals) == 0
-	}
-	if !strings.EqualFold(filepath.Ext(config.Path), ".exe") || localSelectedPath(config.Path) != nil || len(update.Approvals) > 32 {
+func (s *WorkspaceService) readKernelUpdate(update KernelUpdate, savedPath string) (kernel.BinaryConfig, bool) {
+	config := kernel.BinaryConfig{Approved: map[string][]string{}}
+	if len(update.Approvals) > 32 || update.KeepPath && (update.FileHandle != "" || savedPath == "") {
 		return config, false
+	}
+	if !update.KeepPath && update.FileHandle == "" {
+		return config, len(update.Approvals) == 0
 	}
 	for _, approved := range update.Approvals {
 		raw, err := hex.DecodeString(approved.SHA256)
@@ -161,6 +191,15 @@ func readKernelUpdate(update KernelUpdate) (kernel.BinaryConfig, bool) {
 	}
 	for _, versions := range config.Approved {
 		slices.Sort(versions)
+	}
+	if update.KeepPath {
+		config.Path = savedPath
+	} else {
+		selection, err := s.kernelFiles.consume(update.FileHandle, kernelFilePurpose)
+		if err != nil || localSelectedPath(selection.path) != nil {
+			return config, false
+		}
+		config.Path = selection.path
 	}
 	return config, true
 }

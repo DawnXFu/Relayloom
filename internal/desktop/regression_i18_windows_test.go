@@ -44,7 +44,6 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 			_ = workspace.Close()
 		}
 	}()
-	configs.validator = fixtureValidator{policy: "i18-synthetic"}
 	i18SetFreeSubscriptionPort(t, ctx, host)
 	sources := NewSourceService(host)
 	var alphaPort atomic.Int32
@@ -218,7 +217,7 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 		t.Fatal("manual definition was lost on reopen")
 	}
 	for _, cfg := range []resources.Configuration{first, second} {
-		got := requireGenerationResult(t, configs.Get(ctx, GroupRequest{ID: cfg.ID}))
+		got := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: cfg.ID}))
 		if got.RoutingPolicyID != cfg.RoutingPolicyID || got.DNSPolicyID != cfg.DNSPolicyID || !slices.Equal(got.RoutingBindings, cfg.RoutingBindings) ||
 			!slices.Equal(got.DNSBindings, cfg.DNSBindings) || !slices.Equal(got.Targets, cfg.Targets) {
 			t.Fatal("policies, bindings or target IDs changed on reopen")

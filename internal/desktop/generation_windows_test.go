@@ -41,7 +41,7 @@ func TestURITargetResolvesEffectiveNodesAndHonorsManualChoice(t *testing.T) {
 		t.Fatal(config.Error)
 	}
 	target := config.Data.Targets[0]
-	view := configs.PreflightTarget(ctx, GroupRequest{ID: target.ID})
+	view := configs.preflightTarget(ctx, GroupRequest{ID: target.ID})
 	if !view.OK || len(view.Data.Diagnostics) != 0 || len(view.Data.Selections) != 1 {
 		t.Fatalf("unexpected preflight: %+v", view)
 	}

@@ -43,7 +43,7 @@ func (r Runner) Probe(ctx context.Context, connection source.Connection, endpoin
 		issue("KERNEL_NOT_CONFIGURED")
 		return result
 	}
-	diagnostics := r.Validator.WithApprovedBinary(ctx, "singbox", func(ctx context.Context, home, executable string) error {
+	diagnostics := r.Validator.WithApprovedBinary(ctx, func(ctx context.Context, home, executable string) error {
 		if endpoint.TCPURL == "" && endpoint.UDPAddress == "" {
 			issue("PROBE_ENDPOINT_NOT_CONFIGURED")
 			return nil
@@ -91,7 +91,7 @@ func runKernelProbe(ctx context.Context, home, executable string, connection sou
 	}
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
-	job, err := kernel.StartIsolated(kernel.Command(run, home, executable, "run", "-c", path), 8)
+	job, err := kernel.StartIsolated(kernel.Command(run, home, executable, "run", "-c", path), 1)
 	if err != nil {
 		return err
 	}

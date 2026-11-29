@@ -13,6 +13,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/adapters/sourceinput"
+	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -28,8 +29,9 @@ type EntryStatus struct {
 }
 
 type EntryRemovalPreview struct {
-	Token        string `json:"token"`
-	MissingNodes int    `json:"missingNodes"`
+	Token        string          `json:"token"`
+	MissingNodes int             `json:"missingNodes"`
+	Dependents   []resources.Ref `json:"dependents"`
 }
 
 type EntryRemovalConfirmation struct {
@@ -40,30 +42,7 @@ type pendingEntryRemoval struct {
 	token   string
 	value   sqlite.SourceEntryImport
 	expires time.Time
-}
-
-func (s *SourceService) GetEntry(ctx context.Context, request EntryRequest) Result[EntryStatus] {
-	if !validUUID(request.EntryID) {
-		return problem[EntryStatus]("INVALID_INPUT", "入口标识无效。")
-	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	input, err := s.savedEntry(ctx, request.EntryID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return problem[EntryStatus]("NOT_FOUND", "找不到入口。")
-	}
-	if err != nil {
-		return problem[EntryStatus]("SOURCE_READ_FAILED", "无法读取入口。")
-	}
-	settings, err := s.workspace.workspace.Settings(ctx)
-	if err != nil {
-		return problem[EntryStatus]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
-	}
-	status := input.Refresh
-	if input.Profile == nil {
-		status.State = "static"
-	}
-	return success(EntryStatus{Revision: strconv.FormatInt(settings.Revision, 10), Refresh: status})
+	manual  bool
 }
 
 func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Result[EntryStatus] {
@@ -114,11 +93,13 @@ func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryReq
 	if !validUUID(request.EntryID) {
 		return problem[EntryRemovalPreview]("INVALID_INPUT", "入口标识无效。")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	entry, err := s.workspace.workspace.SourceEntry(ctx, request.EntryID)
+	return s.previewEntryRemoval(ctx, request.EntryID, "", false)
+}
+
+func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expectedRevision string, manual bool) Result[EntryRemovalPreview] {
+	entry, err := s.workspace.workspace.SourceEntry(ctx, entryID)
 	if err != nil {
 		return problem[EntryRemovalPreview]("NOT_FOUND", "找不到入口。")
 	}
@@ -126,33 +107,61 @@ func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryReq
 	if err != nil {
 		return problem[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
 	}
+	if manual && expectedRevision != strconv.FormatInt(settings.Revision, 10) {
+		return sourceRevisionConflict[EntryRemovalPreview](strconv.FormatInt(settings.Revision, 10))
+	}
 	graph, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, nil)
 	if err != nil {
 		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法计算移除影响。")
+	}
+	roots := []string{entry.ID}
+	for _, node := range result.State.Nodes {
+		if !node.Present {
+			roots = append(roots, node.ID)
+		}
+	}
+	for _, definition := range result.State.Definitions {
+		if !definition.Present {
+			roots = append(roots, definition.ID)
+		}
+	}
+	impact, err := s.workspace.deletionImpact(ctx, roots...)
+	if err != nil {
+		return problem[EntryRemovalPreview]("SOURCE_READ_FAILED", "无法读取入口引用。")
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
 		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法生成移除确认。")
 	}
+	if s.removal != nil {
+		clear(s.removal.value.Graph)
+	}
 	s.removal = &pendingEntryRemoval{
-		token: token.String(), expires: time.Now().Add(5 * time.Minute),
+		token: token.String(), expires: time.Now().Add(5 * time.Minute), manual: manual,
 		value: sqlite.SourceEntryImport{
 			SourceID: entry.SourceID, EntryID: entry.ID, Revision: settings.Revision, Graph: graph, Identity: result.State,
 		},
 	}
-	return success(EntryRemovalPreview{Token: s.removal.token, MissingNodes: result.Removed})
+	return success(EntryRemovalPreview{Token: s.removal.token, MissingNodes: result.Removed, Dependents: impact.Dependents})
 }
 
 func (s *SourceService) RemoveEntry(ctx context.Context, confirmation EntryRemovalConfirmation) Result[ImportedSourceChange] {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.removal == nil || s.removal.token != confirmation.Token || !time.Now().Before(s.removal.expires) {
-		return problem[ImportedSourceChange]("CONFIRMATION_REQUIRED", "请重新预览移除影响。")
-	}
-	value := s.removal.value
-	s.removal = nil
+	return s.confirmEntryRemoval(ctx, confirmation.Token, false)
+}
+
+func (s *SourceService) confirmEntryRemoval(ctx context.Context, token string, manual bool) Result[ImportedSourceChange] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
+	if s.removal == nil || s.removal.token != token || s.removal.manual != manual {
+		return problem[ImportedSourceChange]("CONFIRMATION_REQUIRED", "请重新预览移除影响。")
+	}
+	pending := s.removal
+	s.removal = nil
+	if !time.Now().Before(pending.expires) {
+		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "移除确认已过期，请重新预览。")
+	}
+	value := pending.value
+	defer clear(value.Graph)
 	seq, err := s.workspace.workspace.RemoveSourceEntry(ctx, value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "工作区已更新，请重新预览。")

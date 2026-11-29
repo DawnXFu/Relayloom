@@ -19,6 +19,7 @@ test('a guarded transition needs discard or a successful save', () => {
 
 test('diagnostic labels explain known errors and retain unknown codes', () => {
   equal(diagnosticLabel('SUBSCRIPTION_PORT_CONFLICT'), '订阅端口冲突');
+  equal(diagnosticLabel('KERNEL_BUSY'), '外部检测内核正忙');
   equal(diagnosticLabel('KERNEL_UNAPPROVED'), '内核摘要或版本未放行');
   equal(diagnosticLabel('NEW_DIAGNOSTIC'), 'NEW_DIAGNOSTIC');
 });

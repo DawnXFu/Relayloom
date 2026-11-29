@@ -20,10 +20,6 @@ export function Cancel(request: $models.GroupRequest): $CancellablePromise<$mode
     return $Call.ByName("relayloom/internal/desktop.TasksService.Cancel", request);
 }
 
-export function Get(request: $models.GroupRequest): $CancellablePromise<$models.Result<detection$0.Task>> {
-    return $Call.ByName("relayloom/internal/desktop.TasksService.Get", request);
-}
-
 export function GetDetectionSummary(scope: $models.DetectionScope): $CancellablePromise<$models.Result<detection$1.Summary>> {
     return $Call.ByName("relayloom/internal/desktop.TasksService.GetDetectionSummary", scope);
 }

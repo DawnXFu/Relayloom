@@ -17,6 +17,7 @@ import (
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
+	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -35,6 +36,7 @@ func TestDetectionAutoImportAndRefreshDelta(t *testing.T) {
 	defer w.Close()
 	host := NewWorkspaceService(w)
 	tasks, sources := NewTasksService(host), NewSourceService(host)
+	defer tasks.ServiceShutdown()
 	var serverMu sync.Mutex
 	body := "ss://aes-128-gcm:fixture@127.0.0.1:8021#one\nss://aes-128-gcm:fixture@127.0.0.1:8022#two"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -89,6 +91,7 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 	defer w.Close()
 	host := NewWorkspaceService(w)
 	tasks, sources, configs := NewTasksService(host), NewSourceService(host), NewConfigService(host)
+	defer tasks.ServiceShutdown()
 	created := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{Name: "Manual", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021"}))
 	config := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Test", Scope: []resources.Ref{{Kind: "node", ID: created.NodeID}}, Targets: []resources.Target{{Format: "uri_base64"}},
@@ -113,18 +116,24 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 	task := &(*queue)[0]
 	scope := DetectionScope{Scope: "definition", SubjectID: created.ID}
 	for i, item := range taskStates {
+		var request detectionapp.Request
 		if i > 0 {
-			request := detectionapp.Request{Scope: scope.Scope, SubjectID: scope.SubjectID, RequestID: fmt.Sprint("probe-", i)}
+			request = detectionapp.Request{Scope: scope.Scope, SubjectID: scope.SubjectID, RequestID: fmt.Sprint("probe-", i)}
 			task = requireGenerationResult(t, tasks.StartDetection(ctx, request))
-			if repeated := requireGenerationResult(t, tasks.StartDetection(ctx, request)); repeated.ID != task.ID {
-				t.Fatal("idempotency lost")
+			if repeated := tasks.StartDetection(ctx, request); repeated.Error == nil || repeated.Error.Code != kernel.BusyCode {
+				t.Fatal("duplicate request was accepted during reservation")
 			}
 		}
 		tasks.runner = syntheticProbe(func(context.Context, source.Connection, detection.Endpoint) detection.Result {
 			return detection.Result{TCPState: item.tcp, UDPState: item.udp, Reason: item.reason}
 		})
 		tasks.runNext(ctx)
-		if result := requireGenerationResult(t, tasks.Get(ctx, GroupRequest{ID: task.ID})); result.State != item.final || result.Progress != 1 {
+		if i > 0 {
+			if repeated := requireGenerationResult(t, tasks.StartDetection(ctx, request)); repeated.ID != task.ID {
+				t.Fatal("completed request idempotency lost")
+			}
+		}
+		if result := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID})); result.State != item.final || result.Progress != 1 {
 			t.Fatalf("task did not finish: %v", result)
 		}
 		summary := requireGenerationResult(t, tasks.GetDetectionSummary(ctx, scope))
@@ -170,8 +179,12 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 	if queued := requireGenerationResult(t, tasks.List(ctx, DetectionTaskList{State: "queued"})); len(*queued) != 1 {
 		t.Fatal("changed manual definition was not enqueued")
 	}
-	_ = requireGenerationResult(t, sources.DeleteManualDefinition(ctx, ManualDefinitionRemove{DefinitionID: updated.ID, ExpectedRevision: updated.Revision, Confirm: true}))
-	if result := sources.GetDefinition(ctx, GroupRequest{ID: updated.ID}); result.OK {
+	impact := requireGenerationResult(t, sources.PreviewDeleteManualDefinition(ctx, SourceImpactRequest{ID: updated.ID, ExpectedRevision: updated.Revision}))
+	if len(impact.Dependents) != 1 || impact.Dependents[0].ID != config.ID {
+		t.Fatalf("configuration missing from manual removal impact: %v", impact.Dependents)
+	}
+	_ = requireGenerationResult(t, sources.DeleteManualDefinition(ctx, GroupConfirmation{Token: impact.Token}))
+	if result := sources.getDefinition(ctx, GroupRequest{ID: updated.ID}); result.OK {
 		t.Fatal("deleted connection remains visible")
 	}
 }
@@ -185,6 +198,7 @@ func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 	}
 	host := NewWorkspaceService(w)
 	tasks, sources := NewTasksService(host), NewSourceService(host)
+	defer tasks.ServiceShutdown()
 	created := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{Name: "Restart", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021"}))
 	tasks.taskTimeout = 50 * time.Millisecond
 	tasks.runner = syntheticProbe(func(ctx context.Context, _ source.Connection, _ detection.Endpoint) detection.Result {
@@ -201,7 +215,13 @@ func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 	if err := w.UpdateDetectionTask(ctx, *running, "queued"); err != nil {
 		t.Fatal(err)
 	}
+	if err := tasks.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
 	queued := requireGenerationResult(t, tasks.StartDetection(ctx, detectionapp.Request{Scope: "all", RequestID: "restart-queued"}))
+	if err := tasks.ServiceShutdown(); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -216,9 +236,94 @@ func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 	}
 	defer tasks.ServiceShutdown()
 	for _, id := range []string{running.ID, queued.ID} {
-		task := requireGenerationResult(t, tasks.Get(ctx, GroupRequest{ID: id}))
+		task := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: id}))
 		if task.State != "interrupted" || task.Reason != "TASK_INTERRUPTED" {
 			t.Fatalf("unfinished task restored incorrectly: %v", task)
 		}
+	}
+}
+
+func TestDetectionReservationRejectsBusyAndRunsSerially(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	sources := NewSourceService(host)
+	body := "ss://aes-128-gcm:fixture@127.0.0.1:8021#one\nss://aes-128-gcm:fixture@127.0.0.1:8022#two"
+	preview := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Serial", Kind: "text", Text: body}))
+	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))
+	tasks := NewTasksService(host)
+	defer tasks.ServiceShutdown()
+	request := detectionapp.Request{Scope: "source", SubjectID: imported.SourceID, RequestID: "serial"}
+	mustBeBusy := func(result Result[detectionapp.Task]) {
+		t.Helper()
+		if result.OK || result.Error == nil || result.Error.Code != kernel.BusyCode {
+			t.Fatalf("busy detection returned %+v", result)
+		}
+	}
+	release, ok := kernel.DetectionGate.TryLock()
+	if !ok {
+		t.Fatal("kernel gate unexpectedly occupied")
+	}
+	defer release()
+	mustBeBusy(tasks.StartDetection(ctx, request))
+	mustBeBusy(tasks.RetryEligibleTask(ctx, RetryDetectionRequest{ID: "unused", RequestID: "while-verifying"}))
+	release()
+
+	entered, finish := make(chan uint16, 2), make(chan struct{})
+	tasks.runner = syntheticProbe(func(ctx context.Context, conn source.Connection, _ detection.Endpoint) detection.Result {
+		entered <- conn.Port
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return detection.Result{TCPState: detection.Pass, UDPState: detection.NotTested}
+	})
+	task := requireGenerationResult(t, tasks.StartDetection(ctx, request))
+	mustBeBusy(tasks.StartDetection(ctx, request))
+	done := make(chan struct{})
+	go func() { tasks.runNext(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	waitProbe := func() uint16 {
+		t.Helper()
+		select {
+		case port := <-entered:
+			return port
+		case <-time.After(3 * time.Second):
+			t.Fatal("probe did not start")
+			return 0
+		}
+	}
+	first := waitProbe()
+	if verified := host.VerifyKernel(ctx); verified.OK || verified.Error.Code != kernel.BusyCode {
+		t.Fatal("verification ran during detection")
+	}
+	mustBeBusy(tasks.RetryEligibleTask(ctx, RetryDetectionRequest{ID: task.ID, RequestID: "during-detection"}))
+	preview = requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Busy import", Kind: "text", Text: body}))
+	_ = requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))
+	skipped := requireGenerationResult(t, tasks.List(ctx, DetectionTaskList{State: "failed"}))
+	if len(*skipped) != 1 || (*skipped)[0].Reason != kernel.BusyCode || (*skipped)[0].Progress != 0 {
+		t.Fatalf("automatic import lacked a busy diagnostic: %v", *skipped)
+	}
+	select {
+	case <-entered:
+		t.Fatal("second probe ran before the first finished")
+	default:
+	}
+	finish <- struct{}{}
+	if second := waitProbe(); second == first {
+		t.Fatal("serial probe did not advance to the second definition")
+	}
+	finish <- struct{}{}
+	<-done
+	if kernel.DetectionGate.Busy() {
+		t.Fatal("finished task retained the kernel reservation")
+	}
+	if final := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID})); final.State != "succeeded" || final.Progress != 2 {
+		t.Fatalf("serial task result: %+v", final)
 	}
 }

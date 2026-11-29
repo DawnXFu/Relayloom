@@ -1,13 +1,17 @@
 package desktop
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -19,7 +23,7 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 			names = append(names, method.Name)
 		}
 	}
-	expected := []string{"Backup", "GetCapabilities", "GetSettings", "GetStatus", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings", "VerifyKernel"}
+	expected := []string{"Backup", "GetSettings", "PickKernelFile", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings", "VerifyKernel"}
 	if !slices.Equal(names, expected) {
 		t.Fatalf("unexpected exported service methods %v", names)
 	}
@@ -70,6 +74,23 @@ func TestWorkspaceSettingsRestoreConfirmation(t *testing.T) {
 		t.Fatalf("stale restore confirmation was not rejected: %+v", result)
 	}
 	token = preview()
+	var verification sync.WaitGroup
+	start := make(chan struct{})
+	for range 4 {
+		verification.Go(func() {
+			<-start
+			for range 5 {
+				result := service.VerifyKernel(ctx)
+				if result.OK && result.Data.State == "KERNEL_NOT_CONFIGURED" ||
+					result.Error != nil && result.Error.Code == kernel.BusyCode {
+					continue
+				}
+				t.Errorf("verification during restore returned %+v", result)
+			}
+		})
+	}
+	defer verification.Wait()
+	close(start)
 	if result := service.RestoreConfirm(ctx, RestoreConfirmation{token}); !result.OK || result.Data.ChangeSeq != "2" {
 		t.Fatalf("restore did not apply: %+v", result.Error)
 	}
@@ -106,5 +127,51 @@ func TestFileHandleUsesSelectedSnapshotOnce(t *testing.T) {
 	handles.entries["expired"] = fileHandle{purpose: "source", expires: time.Now().Add(-time.Second)}
 	if _, err := handles.Consume("expired", "source"); err == nil {
 		t.Fatal("expired file selection accepted")
+	}
+}
+
+func TestKernelFileSelectionKeepClearAndCannotReplay(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	host := NewWorkspaceService(workspace)
+	current := requireGenerationResult(t, host.GetSettings(ctx))
+	path := filepath.Join(t.TempDir(), "synthetic.exe")
+	if err := os.WriteFile(path, []byte("synthetic fixture not executed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := host.addKernelSelection(path)
+	if err != nil || !validUUID(handle) || strings.Contains(handle, "synthetic") {
+		t.Fatalf("selection is not opaque: %q %v", handle, err)
+	}
+	update := func(kernel KernelUpdate) Result[WorkspaceSettings] {
+		return host.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: current.RefreshMinutes, ExpectedRevision: current.Revision, SingBox: &kernel})
+	}
+	approval := KernelApproval{SHA256: strings.Repeat("a", 64), Version: "1.2.3"}
+	current = requireGenerationResult(t, update(KernelUpdate{FileHandle: handle, Approvals: []KernelApproval{approval}}))
+	if current.SingBox.Filename != "synthetic.exe" || current.SingBox.State != "configured" {
+		t.Fatal("selected file was not saved")
+	}
+	if raw, err := json.Marshal(current); err != nil || strings.Contains(string(raw), "path") || strings.Contains(string(raw), "mihomo") {
+		t.Fatalf("unexpected settings wire data: %s %v", raw, err)
+	}
+	if replay := update(KernelUpdate{FileHandle: handle}); replay.OK || replay.Error.Code != "INVALID_INPUT" {
+		t.Fatal("selection handle was replayed")
+	}
+	approval.Version = "1.2.4"
+	current = requireGenerationResult(t, update(KernelUpdate{KeepPath: true, Approvals: []KernelApproval{approval}}))
+	if current.SingBox.Filename != "synthetic.exe" || !slices.Equal(current.SingBox.Approvals, []KernelApproval{approval}) {
+		t.Fatal("approval edit discarded the saved file")
+	}
+	host.kernelFiles.entries["expired"] = fileHandle{path: path, purpose: kernelFilePurpose, expires: time.Now().Add(-time.Second)}
+	if expired := update(KernelUpdate{FileHandle: "expired"}); expired.OK {
+		t.Fatal("expired selection was accepted")
+	}
+	current = requireGenerationResult(t, update(KernelUpdate{}))
+	if current.SingBox.Filename != "" || current.SingBox.State != "KERNEL_NOT_CONFIGURED" || len(current.SingBox.Approvals) != 0 {
+		t.Fatal("clearing kernel configuration retained settings")
 	}
 }

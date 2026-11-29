@@ -43,7 +43,7 @@ func TestGroupLifecyclePreservesIncomingReference(t *testing.T) {
 	if result := service.DeleteGroup(ctx, GroupConfirmation{Token: impact.Data.Token}); !result.OK {
 		t.Fatalf("delete: %+v", result.Error)
 	}
-	view := service.GetGroup(ctx, GroupRequest{ID: parent.Data.ID})
+	view := service.getGroup(ctx, GroupRequest{ID: parent.Data.ID})
 	if !view.OK || len(view.Data.Missing) != 1 || view.Data.Missing[0] != member || view.Data.Group.Members[0] != member {
 		t.Fatal("incoming reference was removed when its destination was deleted")
 	}

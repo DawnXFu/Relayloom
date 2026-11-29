@@ -14,7 +14,7 @@ const MaxArtifactBytes = 64 << 20
 
 // DependencyHash covers the effective compilation inputs, omitting display and
 // lifecycle fields that do not influence emitted bytes or preflight.
-func DependencyHash(full FullSnapshot, config resources.Configuration, issues []Diagnostic, validationPolicy string) (string, error) {
+func DependencyHash(full FullSnapshot, config resources.Configuration, issues []Diagnostic) (string, error) {
 	var preferences []resources.ConnectionPreference
 	for _, p := range config.ConnectionPreferences {
 		if p.TargetID == full.Target.ID {
@@ -50,8 +50,7 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		Target      FullSnapshot
 		Preferences []resources.ConnectionPreference
 		Diagnostics []Diagnostic
-		Policy      string
-	}{1, full, preferences, issues, validationPolicy})
+	}{2, full, preferences, issues})
 	if err != nil {
 		return "", err
 	}

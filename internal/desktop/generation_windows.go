@@ -13,8 +13,8 @@ import (
 	"relayloom/internal/domain/source"
 )
 
-// PreflightTarget returns only diagnostic codes and selection identities.
-func (s *ConfigService) PreflightTarget(ctx context.Context, request GroupRequest) Result[TargetPreflight] {
+// preflightTarget returns only diagnostic codes and selection identities.
+func (s *ConfigService) preflightTarget(ctx context.Context, request GroupRequest) Result[TargetPreflight] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	configs, err := s.workspace.workspace.Configurations(ctx)
@@ -98,12 +98,17 @@ func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Confi
 			issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: target.ID, Field: "scope"})
 		}
 	}
+	for _, preference := range config.ConnectionPreferences {
+		if preference.TargetID == target.ID && graph.Identities[preference.DefinitionID].Missing {
+			issues = append(issues, generation.Diagnostic{Code: "MISSING_REFERENCE", SubjectID: preference.DefinitionID, TargetID: target.ID, Field: "connectionPreferences"})
+		}
+	}
 	snapshot, selectionIssues := generation.Resolve(config, target, scope, nodes, previous, compatible)
 	return snapshot, append(selectionIssues, issues...), nil
 }
 
 // compileTarget resolves and renders the workspace snapshot. Preflight uses it
-// without launching a kernel. The generation worker owns validation and publication.
+// for preflight and tests. The generation worker also applies a size limit before publication.
 func (s *ConfigService) compileTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []byte, []generation.Diagnostic, error) {
 	full, issues, err := s.resolveTarget(ctx, config, target, previous)
 	if err != nil || len(issues) > 0 {

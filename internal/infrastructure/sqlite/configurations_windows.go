@@ -164,51 +164,5 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 }
 
 func (w *Workspace) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
-	var seq int64
-	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
-			return err
-		}
-		var groups bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_group')`).Scan(&groups); err != nil {
-			return err
-		}
-		if groups {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM proxy_group WHERE id IN (SELECT id FROM object_identity WHERE owner_id=? AND kind='proxy_group')`, id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM configuration WHERE id=?`, id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=? OR owner_id=?`, id, id); err != nil {
-			return err
-		}
-		if err := removeRevokedGeneration(ctx, tx); err != nil {
-			return err
-		}
-		return removeRevokedSubscriptions(ctx, tx)
-	})
-	return strconv.FormatInt(seq, 10), err
-}
-
-func (w *Workspace) ConfigurationDependents(ctx context.Context, id string) ([]string, error) {
-	ids := []string{}
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='configuration_reference' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return ids, err
-	}
-	rows, err := w.db.QueryContext(ctx, `SELECT config_id FROM configuration_reference WHERE ref_id=? ORDER BY config_id`, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var configID string
-		if err := rows.Scan(&configID); err != nil {
-			return nil, err
-		}
-		ids = append(ids, configID)
-	}
-	return ids, rows.Err()
+	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "configuration")
 }

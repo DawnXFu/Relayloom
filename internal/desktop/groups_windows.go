@@ -136,7 +136,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 	return success(GroupCandidates{Items: items})
 }
 
-func (s *ResourcesService) GetGroup(ctx context.Context, request GroupRequest) Result[GroupView] {
+func (s *ResourcesService) getGroup(ctx context.Context, request GroupRequest) Result[GroupView] {
 	if !validUUID(request.ID) {
 		return problem[GroupView]("INVALID_INPUT", "代理组标识无效。")
 	}
@@ -256,7 +256,7 @@ func (s *ResourcesService) previewGroup(ctx context.Context, request GroupEdit, 
 			return problem[GroupImpact](issue.Code, "代理组的引用当前无法公共化。")
 		}
 	}
-	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, group.ID)
+	dependents, err := s.workspace.deletionImpact(ctx, group.ID)
 	if err != nil {
 		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
 	}
@@ -270,7 +270,7 @@ func (s *ResourcesService) previewGroup(ctx context.Context, request GroupEdit, 
 	}
 	token := hex.EncodeToString(random[:])
 	s.pending = &groupConfirmation{group: group, action: action, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: token, Dependents: append(graph.GroupDependents(group.ID), dependents...)})
+	return success(GroupImpact{Token: token, Dependents: dependencyIDs(dependents.Dependents)})
 }
 
 func (s *ResourcesService) DeleteGroup(ctx context.Context, confirm GroupConfirmation) Result[string] {

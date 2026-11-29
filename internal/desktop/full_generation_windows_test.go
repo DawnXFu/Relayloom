@@ -149,7 +149,7 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 				},
 			}}))
 			target := cfg.Targets[0]
-			check := requireGenerationResult(t, configs.PreflightTarget(ctx, GroupRequest{ID: target.ID}))
+			check := requireGenerationResult(t, configs.preflightTarget(ctx, GroupRequest{ID: target.ID}))
 			if len(check.Selections) != 4 || len(check.Diagnostics) != 0 {
 				t.Fatalf("preflight failed: %v", check)
 			}

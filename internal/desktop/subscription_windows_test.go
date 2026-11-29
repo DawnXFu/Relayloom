@@ -29,7 +29,6 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
 	defer func() { configs.ServiceShutdown(); workspace.Close() }()
-	configs.validator = fixtureValidator{policy: "allowed"}
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Delivery", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	route := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Final", Classifications: []resources.Classification{{Name: "Final", Final: true}}}))
@@ -78,7 +77,6 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 	workspace = reopened
 	host = NewWorkspaceService(workspace)
 	configs = NewConfigService(host)
-	configs.validator = fixtureValidator{policy: "allowed"}
 	if bound := requireGenerationResult(t, configs.RebindSubscriptionServer(ctx)); bound.Port != port || bound.State != "enabled" {
 		t.Fatal("settings did not survive reopen")
 	}
@@ -204,6 +202,29 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 	request(http.MethodHead, subscriptionAddress, old, 200, "")
 	request(http.MethodGet, "localhost:47891", old, 404, "")
 	request(http.MethodPost, subscriptionAddress, old, 405, "")
+	unknown := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	if unknown == old {
+		t.Fatal("random token matched the synthetic unknown token")
+	}
+	request(http.MethodPost, subscriptionAddress, unknown, 405, "")
+	request(http.MethodPost, "localhost:47891", old, 404, "")
+
+	// A host with no workspace cannot read a token index or decrypt an artifact.
+	for _, tc := range []struct {
+		path   string
+		status int
+	}{
+		{"/s/" + old, 405}, {"/s/" + unknown, 405}, {"/other/" + old, 404},
+	} {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		req.Host = subscriptionAddress
+		(&ConfigService{}).serveSubscription(recorder, req, subscriptionAddress)
+		if recorder.Code != tc.status || tc.status == 405 && recorder.Header().Get("Allow") != "GET, HEAD" ||
+			recorder.Header().Get("Cache-Control") != "no-store" || recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("early dispatch returned %d, headers %v", recorder.Code, recorder.Header())
+		}
+	}
 	setEnabled(false)
 	request(http.MethodGet, subscriptionAddress, old, 404, "")
 	setEnabled(true)

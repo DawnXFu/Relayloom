@@ -106,25 +106,5 @@ func saveDNSIdentity(ctx context.Context, tx *sql.Tx, owner, id, kind string) er
 }
 
 func (w *Workspace) DeleteDNSPolicy(ctx context.Context, id string, expectedSeq int64) (string, error) {
-	var seq int64
-	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
-			return err
-		}
-		var rules bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='rule_resource')`).Scan(&rules); err != nil {
-			return err
-		}
-		if rules {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM rule_resource WHERE id IN (SELECT id FROM object_identity WHERE owner_id=? AND kind='rule_set')`, id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM dns_policy WHERE id=?`, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=? OR owner_id=?`, id, id)
-		return err
-	})
-	return strconv.FormatInt(seq, 10), err
+	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "dns_policy")
 }

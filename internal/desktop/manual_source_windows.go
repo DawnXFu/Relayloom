@@ -22,12 +22,6 @@ type ManualDefinitionDraft struct {
 	ExpectedRevision string `json:"expectedRevision,omitempty"`
 }
 
-type ManualDefinitionRemove struct {
-	DefinitionID     string `json:"definitionId"`
-	ExpectedRevision string `json:"expectedRevision"`
-	Confirm          bool   `json:"confirm"`
-}
-
 type DefinitionSummary struct {
 	ID        string `json:"id"`
 	NodeID    string `json:"nodeId"`
@@ -154,39 +148,34 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 	return success(definitionSummary(graph.Links[0], owner, input, revision))
 }
 
-func (s *SourceService) DeleteManualDefinition(ctx context.Context, request ManualDefinitionRemove) Result[bool] {
-	if !request.Confirm {
-		return problem[bool]("CONFIRMATION_REQUIRED", "删除可能使配置中已有引用失效，请确认。")
-	}
-	if !validUUID(request.DefinitionID) {
-		return problem[bool]("INVALID_INPUT", "连接标识无效。")
+func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, request SourceImpactRequest) Result[EntryRemovalPreview] {
+	if !validUUID(request.ID) {
+		return problem[EntryRemovalPreview]("INVALID_INPUT", "连接标识无效。")
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	owner, graph, _, err := s.manualGraph(ctx, request.DefinitionID)
+	dependencies, err := s.workspace.workspace.DependencyGraph(ctx)
 	if err != nil {
-		return problem[bool]("NOT_FOUND", "找不到自建连接。")
+		return problem[EntryRemovalPreview]("SOURCE_READ_FAILED", "无法读取自建连接。")
 	}
-	w := s.workspace.workspace
-	settings, err := w.Settings(ctx)
-	if err != nil || strconv.FormatInt(settings.Revision, 10) != request.ExpectedRevision {
-		return problem[bool]("REVISION_CONFLICT", "工作区已更新，请重新读取。")
+	definition := dependencies.Identities[request.ID]
+	owner := dependencies.Identities[definition.Owner].Owner
+	graph, err := s.readGraph(ctx, owner)
+	if err == nil && definition.Kind == "connection_definition" && !definition.Missing {
+		for _, link := range graph.Links {
+			if link.DefinitionID != request.ID {
+				continue
+			}
+			if input, err := s.savedEntry(ctx, link.EntryID); err == nil && input.Manual {
+				return s.previewEntryRemoval(ctx, link.EntryID, request.ExpectedRevision, true)
+			}
+		}
 	}
-	entry := graph.Links[0].EntryID
-	graph.State.Definitions[0].Present = false
-	graph.State.Nodes[0].Present = false
-	graph.Links = nil
-	serialized, err := json.Marshal(graph)
-	defer clear(serialized)
-	if err != nil {
-		return problem[bool]("INTERNAL_ERROR", "无法保存删除状态。")
-	}
-	seq, err := w.RemoveSourceEntry(ctx, sqlite.SourceEntryImport{SourceID: owner, EntryID: entry, Revision: settings.Revision, Graph: serialized, Identity: graph.State})
-	if err != nil {
-		return problem[bool]("SOURCE_SAVE_FAILED", "无法删除自建连接。")
-	}
-	emitSourceDefinition(owner, strconv.FormatInt(seq, 10))
-	return success(true)
+	return problem[EntryRemovalPreview]("NOT_FOUND", "找不到自建连接。")
+}
+
+func (s *SourceService) DeleteManualDefinition(ctx context.Context, confirmation GroupConfirmation) Result[ImportedSourceChange] {
+	return s.confirmEntryRemoval(ctx, confirmation.Token, true)
 }
 
 func (s *SourceService) manualGraph(ctx context.Context, id string) (string, source.Reconciliation, storedSourceInput, error) {
@@ -278,7 +267,7 @@ func (s *SourceService) GetNode(ctx context.Context, request GroupRequest) Resul
 	return problem[SourceNodeSummary]("NOT_FOUND", "找不到逻辑节点。")
 }
 
-func (s *SourceService) GetDefinition(ctx context.Context, request GroupRequest) Result[DefinitionSummary] {
+func (s *SourceService) getDefinition(ctx context.Context, request GroupRequest) Result[DefinitionSummary] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)

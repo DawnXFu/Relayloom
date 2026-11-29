@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/infrastructure/kernel"
 )
 
 type DiagnosticQuery struct {
@@ -40,20 +41,6 @@ func (s *DiagnosticsService) List(ctx context.Context, query DiagnosticQuery) Re
 	return success(rows)
 }
 
-func (s *DiagnosticsService) Get(ctx context.Context, request GroupRequest) Result[Diagnostic] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	rows, err := s.read(ctx, DiagnosticQuery{})
-	if err == nil {
-		for _, row := range rows {
-			if row.ID == request.ID {
-				return success(row)
-			}
-		}
-	}
-	return problem[Diagnostic]("NOT_FOUND", "找不到诊断。")
-}
-
 func (s *DiagnosticsService) GetImpact(ctx context.Context, request GroupRequest) Result[DiagnosticImpact] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -68,9 +55,15 @@ func (s *DiagnosticsService) GetImpact(ctx context.Context, request GroupRequest
 	if err != nil {
 		return problem[DiagnosticImpact]("DIAGNOSTICS_READ_FAILED", "无法读取受影响的配置。")
 	}
-	graph, err := w.GroupGraph(ctx)
-	if err != nil {
-		return problem[DiagnosticImpact]("DIAGNOSTICS_READ_FAILED", "无法读取受影响的配置。")
+	affected := make(map[string]bool)
+	if diagnostic.TargetID == "" && diagnostic.Subject != "workspace" {
+		graph, err := w.DependencyGraph(ctx)
+		if err != nil {
+			return problem[DiagnosticImpact]("DIAGNOSTICS_READ_FAILED", "无法读取受影响的配置。")
+		}
+		for _, ref := range graph.Dependents(diagnostic.Subject) {
+			affected[ref.ID] = true
+		}
 	}
 	out := DiagnosticImpact{ConfigurationIDs: []string{}, TargetIDs: []string{}}
 	for _, cfg := range configs {
@@ -81,9 +74,7 @@ func (s *DiagnosticsService) GetImpact(ctx context.Context, request GroupRequest
 			}
 			continue
 		}
-		scope := graph.ConfigurationScope(cfg)
-		if diagnostic.Subject == "workspace" || diagnostic.Subject == cfg.ID || diagnostic.Subject == cfg.RoutingPolicyID || diagnostic.Subject == cfg.DNSPolicyID ||
-			slices.Contains(scope.Sources, diagnostic.Subject) || slices.Contains(scope.Nodes, diagnostic.Subject) || slices.Contains(scope.Groups, diagnostic.Subject) {
+		if diagnostic.Subject == "workspace" || diagnostic.Subject == cfg.ID || affected[cfg.ID] {
 			out.ConfigurationIDs = append(out.ConfigurationIDs, cfg.ID)
 			for _, target := range cfg.Targets {
 				out.TargetIDs = append(out.TargetIDs, target.ID)
@@ -127,6 +118,25 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 	rules, err := w.RuleGraph(ctx)
 	if err != nil {
 		return nil, err
+	}
+	dependencies, err := w.DependencyGraph(ctx)
+	if err != nil {
+		return nil, err
+	}
+	missingIDs := make(map[string]bool)
+	for _, edge := range dependencies.References {
+		if dependencies.Identities[edge.Target].Missing {
+			missingIDs[edge.Target] = true
+		}
+	}
+	missing := make([]string, 0, len(missingIDs))
+	for id := range missingIDs {
+		missing = append(missing, id)
+	}
+	for _, dependent := range dependencies.Dependents(missing...) {
+		if dependent.Kind == "rule_set" || dependent.Kind == "configuration" {
+			add("MISSING_REFERENCE", "error", dependent.ID, "", "references", "")
+		}
 	}
 	for _, cfg := range configs {
 		scope := groups.ConfigurationScope(cfg)
@@ -193,7 +203,9 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 			expanded := rules.Expand(match.RuleSetID)
 			if expanded.Limited {
 				add(resources.ExpansionLimit, "error", policy.ID, "", "dnsMatches", "")
-			} else if len(expanded.Missing) > 0 || !expanded.DNSApplicable {
+			} else if len(expanded.Missing) > 0 {
+				add("MISSING_REFERENCE", "error", policy.ID, "", "dnsMatches", "")
+			} else if !expanded.DNSApplicable {
 				add("INVALID_RULE_SCOPE", "error", policy.ID, "", "dnsMatches", "")
 			}
 		}
@@ -236,6 +248,8 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 
 func diagnosticMessage(code string) (string, string) {
 	switch code {
+	case kernel.BusyCode:
+		return kernel.BusyMessage, "此次检测已跳过，可稍后重试。"
 	case "KERNEL_NOT_CONFIGURED":
 		return "尚未配置本机内核。", "无法执行内核校验或检测。"
 	case "KERNEL_UNAPPROVED":

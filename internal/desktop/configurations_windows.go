@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 )
 
@@ -20,6 +19,7 @@ type ConfigImpact struct {
 	Token           string   `json:"token"`
 	RemovedTargets  []string `json:"removedTargets"`
 	MissingBindings []string `json:"missingBindings"`
+	Dependents      []string `json:"dependents,omitempty"`
 }
 
 type pendingConfig struct {
@@ -39,7 +39,6 @@ type ConfigService struct {
 	pending            *pendingConfig
 	stopGeneration     context.CancelFunc
 	generationStopped  chan struct{}
-	validator          generation.TargetValidator
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
@@ -65,7 +64,7 @@ func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configurati
 	return success(items)
 }
 
-func (s *ConfigService) Get(ctx context.Context, request GroupRequest) Result[resources.Configuration] {
+func (s *ConfigService) getConfiguration(ctx context.Context, request GroupRequest) Result[resources.Configuration] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ID)
@@ -108,16 +107,47 @@ func (s *ConfigService) ListBindingCandidates(ctx context.Context, request Group
 	if !scope.OK {
 		return problem[[]resources.Ref](scope.Error.Code, "无法读取可用出口。")
 	}
+	return success(bindingCandidates(*scope.Data))
+}
+
+type ScopePreviewRequest struct {
+	ConfigID string          `json:"configId"`
+	Scope    []resources.Ref `json:"scope"`
+}
+
+func (s *ConfigService) PreviewBindingCandidates(ctx context.Context, request ScopePreviewRequest) Result[[]resources.Ref] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	config, err := s.configuration(ctx, request.ConfigID)
+	if err != nil || config == nil {
+		return problem[[]resources.Ref]("NOT_FOUND", "找不到配置。")
+	}
+	graph, err := s.workspace.workspace.GroupGraph(ctx)
+	if err != nil {
+		return problem[[]resources.Ref]("RESOURCE_READ_FAILED", "无法读取可用出口。")
+	}
+	if code := graph.ValidateScope(config.ID, request.Scope, config.Scope); code != "" {
+		return problem[[]resources.Ref](code, "请检查草稿中的范围引用。")
+	}
+	config.Scope = request.Scope
+	scope := graph.ConfigurationScope(*config)
+	if scope.Limited {
+		return problem[[]resources.Ref](resources.ExpansionLimit, "代理资源展开超出工作量上限。")
+	}
+	return success(bindingCandidates(scope))
+}
+
+func bindingCandidates(scope resources.Scope) []resources.Ref {
 	items := []resources.Ref{{Kind: "builtin", ID: "DIRECT"}, {Kind: "builtin", ID: "REJECT"}}
-	for _, id := range scope.Data.Nodes {
+	for _, id := range scope.Nodes {
 		items = append(items, resources.Ref{Kind: "node", ID: id})
 	}
-	for _, id := range scope.Data.Groups {
-		if !slices.Contains(scope.Data.Empty, resources.Ref{Kind: "group", ID: id}) {
+	for _, id := range scope.Groups {
+		if !slices.Contains(scope.Empty, resources.Ref{Kind: "group", ID: id}) {
 			items = append(items, resources.Ref{Kind: "group", ID: id})
 		}
 	}
-	return success(items)
+	return items
 }
 
 func (s *ConfigService) Create(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {
@@ -245,9 +275,15 @@ func (s *ConfigService) PreviewDelete(ctx context.Context, request RuleImpactReq
 	if old.Revision != request.ExpectedRevision {
 		return problem[ConfigImpact]("REVISION_CONFLICT", "配置已更新。")
 	}
-	impact := ConfigImpact{RemovedTargets: make([]string, 0), MissingBindings: []string{}}
-	for _, target := range old.Targets {
-		impact.RemovedTargets = append(impact.RemovedTargets, target.ID)
+	deletion, err := s.workspace.deletionImpact(ctx, old.ID)
+	if err != nil {
+		return problem[ConfigImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+	}
+	impact := ConfigImpact{Dependents: dependencyIDs(deletion.Dependents), RemovedTargets: []string{}, MissingBindings: []string{}}
+	for _, item := range deletion.Owned {
+		if item.Kind == "target" {
+			impact.RemovedTargets = append(impact.RemovedTargets, item.ID)
+		}
 	}
 	return s.prepare(ctx, ConfigDraft{Definition: *old, ExpectedRevision: old.Revision}, impact, true)
 }

@@ -125,65 +125,58 @@ type Scope struct {
 
 func (g GroupGraph) Expand(members []Ref) Scope {
 	var result Scope
-	seen := make(map[Ref]bool)
+	usable := make(map[Ref]bool)
 	var budget ExpansionBudget
-	var visit func(Ref) bool
-	visit = func(ref Ref) bool {
+	var visit func(Ref) (bool, bool)
+	visit = func(ref Ref) (available, withinBudget bool) {
 		if !budget.Take(1) {
-			return false
+			return false, false
 		}
-		if seen[ref] || ref.Kind == "builtin" {
-			return true
+		if ref.Kind == "builtin" {
+			return ref.ID == "DIRECT" || ref.ID == "REJECT", true
 		}
-		seen[ref] = true
+		if available, seen := usable[ref]; seen {
+			return available, true
+		}
+		usable[ref] = false
 		identity, exists := g.Identities[ref.ID]
 		if !exists || identity.Missing {
 			result.Missing = append(result.Missing, ref)
-			return true
+			return false, true
 		}
 		switch ref.Kind {
 		case "node":
 			result.Nodes = append(result.Nodes, ref.ID)
+			available = true
 		case "source":
 			result.Sources = append(result.Sources, ref.ID)
-			nodes := g.SourceNodes[ref.ID]
-			if len(nodes) == 0 {
-				result.Empty = append(result.Empty, ref)
-			}
-			for _, id := range nodes {
-				if !visit(Ref{Kind: "node", ID: id}) {
-					return false
+			for _, id := range g.SourceNodes[ref.ID] {
+				found, withinBudget := visit(Ref{Kind: "node", ID: id})
+				if !withinBudget {
+					return false, false
 				}
+				available = available || found
 			}
 		case "group":
 			result.Groups = append(result.Groups, ref.ID)
-			group := g.Groups[ref.ID]
-			if len(group.Members) == 0 {
-				result.Empty = append(result.Empty, ref)
-			}
-			for _, member := range group.Members {
-				if !visit(member) {
-					return false
+			for _, member := range g.Groups[ref.ID].Members {
+				found, withinBudget := visit(member)
+				if !withinBudget {
+					return false, false
 				}
+				available = available || found
 			}
 		}
-		return true
+		if !available && (ref.Kind == "source" || ref.Kind == "group") {
+			result.Empty = append(result.Empty, ref)
+		}
+		usable[ref] = available
+		return available, true
 	}
 	for _, member := range members {
-		if !visit(member) {
+		if _, withinBudget := visit(member); !withinBudget {
 			return Scope{Limited: true}
 		}
 	}
-	return result
-}
-
-func (g GroupGraph) GroupDependents(id string) []string {
-	var result []string
-	for key, group := range g.Groups {
-		if slices.Contains(group.Members, Ref{Kind: "group", ID: id}) {
-			result = append(result, key)
-		}
-	}
-	slices.Sort(result)
 	return result
 }

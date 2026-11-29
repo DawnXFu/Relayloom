@@ -37,10 +37,6 @@ export function DeleteRule(confirmation: $models.GroupConfirmation): $Cancellabl
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.DeleteRule", confirmation);
 }
 
-export function GetGroup(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.GroupView>> {
-    return $Call.ByName("relayloom/internal/desktop.ResourcesService.GetGroup", request);
-}
-
 export function GetGroupCandidates(request: $models.GroupCandidateRequest): $CancellablePromise<$models.Result<$models.GroupCandidates>> {
     return $Call.ByName("relayloom/internal/desktop.ResourcesService.GetGroupCandidates", request);
 }

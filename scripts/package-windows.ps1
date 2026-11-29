@@ -183,12 +183,13 @@ Microsoft Edge WebView2 Runtime and stores its workspace under
 %LOCALAPPDATA%\Relayloom-v2. Closing the window keeps it running in the tray.
 Use Settings or the tray's Quit command to stop the local subscription listener.
 
-This candidate contains the app and notices. Its default kernel allowlist is
-empty. After a kernel version has passed the project security review, obtain
-it yourself from the official Mihomo or sing-box release channel. In Settings,
-enter the local .exe path and the specifically approved SHA-256/version pair,
-then verify it. Missing or unapproved kernels are shown in diagnostics. No
-kernel or runtime installer is downloaded or supplied by the package builder.
+This candidate contains the app and notices. Configuration generation works
+with no external kernel. Active connectivity detection can use one optional
+user-supplied sing-box executable. The default allowlist is empty. After a
+version passes the project security review, obtain it from the official
+sing-box release channel. In Settings, open the native .exe picker and add
+the approved SHA-256 and version, then verify the kernel. The package builder
+does not download or supply a kernel or runtime installer.
 
 SHA256SUMS.txt lists the hashes of the other three portable files. This build
 is intended for G4 review. Windows installation and client traffic acceptance

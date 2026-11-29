@@ -26,10 +26,6 @@ export interface ArtifactStatus {
     "appliedEpoch": string;
 }
 
-export interface Capabilities {
-    "workspaceBackup": boolean;
-}
-
 export interface ChangeEvent {
     "type": string;
     "seq": string;
@@ -49,6 +45,7 @@ export interface ConfigImpact {
     "token": string;
     "removedTargets": string[] | null;
     "missingBindings": string[] | null;
+    "dependents"?: string[] | null;
 }
 
 export interface DNSDraft {
@@ -115,6 +112,7 @@ export interface EntryRemovalConfirmation {
 export interface EntryRemovalPreview {
     "token": string;
     "missingNodes": number;
+    "dependents": resources$0.Ref[] | null;
 }
 
 export interface EntryRequest {
@@ -190,12 +188,6 @@ export interface GroupRequest {
     "id": string;
 }
 
-export interface GroupView {
-    "group": resources$0.Group;
-    "missing": resources$0.Ref[] | null;
-    "empty": resources$0.Ref[] | null;
-}
-
 export interface ImportConfirmation {
     "token": string;
 }
@@ -236,12 +228,9 @@ export interface KernelStatus {
 }
 
 export interface KernelUpdate {
-    "path": string;
+    "fileHandle"?: string;
+    "keepPath"?: boolean;
     "approvals": KernelApproval[] | null;
-}
-
-export interface KernelVerificationRequest {
-    "format": string;
 }
 
 export interface ManualDefinitionDraft {
@@ -249,12 +238,6 @@ export interface ManualDefinitionDraft {
     "uri": string;
     "definitionId"?: string;
     "expectedRevision"?: string;
-}
-
-export interface ManualDefinitionRemove {
-    "definitionId": string;
-    "expectedRevision": string;
-    "confirm": boolean;
 }
 
 export interface PageRequest {
@@ -388,14 +371,26 @@ export interface RuleSetDraft {
     "expectedRevision"?: string;
 }
 
+export interface ScopePreviewRequest {
+    "configId": string;
+    "scope": resources$0.Ref[] | null;
+}
+
 export interface SettingsUpdate {
     "refreshMinutes": number;
     "subscriptionPort"?: number | null;
     "expectedRevision": string;
-    "mihomo"?: KernelUpdate | null;
     "singBox"?: KernelUpdate | null;
     "detectionEndpoints"?: detection$0.Endpoint[] | null;
     "defaultDetectionEndpointId"?: string | null;
+}
+
+export interface SourceDeleteImpact {
+    "token": string;
+    "entryCount": number;
+    "nodeCount": number;
+    "groupIds": string[] | null;
+    "configurationIds": string[] | null;
 }
 
 export interface SourceEntrySummary {
@@ -403,6 +398,11 @@ export interface SourceEntrySummary {
     "kind": string;
     "manual": boolean;
     "status": EntryStatus;
+}
+
+export interface SourceImpactRequest {
+    "id": string;
+    "expectedRevision": string;
 }
 
 export interface SourceNodeSummary {
@@ -426,11 +426,18 @@ export interface SourceRequest {
 }
 
 export interface SourceSummary {
+    "revision": string;
     "id": string;
     "name": string;
     "entryId": string;
     "kind": string;
     "importedAt": string;
+}
+
+export interface SourceUpdate {
+    "id": string;
+    "name": string;
+    "expectedRevision": string;
 }
 
 export interface SubscriptionChange {
@@ -444,22 +451,10 @@ export interface SubscriptionStatus {
     "diagnostic"?: Diagnostic | null;
 }
 
-export interface TargetPreflight {
-    "diagnostics": generation$0.Diagnostic[] | null;
-    "selections": TargetSelection[] | null;
-}
-
-export interface TargetSelection {
-    "nodeId": string;
-    "definitionId": string;
-    "reason": string;
-}
-
 export interface WorkspaceSettings {
     "refreshMinutes": number;
     "subscriptionPort": number;
     "revision": string;
-    "mihomo": KernelStatus;
     "singBox": KernelStatus;
     "detectionEndpoints": detection$0.Endpoint[] | null;
     "defaultDetectionEndpointId": string;

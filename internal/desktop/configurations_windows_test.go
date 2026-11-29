@@ -83,3 +83,50 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 		t.Fatal("readded target reused identity")
 	}
 }
+
+func TestBindingPreviewUsesUnsavedScopeAndPrivateGroups(t *testing.T) {
+	ctx := t.Context()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	configs, sources, groups := NewConfigService(host), NewSourceService(host), NewResourcesService(host)
+	manual := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
+		Name: "New node", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8000",
+	}))
+	route := requireGenerationResult(t, NewPoliciesService(host).CreateRouting(ctx, RoutingDraft{
+		Name: "Route", Classifications: []resources.Classification{{Name: "Final", Final: true}},
+	}))
+	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{Name: "Unsaved scope", RoutingPolicyID: route.ID}}))
+	node := resources.Ref{Kind: "node", ID: manual.NodeID}
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	private := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Private", Owner: cfg.ID, Mode: "select", Members: []resources.Ref{direct}}))
+	empty := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Empty", Mode: "select"}))
+	outer := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Nested empty", Mode: "select", Members: []resources.Ref{{Kind: "group", ID: empty.ID}}}))
+	before := requireGenerationResult(t, configs.ListBindingCandidates(ctx, GroupRequest{ID: cfg.ID}))
+	if slices.Contains(*before, node) {
+		t.Fatal("saved candidates already included an out-of-scope node")
+	}
+	cfg.Scope = []resources.Ref{{Kind: "source", ID: manual.SourceID}, {Kind: "group", ID: outer.ID}}
+	want := append(slices.Clone(*before), node)
+	preview := requireGenerationResult(t, configs.PreviewBindingCandidates(ctx, ScopePreviewRequest{ConfigID: cfg.ID, Scope: cfg.Scope}))
+	if len(*preview) != len(want) || !slices.Contains(*preview, resources.Ref{Kind: "group", ID: private.ID}) {
+		t.Fatalf("unexpected draft candidates: %v", *preview)
+	}
+	for _, candidate := range want {
+		if !slices.Contains(*preview, candidate) {
+			t.Fatalf("draft candidates omitted %v", candidate)
+		}
+	}
+	saved := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: cfg.ID}))
+	if len(saved.Scope) != 0 || saved.Revision != cfg.Revision {
+		t.Fatal("preview changed saved scope")
+	}
+	cfg.RoutingBindings = []resources.Binding{{RequirementID: route.Classifications[0].ID, Outbound: node}}
+	updated := requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
+	if !slices.Equal(updated.Scope, cfg.Scope) || !slices.Equal(updated.RoutingBindings, cfg.RoutingBindings) {
+		t.Fatal("single save lost the draft scope or binding")
+	}
+}

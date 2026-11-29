@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,20 +19,7 @@ import (
 	"relayloom/internal/infrastructure/sqlite"
 )
 
-type fixtureValidator struct {
-	policy string
-	code   string
-}
-
-func (v fixtureValidator) Fingerprint(format string) string { return format + "/" + v.policy }
-func (v fixtureValidator) Validate(_ context.Context, _ string, _ []byte) []generation.Diagnostic {
-	if v.code == "" {
-		return nil
-	}
-	return []generation.Diagnostic{{Code: v.code, Field: "kernel"}}
-}
-
-func TestGenerationTracksActualDependenciesAndFullTargetFailure(t *testing.T) {
+func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) {
 	ctx := t.Context()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
@@ -41,7 +28,6 @@ func TestGenerationTracksActualDependenciesAndFullTargetFailure(t *testing.T) {
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
 	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
-	configs.validator = fixtureValidator{policy: "allowed"}
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Test", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Routing", Classifications: []resources.Classification{{Name: "兜底", Final: true}}}))
@@ -70,7 +56,20 @@ func TestGenerationTracksActualDependenciesAndFullTargetFailure(t *testing.T) {
 		Name: "Unrelated DNS", DefaultResolverID: "r", Requirements: []resources.DNSRequirement{{ID: "q", Name: "requirement"}},
 		Resolvers: []resources.DNSResolver{{ID: "r", Name: "resolver", Address: "127.0.0.1:5300", Protocol: "udp", RequirementID: "q"}},
 	}}))
-	configs.validator = fixtureValidator{policy: "withdrawn", code: "KERNEL_UNAPPROVED"}
+	settings := requireGenerationResult(t, host.GetSettings(ctx))
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := host.addKernelSelection(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = requireGenerationResult(t, host.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: settings.RefreshMinutes, ExpectedRevision: settings.Revision,
+		SingBox: &KernelUpdate{FileHandle: handle, Approvals: []KernelApproval{{SHA256: strings.Repeat("1", 64), Version: "1.2.3"}}},
+	}))
+	_ = requireGenerationResult(t, host.VerifyKernel(ctx))
 	configs.generatePending(ctx)
 	for _, target := range cfg.Targets {
 		plan, err := workspace.ReadGenerationPlan(ctx, target.ID)
@@ -82,12 +81,8 @@ func TestGenerationTracksActualDependenciesAndFullTargetFailure(t *testing.T) {
 		if err != nil || state.LastSuccess != old.LastSuccess || state.Digest != old.Digest || !bytes.Equal(state.Artifact, old.Artifact) {
 			t.Fatalf("%s lost last valid artifact", target.Format)
 		}
-		if target.Format == "uri_base64" {
-			if plan.DesiredEpoch != 1 || plan.DependencyHash != plans[target.ID].DependencyHash || len(state.Diagnostics) != 0 {
-				t.Fatal("unrelated edits regenerated the nodes-only target")
-			}
-		} else if plan.DesiredEpoch != 2 || plan.AppliedEpoch != 2 || plan.DependencyHash == plans[target.ID].DependencyHash || !slices.ContainsFunc(state.Diagnostics, func(d generation.Diagnostic) bool { return d.Code == "KERNEL_UNAPPROVED" }) {
-			t.Fatalf("kernel policy changed without a failed target attempt: %v %v", plan, state.Diagnostics)
+		if plan.DesiredEpoch != 1 || plan.AppliedEpoch != 1 || plan.DependencyHash != plans[target.ID].DependencyHash || len(state.Diagnostics) != 0 {
+			t.Fatalf("unrelated settings or policy edits invalidated %s: %v %v", target.Format, plan, state.Diagnostics)
 		}
 	}
 }
@@ -124,23 +119,7 @@ func TestGenerationCASDiscardsResolvedOlderSnapshot(t *testing.T) {
 	}
 }
 
-type blockingValidator struct {
-	once             sync.Once
-	started, release chan struct{}
-}
-
-func (v *blockingValidator) Validate(ctx context.Context, _ string, _ []byte) []generation.Diagnostic {
-	v.once.Do(func() {
-		close(v.started)
-		select {
-		case <-v.release:
-		case <-ctx.Done():
-		}
-	})
-	return nil
-}
-
-func TestGenerationWorkerWakesCoalescesAndRejectsInFlightArtifact(t *testing.T) {
+func TestGenerationWorkerWakesAndPublishesLatestEdits(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
@@ -150,8 +129,6 @@ func TestGenerationWorkerWakesCoalescesAndRejectsInFlightArtifact(t *testing.T) 
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
 	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
-	validator := &blockingValidator{started: make(chan struct{}), release: make(chan struct{})}
-	configs.validator = validator
 	var worker sync.WaitGroup
 	worker.Go(func() { configs.generationLoop(ctx) })
 	defer func() { cancel(); worker.Wait() }()
@@ -163,16 +140,10 @@ func TestGenerationWorkerWakesCoalescesAndRejectsInFlightArtifact(t *testing.T) 
 		RoutingPolicyID: routing.ID, RoutingBindings: []resources.Binding{{RequirementID: routing.Classifications[0].ID, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
 		Targets: []resources.Target{{Format: "mihomo"}},
 	}}))
-	select {
-	case <-validator.started:
-	case <-ctx.Done():
-		t.Fatal("committed changes did not wake worker")
-	}
 	for _, selection := range []string{"DIRECT", "REJECT", "DIRECT"} {
 		cfg.RoutingBindings[0].Outbound.ID = selection
 		cfg = requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
 	}
-	close(validator.release)
 	ticks := time.NewTicker(20 * time.Millisecond)
 	defer ticks.Stop()
 	for ctx.Err() == nil {

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -58,6 +57,7 @@ type PageRequest struct {
 }
 
 type SourceSummary struct {
+	Revision   string `json:"revision"`
 	ID         string `json:"id"`
 	Name       string `json:"name"`
 	EntryID    string `json:"entryId"`
@@ -109,20 +109,21 @@ type pendingImport struct {
 }
 
 type SourceService struct {
-	workspace    *WorkspaceService
-	fetcher      *sourceinput.Fetcher
-	files        FileHandles
-	preview      chan struct{}
-	mu           sync.Mutex
-	pending      *pendingImport
-	removal      *pendingEntryRemoval
-	lastToken    string
-	last         ImportedSourceChange
-	refreshMu    sync.Mutex
-	refreshing   map[string]bool
-	refreshSlots chan struct{}
-	stop         context.CancelFunc
-	stopped      chan struct{}
+	workspace      *WorkspaceService
+	fetcher        *sourceinput.Fetcher
+	files          FileHandles
+	preview        chan struct{}
+	mu             sync.Mutex
+	pending        *pendingImport
+	removal        *pendingEntryRemoval
+	sourceDeletion *pendingSourceDeletion
+	lastToken      string
+	last           ImportedSourceChange
+	refreshMu      sync.Mutex
+	refreshing     map[string]bool
+	refreshSlots   chan struct{}
+	stop           context.CancelFunc
+	stopped        chan struct{}
 }
 
 func NewSourceService(workspace *WorkspaceService) *SourceService {
@@ -150,7 +151,7 @@ func (s *SourceService) PickImportFile() Result[PickedImportFile] {
 
 func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Result[ImportPreview] {
 	name := strings.TrimSpace(draft.Name)
-	if draft.SourceID == "" && (name == "" || len(name) > 160 || strings.Contains(name, "://") || strings.ContainsFunc(name, unicode.IsControl)) {
+	if draft.SourceID == "" && !validSourceName(name) {
 		return problem[ImportPreview]("INVALID_INPUT", "请填写有效的来源名称。")
 	}
 	if draft.SourceID != "" && !validUUID(draft.SourceID) {
@@ -351,14 +352,11 @@ func (s *SourceService) List(ctx context.Context, page PageRequest) Result[Sourc
 	result := SourcePage{Items: make([]SourceSummary, 0), SnapshotSeq: strconv.FormatInt(settings.Revision, 10)}
 	if len(rows) > limit {
 		rows = rows[:limit]
-		result.NextCursor = rows[len(rows)-1].EntryID
-		if result.NextCursor == "" {
-			result.NextCursor = rows[len(rows)-1].ID
-		}
+		result.NextCursor = rows[len(rows)-1].ID
 	}
 	for _, row := range rows {
 		result.Items = append(result.Items, SourceSummary{
-			ID: row.ID, Name: row.Name, EntryID: row.EntryID, Kind: row.Kind, ImportedAt: row.ImportedAt,
+			ID: row.ID, Name: row.Name, EntryID: row.EntryID, Kind: row.Kind, ImportedAt: row.ImportedAt, Revision: result.SnapshotSeq,
 		})
 	}
 	return success(result)

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -26,7 +25,6 @@ type BinaryConfig struct {
 }
 
 type KernelConfig struct {
-	Mihomo  BinaryConfig
 	SingBox BinaryConfig
 	Timeout time.Duration
 }
@@ -45,7 +43,6 @@ func NewValidator(config KernelConfig) *Validator {
 		binary.Approved = approved
 		return binary
 	}
-	config.Mihomo = clonePolicy(config.Mihomo)
 	config.SingBox = clonePolicy(config.SingBox)
 	if config.Timeout <= 0 || config.Timeout > 30*time.Second {
 		config.Timeout = 30 * time.Second
@@ -53,51 +50,13 @@ func NewValidator(config KernelConfig) *Validator {
 	return &Validator{config: config}
 }
 
-// Fingerprint invalidates only artifacts governed by this format's policy.
-func (v *Validator) Fingerprint(format string) string {
-	binary := v.config.Mihomo
-	if format == "singbox" {
-		binary = v.config.SingBox
-	}
-	policy, _ := json.Marshal(binary)
-	digest := sha256.Sum256(policy)
-	return hex.EncodeToString(digest[:])
-}
-
-func (v *Validator) Validate(ctx context.Context, format string, payload []byte) []generation.Diagnostic {
-	return v.WithApprovedBinary(ctx, format, func(ctx context.Context, home, executable string) error {
-		configName := "config.json"
-		if format == "mihomo" {
-			configName = "config.yaml"
-		}
-		configPath := filepath.Join(home, configName)
-		if err := os.WriteFile(configPath, payload, 0600); err != nil {
-			return err
-		}
-		args := []string{"check", "-c", configPath}
-		if format == "mihomo" {
-			args = []string{"-t", "-d", home, "-f", configPath}
-		}
-		return run(ctx, home, executable, nil, args...)
-	})
-}
-
 // WithApprovedBinary runs an internal fixed-purpose operation on the verified
 // staged binary. The callback must finish and reap all children before return.
-func (v *Validator) WithApprovedBinary(ctx context.Context, format string, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
+func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
 	fail := func(code string) []generation.Diagnostic {
 		return []generation.Diagnostic{{Code: code, Field: "kernel"}}
 	}
-	var binary BinaryConfig
-	var versionFlag string
-	switch format {
-	case "mihomo":
-		binary, versionFlag = v.config.Mihomo, "-v"
-	case "singbox":
-		binary, versionFlag = v.config.SingBox, "version"
-	default:
-		return fail("KERNEL_NOT_CONFIGURED")
-	}
+	binary := v.config.SingBox
 	if binary.Path == "" {
 		return fail("KERNEL_NOT_CONFIGURED")
 	}
@@ -144,10 +103,10 @@ func (v *Validator) WithApprovedBinary(ctx context.Context, format string, opera
 		return fail("KERNEL_UNAPPROVED")
 	}
 	output := &versionOutput{}
-	if err := run(ctx, home, executable, output, versionFlag); err != nil {
+	if err := run(ctx, home, executable, output, "version"); err != nil {
 		return fail("KERNEL_VALIDATION_FAILED")
 	}
-	version := parseVersion(format, output.buffer.Bytes())
+	version := parseVersion(output.buffer.Bytes())
 	if output.truncated || version == "" || !slices.Contains(versions, version) {
 		return fail("KERNEL_UNAPPROVED")
 	}
@@ -208,13 +167,10 @@ func (b *versionOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func parseVersion(format string, output []byte) string {
+func parseVersion(output []byte) string {
 	first, _, _ := strings.Cut(string(output), "\n")
 	fields := strings.Fields(first)
-	if format == "mihomo" && len(fields) > 2 && fields[0] == "Mihomo" && fields[1] == "Meta" {
-		return strings.TrimPrefix(fields[2], "v")
-	}
-	if format == "singbox" && len(fields) > 2 && fields[0] == "sing-box" && fields[1] == "version" {
+	if len(fields) > 2 && fields[0] == "sing-box" && fields[1] == "version" {
 		return strings.TrimPrefix(fields[2], "v")
 	}
 	return ""

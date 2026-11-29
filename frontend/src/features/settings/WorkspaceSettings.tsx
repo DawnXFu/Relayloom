@@ -20,8 +20,10 @@ export function WorkspaceSettingsPanel() {
   const settings = useQuery({ queryKey: settingsKey, queryFn: () => read(WorkspaceService.GetSettings()) });
   const delivery = useQuery({ queryKey: deliveryKey, queryFn: () => read(ConfigService.GetSubscriptionServerStatus()) });
   const [preview, setPreview] = useState<RestorePreview>();
-  const [kernel, setKernel] = useState<'mihomo' | 'singBox'>();
-  const [verified, setVerified] = useState<Partial<Record<'mihomo' | 'singBox', string>>>({});
+  const [kernel, setKernel] = useState(false);
+  const [verified, setVerified] = useState<{ revision: string; state: string }>();
+  const status = settings.data?.singBox;
+  const state = verified && verified.revision === settings.data?.revision ? verified.state : status?.state ?? '';
   const [notice, setNotice] = useState('');
 
   return <section className="page-grid">
@@ -47,25 +49,22 @@ export function WorkspaceSettingsPanel() {
         </DataState>
       </section>
       <section className="form-card">
-        <h2>外部内核</h2>
-        <p className="muted">使用自行取得的本机程序。只有通过安全放行的版本和 SHA-256 才可加入允许列表。</p>
-        {(['mihomo', 'singBox'] as const).map((key) => {
-          const status = settings.data?.[key];
-          const state = verified[key] ?? status?.state ?? '';
-          return <div className="editor-row" key={key}>
-            <span>{key === 'mihomo' ? 'Mihomo' : 'sing-box'} {status?.filename && ' · ' + status.filename}</span>
-            <Tag color={state === 'verified' ? 'success' : state === 'configured' ? 'default' : 'warning'}>
-              {state === 'verified' ? '摘要与版本已核验' : state === 'configured' ? '已配置 · 待核验' : diagnosticLabel(state)}
-            </Tag>
-            <Space wrap>
-              <Button size="small" disabled={!status || action.busy} onClick={() => wb.guard(() => setKernel(key))}>配置</Button>
-              <Button size="small" disabled={action.busy || !status?.approvals?.length} onClick={() => action.run(async () => {
-                const result = await read(WorkspaceService.VerifyKernel({ format: key === 'singBox' ? 'singbox' : key }));
-                setVerified((current) => ({ ...current, [key]: result.state }));
-              })}>核验已配置内核</Button>
-            </Space>
-          </div>;
-        })}
+        <h2>外部检测内核（sing-box）</h2>
+        <p className="muted">通过本机文件对话框选择自行取得的程序，并填写安全放行的版本和 SHA-256。</p>
+        <div className="editor-row">
+          {status?.filename && <span>{status.filename}</span>}
+          <Tag color={state === 'verified' ? 'success' : state === 'configured' ? 'default' : 'warning'}>
+            {state === 'verified' ? '摘要与版本已核验' : state === 'configured' ? '已配置 · 待核验' : diagnosticLabel(state)}
+          </Tag>
+          <Space wrap>
+            <Button size="small" disabled={!status || action.busy} onClick={() => wb.guard(() => setKernel(true))}>配置</Button>
+            <Button size="small" disabled={action.busy || !status?.approvals?.length} onClick={() => action.run(async () => {
+              const revision = settings.data!.revision;
+              const result = await read(WorkspaceService.VerifyKernel());
+              setVerified({ revision, state: result.state });
+            })}>核验已配置内核</Button>
+          </Space>
+        </div>
       </section>
     </DataState>
     <section className="form-card">
@@ -92,13 +91,13 @@ export function WorkspaceSettingsPanel() {
     {preview?.token && <DetailModal title="确认恢复工作区" okText="恢复工作区" initial={preview.token}
       close={() => setPreview(undefined)} save={async (token) => {
         await read(WorkspaceService.RestoreConfirm({ token }));
-        setVerified({});
+        setVerified(undefined);
         await client.invalidateQueries();
         setNotice('工作区已恢复。');
       }}>{() => <Alert showIcon type="warning" title="所选备份将替换当前工作区的数据。"
         description={preview.expiresAt ? '确认有效至 ' + new Date(preview.expiresAt).toLocaleTimeString() : undefined} />}</DetailModal>}
-    {kernel && settings.data && <KernelEditor kind={kernel} settings={settings.data} status={settings.data[kernel]}
-      close={() => setKernel(undefined)} saved={() => setVerified((current) => ({ ...current, [kernel]: undefined }))} />}
+    {kernel && settings.data && <KernelEditor settings={settings.data} status={settings.data.singBox}
+      close={() => setKernel(false)} saved={() => setVerified(undefined)} />}
   </section>;
 }
 
@@ -168,21 +167,32 @@ function SettingsForm({ settings }: { settings: WorkspaceSettings }) {
   </section>;
 }
 
-function KernelEditor({ kind, settings, status, close, saved }: {
-  kind: 'mihomo' | 'singBox'; settings: WorkspaceSettings; status: KernelStatus; close: () => void; saved: () => void;
+function KernelEditor({ settings, status, close, saved }: {
+  settings: WorkspaceSettings; status: KernelStatus; close: () => void; saved: () => void;
 }) {
   const client = useQueryClient();
-  const initial: Omit<KernelUpdate, 'approvals'> & { approvals: NonNullable<KernelUpdate['approvals']> } = { path: '', approvals: status.approvals ?? [] };
-  return <DetailModal title={kind === 'mihomo' ? '配置 Mihomo' : '配置 sing-box'} initial={initial} close={close}
+  const picker = useAction();
+  const initial: Omit<KernelUpdate, 'approvals'> & { approvals: NonNullable<KernelUpdate['approvals']> } = { keepPath: Boolean(status.filename), approvals: status.approvals ?? [] };
+  return <DetailModal title="配置 sing-box" initial={initial} close={close}
     save={async (value) => {
       const response = await read(WorkspaceService.UpdateSettings({
-        refreshMinutes: settings.refreshMinutes, expectedRevision: settings.revision, [kind]: value,
+        refreshMinutes: settings.refreshMinutes, expectedRevision: settings.revision, singBox: value,
       }));
       client.setQueryData(settingsKey, response);
       saved();
     }}>{(value, update) => <>
-    {status.filename && <p className="muted">当前文件为 {status.filename}。更新时请重新输入完整路径。清除路径及允许项后保存可移除配置。</p>}
-    <Field label="本机可执行文件绝对路径"><Input value={value.path} onChange={(e) => update({ ...value, path: e.target.value })} /></Field>
+    {picker.notice}
+    <div className="field">
+      <span>本机可执行文件</span>
+      <Space wrap>
+        <span>{value.fileHandle ? '已选择 .exe 文件' : value.keepPath ? status.filename : '尚未选择文件'}</span>
+        <Button loading={picker.busy} onClick={() => picker.run(async () => {
+          const picked = await read(WorkspaceService.PickKernelFile());
+          if (!picked.cancelled && picked.handle) update({ ...value, fileHandle: picked.handle, keepPath: false });
+        })}>选择 .exe</Button>
+        <Button disabled={!value.keepPath && !value.fileHandle} onClick={() => update({ keepPath: false, approvals: [] })}>清除配置</Button>
+      </Space>
+    </div>
     <div className="section-toolbar"><strong>允许列表</strong>
       <Space>{value.approvals.length > 0 && <Button onClick={() => update({ ...value, approvals: [] })}>清空允许项</Button>}
         <Button disabled={value.approvals.length >= 32} onClick={() => update({ ...value, approvals: [...value.approvals, { sha256: '', version: '' }] })}>添加允许项</Button></Space></div>

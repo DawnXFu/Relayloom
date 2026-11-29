@@ -138,46 +138,5 @@ func (w *Workspace) sealRoutingValue(id, kind string, value any) ([]byte, error)
 }
 
 func (w *Workspace) DeleteRoutingPolicy(ctx context.Context, id string, expectedSeq int64) (string, error) {
-	var seq int64
-	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
-			return err
-		}
-		var hasRules bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='rule_resource' AND type='table')`).Scan(&hasRules); err != nil {
-			return err
-		}
-		if hasRules {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM rule_resource WHERE id IN (SELECT id FROM object_identity WHERE owner_id=? AND kind='rule_set')`, id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM routing_policy WHERE id=?`, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=? OR owner_id=?`, id, id)
-		return err
-	})
-	return strconv.FormatInt(seq, 10), err
-}
-
-func (w *Workspace) RoutingRuleDependents(ctx context.Context, ruleID string) ([]string, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='routing_rule_reference' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return nil, err
-	}
-	rows, err := w.db.QueryContext(ctx, `SELECT DISTINCT policy_id FROM routing_rule_reference WHERE rule_set_id=? ORDER BY policy_id`, ruleID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "routing_policy")
 }

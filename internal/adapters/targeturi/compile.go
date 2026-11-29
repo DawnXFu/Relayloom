@@ -1,6 +1,7 @@
 package targeturi
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"net"
@@ -32,9 +33,6 @@ func Compile(snapshot generation.Snapshot) ([]byte, error) {
 	var content strings.Builder
 	for _, node := range snapshot.Nodes {
 		connection := node.Definition.Connection
-		if !Compatible(connection) {
-			return nil, errors.New("incompatible URI connection")
-		}
 		suffix := " [" + node.NodeID + "]"
 		name := node.Definition.Name
 		if limit := 512 - len(suffix); len(name) > limit && limit >= 0 {
@@ -51,7 +49,30 @@ func Compile(snapshot generation.Snapshot) ([]byte, error) {
 	}
 	plain := []byte(content.String())
 	defer clear(plain)
-	return base64.StdEncoding.AppendEncode(nil, plain), nil
+	encoded := base64.StdEncoding.AppendEncode(nil, plain)
+	decoded, err := base64.StdEncoding.Strict().AppendDecode(nil, encoded)
+	defer clear(decoded)
+	if err != nil || !validSubscription(decoded, snapshot.Nodes) {
+		clear(encoded)
+		return nil, errors.New("invalid compiled URI subscription")
+	}
+	return encoded, nil
+}
+
+func validSubscription(decoded []byte, nodes []generation.Selection) bool {
+	for _, node := range nodes {
+		line, remaining, found := bytes.Cut(decoded, []byte{'\n'})
+		if !found {
+			return false
+		}
+		parsed := sourceinput.Parse(line)
+		if len(parsed.Records) != 1 || parsed.Records[0].State != source.Complete ||
+			!reflect.DeepEqual(parsed.Records[0].Connection, &node.Definition.Connection) {
+			return false
+		}
+		decoded = remaining
+	}
+	return len(decoded) == 0
 }
 
 func encode(connection source.Connection, name string) string {

@@ -28,16 +28,6 @@ func (s *PoliciesService) ListDNS(ctx context.Context) Result[[]resources.DNSPol
 	return success(items)
 }
 
-func (s *PoliciesService) GetDNS(ctx context.Context, request GroupRequest) Result[resources.DNSPolicy] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	policy, err := s.dns(ctx, request.ID)
-	if err != nil || policy == nil {
-		return problem[resources.DNSPolicy]("NOT_FOUND", "找不到 DNS 策略。")
-	}
-	return success(*policy)
-}
-
 func (s *PoliciesService) dns(ctx context.Context, id string) (*resources.DNSPolicy, error) {
 	items, err := s.workspace.workspace.DNSPolicies(ctx)
 	if err != nil {
@@ -257,7 +247,7 @@ func (s *PoliciesService) PreviewDeleteDNS(ctx context.Context, request RuleImpa
 	if policy.Revision != request.ExpectedRevision {
 		return problem[GroupImpact]("REVISION_CONFLICT", "DNS 策略已更改。")
 	}
-	dependents, err := s.workspace.workspace.ConfigurationDependents(ctx, policy.ID)
+	dependents, err := s.workspace.deletionImpact(ctx, policy.ID)
 	if err != nil {
 		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
 	}
@@ -271,7 +261,7 @@ func (s *PoliciesService) PreviewDeleteDNS(ctx context.Context, request RuleImpa
 	}
 	token := id.String()
 	s.pendingDNS = &dnsDeletion{id: policy.ID, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	return success(GroupImpact{Token: token, Dependents: dependents})
+	return success(GroupImpact{Token: token, Dependents: dependencyIDs(dependents.Dependents)})
 }
 
 func (s *PoliciesService) DeleteDNS(ctx context.Context, confirmation GroupConfirmation) Result[string] {

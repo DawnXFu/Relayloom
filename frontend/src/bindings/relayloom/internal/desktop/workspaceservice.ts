@@ -13,16 +13,15 @@ export function Backup(): $CancellablePromise<$models.Result<$models.FileAction>
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.Backup");
 }
 
-export function GetCapabilities(): $CancellablePromise<$models.Result<$models.Capabilities>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetCapabilities");
-}
-
 export function GetSettings(): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetSettings");
 }
 
-export function GetStatus(): $CancellablePromise<$models.Result<$models.WorkspaceStatus>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetStatus");
+/**
+ * PickKernelFile returns a one-time handle to a local executable selection.
+ */
+export function PickKernelFile(): $CancellablePromise<$models.Result<$models.PickedImportFile>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.PickKernelFile");
 }
 
 export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
@@ -41,6 +40,6 @@ export function UpdateSettings(update: $models.SettingsUpdate): $CancellableProm
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.UpdateSettings", update);
 }
 
-export function VerifyKernel(request: $models.KernelVerificationRequest): $CancellablePromise<$models.Result<$models.KernelStatus>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.VerifyKernel", request);
+export function VerifyKernel(): $CancellablePromise<$models.Result<$models.KernelStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.VerifyKernel");
 }

@@ -289,6 +289,10 @@ func (s *ResourcesService) previewRule(ctx context.Context, request RuleImpactRe
 			return problem[GroupImpact](code, "规则集的引用无法公共化。")
 		}
 	}
+	impact, err := s.workspace.deletionImpact(ctx, request.ID)
+	if err != nil {
+		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取规则引用。")
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
@@ -298,21 +302,7 @@ func (s *ResourcesService) previewRule(ctx context.Context, request RuleImpactRe
 		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
 	}
 	s.pendingRule = &ruleConfirmation{id: request.ID, kind: kind, action: action, token: token.String(), seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
-	ids := make([]string, 0)
-	for id, parent := range graph.Sets {
-		if slices.Contains(parent.Members, resources.Ref{Kind: kind, ID: request.ID}) {
-			ids = append(ids, id)
-		}
-	}
-	if isSet {
-		policies, err := s.workspace.workspace.RoutingRuleDependents(ctx, request.ID)
-		if err != nil {
-			return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取分流策略引用。")
-		}
-		ids = append(ids, policies...)
-	}
-	slices.Sort(ids)
-	return success(GroupImpact{Token: token.String(), Dependents: ids})
+	return success(GroupImpact{Token: token.String(), Dependents: dependencyIDs(impact.Dependents)})
 }
 
 func (s *ResourcesService) DeleteRule(ctx context.Context, confirmation GroupConfirmation) Result[string] {

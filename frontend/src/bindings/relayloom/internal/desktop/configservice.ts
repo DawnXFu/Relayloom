@@ -33,10 +33,6 @@ export function ExportArtifact(request: $models.ArtifactExport): $CancellablePro
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ExportArtifact", request);
 }
 
-export function Get(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.Configuration>> {
-    return $Call.ByName("relayloom/internal/desktop.ConfigService.Get", request);
-}
-
 export function GetArtifactStatus(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.ArtifactStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetArtifactStatus", request);
 }
@@ -65,11 +61,8 @@ export function ListBindingCandidates(request: $models.GroupRequest): $Cancellab
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ListBindingCandidates", request);
 }
 
-/**
- * PreflightTarget returns only diagnostic codes and selection identities.
- */
-export function PreflightTarget(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.TargetPreflight>> {
-    return $Call.ByName("relayloom/internal/desktop.ConfigService.PreflightTarget", request);
+export function PreviewBindingCandidates(request: $models.ScopePreviewRequest): $CancellablePromise<$models.Result<resources$0.Ref[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewBindingCandidates", request);
 }
 
 export function PreviewDelete(request: $models.RuleImpactRequest): $CancellablePromise<$models.Result<$models.ConfigImpact>> {

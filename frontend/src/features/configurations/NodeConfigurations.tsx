@@ -39,6 +39,7 @@ export function NodeConfigurations() {
       const impact = await read(ConfigService.PreviewDelete({ id: cfg.id, expectedRevision: cfg.revision }));
       wb.drawer('删除配置', <div className="editor-grid">
         <strong>{cfg.name}</strong><p>产物与本机订阅将撤销。</p><ScopeTags items={impact.removedTargets ?? []} />
+        {Boolean(impact.dependents?.length) && <><strong>受影响的定义</strong><ScopeTags items={impact.dependents ?? []} /></>}
         <Button danger type="primary" onClick={() => action.run(async () => {
           await read(ConfigService.Delete({ token: impact.token }));
           wb.closeDrawer();
@@ -107,7 +108,13 @@ function ConfigDetail({ cfg }: { cfg: Configuration }) {
   const routes = useRoutingPolicies();
   const dns = useDNSPolicies();
   const scope = useQuery({ queryKey: ['configurations', cfg.id, 'scope'], queryFn: () => read(ConfigService.GetEffectiveScope({ id: cfg.id })) });
-  const candidates = useQuery({ queryKey: ['configurations', cfg.id, 'bindings'], queryFn: () => read(ConfigService.ListBindingCandidates({ id: cfg.id })) });
+  const draftScope = draft?.scope ?? [];
+  const candidates = useQuery({
+    queryKey: ['configurations', cfg.id, 'bindings', draft ? draftScope : null],
+    queryFn: () => read(draft
+      ? ConfigService.PreviewBindingCandidates({ configId: cfg.id, scope: draftScope })
+      : ConfigService.ListBindingCandidates({ id: cfg.id })),
+  });
   const view = draft ?? cfg;
   const changed = Boolean(draft && draftChanged(cfg, draft));
   const currentRoute = routes.data?.find((item) => item.id === view.routingPolicyId);
@@ -146,6 +153,7 @@ function ConfigDetail({ cfg }: { cfg: Configuration }) {
   function bindingEditor(kind: 'routingBindings' | 'dnsBindings', items: { id: string; name: string }[]) {
     const saved = view[kind] ?? [];
     return <div className="editor-grid">
+      {candidates.isError && <Alert showIcon type="error" title={failureMessage(candidates.error)} />}
       {!items.length && <span className="muted">暂无出口需求。</span>}
       {items.map((item) => {
         const attached = saved.find((binding) => binding.requirementId === item.id);
@@ -159,7 +167,7 @@ function ConfigDetail({ cfg }: { cfg: Configuration }) {
           <span>{item.name}</span>
           {option ? <Tag>{option.label}</Tag> : <Tag color="warning">{attached ? '出口缺失' : '未绑定'}</Tag>}
           {draft && <Space>
-            <Button size="small" onClick={() => wb.drawer('选择出口', <ResourcePicker options={bindingOptions} selected={option ? [option.key] : []}
+            <Button size="small" loading={candidates.isFetching} disabled={candidates.isError} onClick={() => wb.drawer('选择出口', <ResourcePicker options={bindingOptions} selected={option ? [option.key] : []}
               onPick={apply} onClose={wb.closeDrawer} />)}>选择出口</Button>
             {attached && <Button size="small" onClick={() => apply()}>清除</Button>}
           </Space>}

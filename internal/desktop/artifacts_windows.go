@@ -79,7 +79,6 @@ type generationJob struct {
 	plan           sqlite.GenerationPlan
 	workspaceEpoch uint64
 	previous       generation.State
-	validator      generation.TargetValidator
 }
 
 func (j generationJob) readyAt() time.Time {
@@ -177,7 +176,7 @@ func (s *ConfigService) generationJobs(ctx context.Context, active map[string]bo
 }
 
 func (s *ConfigService) planTarget(ctx context.Context, config resources.Configuration, target resources.Target, sequence int64) (generationJob, error) {
-	job := generationJob{configID: config.ID, workspaceEpoch: s.workspace.generation, validator: s.validator}
+	job := generationJob{configID: config.ID, workspaceEpoch: s.workspace.generation}
 	workspace := s.workspace.workspace
 	previous, err := workspace.GenerationState(ctx, target.ID)
 	if err != nil {
@@ -188,21 +187,7 @@ func (s *ConfigService) planTarget(ctx context.Context, config resources.Configu
 		clear(previous.Artifact)
 		return job, err
 	}
-	policy := ""
-	if target.Format != "uri_base64" {
-		if job.validator == nil {
-			runtime, err := loadRuntimeSettings(ctx, workspace)
-			if err != nil {
-				clear(previous.Artifact)
-				return job, err
-			}
-			job.validator = runtime.validator()
-		}
-		if fp, ok := job.validator.(interface{ Fingerprint(string) string }); ok {
-			policy = fp.Fingerprint(target.Format)
-		}
-	}
-	hash, err := generation.DependencyHash(input, config, issues, policy)
+	hash, err := generation.DependencyHash(input, config, issues)
 	if err != nil {
 		clear(previous.Artifact)
 		return job, err
@@ -234,16 +219,6 @@ func (s *ConfigService) generate(ctx context.Context, job generationJob) {
 	}
 	if len(data) > generation.MaxArtifactBytes {
 		report("ARTIFACT_LIMIT")
-	}
-	if len(issues) == 0 && target.Format != "uri_base64" {
-		if job.validator == nil {
-			report("KERNEL_NOT_CONFIGURED")
-		} else {
-			for _, issue := range job.validator.Validate(ctx, target.Format, data) {
-				issue.SubjectID, issue.TargetID = job.configID, target.ID
-				issues = append(issues, issue)
-			}
-		}
 	}
 	state.Diagnostics = issues
 	state.LastAttempt = timestamp()

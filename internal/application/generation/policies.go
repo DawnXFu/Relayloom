@@ -49,6 +49,10 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 				continue
 			}
 			ref := item.Outbound
+			if groups.Identities[ref.ID].Missing {
+				report("MISSING_REFERENCE", ref.ID, field)
+				return resources.Ref{}
+			}
 			switch ref.Kind {
 			case "builtin":
 				if ref.ID == "DIRECT" || ref.ID == "REJECT" {
@@ -78,7 +82,13 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 				report(resources.ExpansionLimit, id, "rules")
 				return nil, nil, false
 			}
-			if len(scope.Missing) > 0 || forDNS && !scope.DNSApplicable {
+			if len(scope.Missing) > 0 {
+				for _, ref := range scope.Missing {
+					report("MISSING_REFERENCE", ref.ID, "rules")
+				}
+				continue
+			}
+			if forDNS && !scope.DNSApplicable {
 				report("INVALID_RULE_SCOPE", id, "rules")
 				continue
 			}
@@ -145,7 +155,9 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		group.Members = members
 		out.Groups = append(out.Groups, group)
 	}
-	if routing.ID == "" || routing.ID != config.RoutingPolicyID || len(routing.Classifications) == 0 {
+	if groups.Identities[config.RoutingPolicyID].Missing {
+		report("MISSING_REFERENCE", config.RoutingPolicyID, "routingPolicyId")
+	} else if routing.ID == "" || routing.ID != config.RoutingPolicyID || len(routing.Classifications) == 0 {
 		report("ROUTING_POLICY_REQUIRED", config.ID, "routingPolicyId")
 	}
 	for _, row := range routing.Classifications {

@@ -123,16 +123,5 @@ func (w *Workspace) writeGroup(ctx context.Context, tx *sql.Tx, group resources.
 }
 
 func (w *Workspace) DeleteGroup(ctx context.Context, id string, expectedSeq int64) (string, error) {
-	var seq int64
-	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(&seq); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM proxy_group WHERE id=?`, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id=?`, id)
-		return err
-	})
-	return strconv.FormatInt(seq, 10), err
+	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "proxy_group")
 }

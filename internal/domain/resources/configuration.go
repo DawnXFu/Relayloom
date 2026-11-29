@@ -55,20 +55,8 @@ func (g GroupGraph) ValidateConfiguration(config Configuration, prior *Configura
 	if prior != nil {
 		old = *prior
 	}
-	seen := make(map[Ref]bool)
-	for _, ref := range config.Scope {
-		if seen[ref] {
-			return "INVALID_INPUT"
-		}
-		seen[ref] = true
-		identity, found := g.Identities[ref.ID]
-		kind := map[string]string{"source": "source", "node": "proxy_node", "group": "proxy_group"}[ref.Kind]
-		if kind == "" || !found || identity.Kind != kind || (identity.Missing && !slices.Contains(old.Scope, ref)) {
-			return "INVALID_REFERENCE"
-		}
-		if ref.Kind == "group" && identity.Owner != "" && identity.Owner != config.ID {
-			return "OWNERSHIP_VIOLATION"
-		}
+	if code := g.ValidateScope(config.ID, config.Scope, old.Scope); code != "" {
+		return code
 	}
 	if !g.validPolicy(config.RoutingPolicyID, old.RoutingPolicyID, "routing_policy") ||
 		!g.validPolicy(config.DNSPolicyID, old.DNSPolicyID, "dns_policy") {
@@ -106,6 +94,29 @@ func (g GroupGraph) ValidateConfiguration(config Configuration, prior *Configura
 		if definition.Kind != "connection_definition" || definition.Owner != item.NodeID ||
 			((definition.Missing || !slices.Contains(scope.Nodes, item.NodeID)) && !slices.Contains(old.ConnectionPreferences, item)) {
 			return "INVALID_CONNECTION_PREFERENCE"
+		}
+	}
+	return ""
+}
+
+// ValidateScope is shared by saved configuration edits and draft previews.
+func (g GroupGraph) ValidateScope(configID string, refs, previous []Ref) string {
+	if len(refs) > 1000 {
+		return "INVALID_INPUT"
+	}
+	seen := make(map[Ref]bool)
+	for _, ref := range refs {
+		if seen[ref] {
+			return "INVALID_INPUT"
+		}
+		seen[ref] = true
+		identity, found := g.Identities[ref.ID]
+		kind := map[string]string{"source": "source", "node": "proxy_node", "group": "proxy_group"}[ref.Kind]
+		if kind == "" || !found || identity.Kind != kind || (identity.Missing && !slices.Contains(previous, ref)) {
+			return "INVALID_REFERENCE"
+		}
+		if ref.Kind == "group" && identity.Owner != "" && identity.Owner != configID {
+			return "OWNERSHIP_VIOLATION"
 		}
 	}
 	return ""

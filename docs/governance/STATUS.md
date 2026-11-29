@@ -2,7 +2,7 @@
 
 ## 当前正式状态（2026-11-29）
 
-**G1～G3 已正式关闭。G4 开发完成，待用户审核闭合。** I01～I18 开发证据与 Windows x64 候选已就绪。C-01～07 的正式余项及 24 项 M-AC 由 G5 验收，G5/G6 待各自授权。 [门禁台账](GATES.md) · [开发计划](../implementation/PLAN.md) · [候选与交接](../implementation/I18.md)
+**G1～G3 已正式关闭。G4 开发完成，待用户审核闭合。** I01～I18 开发证据与 Windows x64 候选已就绪。C-01～07 的正式余项及 24 项 M-AC 由 G5 验收，G5/G6 待各自授权。 [门禁台账](GATES.md) · [开发计划](../implementation/PLAN.md) · [候选与交接](../implementation/I18.md) · [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md)
 
 更新于 2026-11-26 · [PRD v2.1](../requirements/PRD.md) · [MVP v2.1](../requirements/MVP.md) · [决策 0010](../decisions/0010-new-project-baseline.md) · [0011](../decisions/0011-rename-everything-to-relayloom.md)
 

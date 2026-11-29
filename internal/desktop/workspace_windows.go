@@ -26,15 +26,10 @@ type WorkspaceStatus struct {
 	ChangeSeq string `json:"changeSeq"`
 }
 
-type Capabilities struct {
-	WorkspaceBackup bool `json:"workspaceBackup"`
-}
-
 type WorkspaceSettings struct {
 	RefreshMinutes             int                  `json:"refreshMinutes"`
 	SubscriptionPort           int                  `json:"subscriptionPort"`
 	Revision                   string               `json:"revision"`
-	Mihomo                     KernelStatus         `json:"mihomo"`
 	SingBox                    KernelStatus         `json:"singBox"`
 	DetectionEndpoints         []detection.Endpoint `json:"detectionEndpoints"`
 	DefaultDetectionEndpointID string               `json:"defaultDetectionEndpointId"`
@@ -44,7 +39,6 @@ type SettingsUpdate struct {
 	RefreshMinutes             int                   `json:"refreshMinutes"`
 	SubscriptionPort           *int                  `json:"subscriptionPort,omitempty"`
 	ExpectedRevision           string                `json:"expectedRevision"`
-	Mihomo                     *KernelUpdate         `json:"mihomo,omitempty"`
 	SingBox                    *KernelUpdate         `json:"singBox,omitempty"`
 	DetectionEndpoints         *[]detection.Endpoint `json:"detectionEndpoints,omitempty"`
 	DefaultDetectionEndpointID *string               `json:"defaultDetectionEndpointId,omitempty"`
@@ -73,6 +67,7 @@ type pendingRestore struct {
 
 type WorkspaceService struct {
 	workspace          *sqlite.Workspace
+	kernelFiles        FileHandles
 	mu                 sync.Mutex
 	pending            *pendingRestore
 	generation         uint64
@@ -83,20 +78,6 @@ type WorkspaceService struct {
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
 	return &WorkspaceService{workspace: workspace}
-}
-
-func (s *WorkspaceService) GetStatus(ctx context.Context) Result[WorkspaceStatus] {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	settings, err := s.workspace.Settings(ctx)
-	if err != nil {
-		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "无法读取工作区状态。")
-	}
-	return success(WorkspaceStatus{State: "ready", ChangeSeq: strconv.FormatInt(settings.Revision, 10)})
-}
-
-func (s *WorkspaceService) GetCapabilities() Result[Capabilities] {
-	return success(Capabilities{WorkspaceBackup: true})
 }
 
 func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSettings] {
@@ -131,20 +112,8 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if err != nil {
 		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
 	}
-	runtime, err := loadRuntimeSettings(ctx, s.workspace)
-	if err != nil {
-		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
-	}
-	var runtimePayload []byte
-	if update.Mihomo != nil || update.SingBox != nil || update.DetectionEndpoints != nil || update.DefaultDetectionEndpointID != nil {
-		if !applyRuntimeUpdate(update, &runtime) {
-			return problem[WorkspaceSettings]("INVALID_INPUT", "请检查内核本机路径、批准摘要及检测端点。")
-		}
-		runtimePayload, err = json.Marshal(runtime)
-		defer clear(runtimePayload)
-		if err != nil {
-			return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存运行配置。")
-		}
+	if current.Revision != revision {
+		return settingsConflict(current.Revision)
 	}
 	port := current.SubscriptionPort
 	if update.SubscriptionPort != nil {
@@ -155,15 +124,27 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 			return result
 		}
 	}
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+	}
+	var runtimePayload []byte
+	if update.SingBox != nil || update.DetectionEndpoints != nil || update.DefaultDetectionEndpointID != nil {
+		if !s.applyRuntimeUpdate(update, &runtime) {
+			return problem[WorkspaceSettings]("INVALID_INPUT", "请检查所选内核文件、批准摘要及检测端点。")
+		}
+		runtimePayload, err = json.Marshal(runtime)
+		defer clear(runtimePayload)
+		if err != nil {
+			return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存运行配置。")
+		}
+	}
 	nextRevision, err := s.workspace.UpdateSettings(ctx, sqlite.Settings{
 		RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: revision, Runtime: runtimePayload,
 	})
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
-		result := problem[WorkspaceSettings]("REVISION_CONFLICT", "设置已更新，请重新读取后保存。")
-		if current, err := s.workspace.Settings(ctx); err == nil {
-			result.Error.CurrentRevision = strconv.FormatInt(current.Revision, 10)
-		}
-		return result
+		current, _ := s.workspace.Settings(ctx)
+		return settingsConflict(current.Revision)
 	}
 	if err != nil {
 		return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存工作区设置。")
@@ -174,6 +155,12 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	}
 	emitWorkspaceChange(seq)
 	return success(settingsView(sqlite.Settings{RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: nextRevision}, runtime))
+}
+
+func settingsConflict(revision int64) Result[WorkspaceSettings] {
+	result := problem[WorkspaceSettings]("REVISION_CONFLICT", "设置已更新，请重新读取后保存。")
+	result.Error.CurrentRevision = strconv.FormatInt(revision, 10)
+	return result
 }
 
 func (s *WorkspaceService) RequestQuit() Result[bool] {
