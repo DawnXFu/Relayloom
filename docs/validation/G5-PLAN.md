@@ -18,7 +18,7 @@
   - `scripts/package-windows.ps1` 打包构建加入 `-ldflags "-H windowsgui"`，二进制子系统由 `3`（控制台）改为 `2`（GUI），双击不再弹出控制台窗口。
   - `cmd/relayloom/main.go` 启动失败时改由 `MessageBoxW` 弹出错误对话框、写入日志并以状态码 `1` 退出，替代原先直接 `log.Fatal` 的静默闪退。
 - **产物更新**：重新构建 `build/candidate/relayloom-windows-x64/relayloom.exe`，SHA-256 由 `3c25f877…` 更新为 `47ecb2f6a52acaf4e744f9d253492bce1bdefd1de2aafd4db8e2c530686a6e6f`，`SHA256SUMS.txt` 同步刷新；`README.txt` 与 `THIRD_PARTY_LICENSES.md` 未改动，摘要不变。本次基于 `g4/mvp` 当前 HEAD `c28c1ad` 工作树（未提交改动：`cmd/relayloom/main.go`、`scripts/package-windows.ps1`）。
-- **运行性说明**：本机仓库树带有早期沙箱遗留的 Low 完整性标签，`build/` 下的 exe 运行时会因工作区锁写入被拒（`workspace startup refused: acquire workspace lock: Access is denied.`）。已将新候选复制到 `%USERPROFILE%\Desktop\relayloom-windows-x64`（Medium 完整性）并以非管理员账户实测：窗口正常创建、日志输出 `[WebView2] Environment created successfully`、进程持续运行至人工终止。**真机走查请从普通目录（如桌面副本）运行，勿直接从 `build/` 目录运行。**
+- **运行性说明（完整性标签已修复）**：本机 `build/` 目录曾被早期沙箱打成 Low 完整性标签，导致在其中运行 exe 时工作区锁写入被拒（`workspace startup refused: acquire workspace lock: Access is denied.`）。2026-11-29 已用管理员权限对该目录执行 `takeown /r /d Y` 后 `icacls /setintegritylevel "(OI)(CI)Medium" /T /C`，10428 个文件全部改为 Medium（0 失败）；复测 `build/candidate/relayloom-windows-x64/relayloom.exe` 可正常启动（日志 `[WebView2] Environment created successfully`，进程持续运行），桌面副本同样正常。真机走查从 `build/candidate` 或桌面副本运行均可，桌面副本保留作便捷入口。该 Low 标签属本机沙箱环境产物，与产品无关。
 
 - **可复现性与构建元数据**：候选 EXE 的 `go version -m` 显示 `-tags=production`、`-ldflags="-H windowsgui"`、go1.27.4 windows/amd64，入口 `relayloom/cmd/relayloom`。注意：本次重打包在已提交工作树上完成，二进制内嵌 VCS 版本为 `v0.0.0-20261129082456-c28c1ad2780f+dirty`（当时工作树含未提交改动）；同一源码状态连续两次 `go build` 产物 SHA-256 一致（`7c8a54ec…`），但与该候选 `47ecb2f6…` 不同，差异来自 Go 构建阶段嵌入的 VCS/dirty 元数据。若批次 A 要求逐字节可复现已签入提交的产物，需在干净检出（committed tree、无 dirty）上重新构建后再刷新候选摘要。
 
@@ -38,6 +38,7 @@
 
 ### 批次 C · 真实桌面运行与干净 Windows 验收（清单已就绪，待用户真机执行）
 - 走查清单见 [G5 批次 C/D 真机桌面走查清单](G5-DESKTOP-CHECKLIST.md)。
+- 可勾选执行表（含状态下拉、实际结果、证据路径、进度汇总）：[G5 批次 C/D 走查表](G5-CD-Walkthrough-Checklist.xlsx)。
 - 干净 Windows 11 x64（实体机或干净虚拟机）安装/启动候选包，核验 WebView2 运行时发现与渲染、系统托盘（关窗驻留、双击/菜单恢复、显式退出释放监听）、原生打开/保存对话框（含 `.exe` 选择与备份/恢复）。
 - 记录整机与全进程资源占用（空闲内存、导入/刷新/生成峰值 CPU 与内存、重启恢复完整性）。
 

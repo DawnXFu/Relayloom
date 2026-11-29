@@ -1,6 +1,6 @@
 # G5 批次 C/D · 真机桌面走查与真实流量验收清单
 
-日期：2026-11-29 · 固定候选：`build/candidate/relayloom-windows-x64/relayloom.exe`（SHA-256 `47ecb2f6a52acaf4e744f9d253492bce1bdefd1de2aafd4db8e2c530686a6e6f`；本机 `build/` 带 Low 完整性标签，实测请复制到普通目录如 `%USERPROFILE%\Desktop\relayloom-windows-x64` 运行）
+日期：2026-11-29 · 固定候选：`build/candidate/relayloom-windows-x64/relayloom.exe`（SHA-256 `47ecb2f6a52acaf4e744f9d253492bce1bdefd1de2aafd4db8e2c530686a6e6f`；`build/` 目录的 Low 完整性标签已于 2026-11-29 修复为 Medium，可从 `build/candidate` 或桌面副本 `%USERPROFILE%\Desktop\relayloom-windows-x64` 运行）
 已放行内核：`sing-box v1.14.6`、`Mihomo v1.19.34`、`Xray-core v26.11.9`（见 [G5-KERNEL-SECURITY.md](G5-KERNEL-SECURITY.md)）
 
 > 请在 Windows 11 x64（本机或干净虚拟机）按顺序执行并勾选结果，遇异常记录现象/错误码反馈给 Agent。**切勿将真实订阅 URL、节点密钥或未脱敏日志写入仓库。**
@@ -9,7 +9,7 @@
 
 ## C1 · 启动、WebView2、托盘与退出（M-AC-13 / M-AC-15 / M-AC-24）
 
-- [ ] **C1-1 首次启动**：双击运行候选包复制到普通目录后的 `relayloom-windows-x64\relayloom.exe`（例如桌面副本；勿直接从带 Low 完整性标签的 `build/` 目录运行）。确认窗口正常弹出、WebView2 渲染正常、无白屏或报错，侧栏与顶部栏布局清晰。
+- [ ] **C1-1 首次启动**：双击运行 `relayloom-windows-x64\relayloom.exe`（`build/candidate/relayloom-windows-x64` 下或桌面副本均可，`build/` 标签已修复）。确认窗口正常弹出、WebView2 渲染正常、无白屏或报错，侧栏与顶部栏布局清晰。
 - [ ] **C1-2 窄窗与折叠**：将窗口缩窄至 <= 1100px，确认侧栏自动进入折叠模式且各页仍可正常操作。
 - [ ] **C1-3 关窗驻留托盘**：点击窗口右上角关闭（`X`），确认进程保持在系统托盘运行；双击托盘图标或右键菜单“显示窗口”可恢复。
 - [ ] **C1-4 显式退出释放**：通过设置页“退出 Relayloom”或托盘菜单退出，确认进程完全退出且 `127.0.0.1:47891`（或自定义端口）不再监听。
