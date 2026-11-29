@@ -20,10 +20,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm install --global npm@11.19.0
       - run: npm ci --prefix frontend
-      - run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
-      - run: wails3 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
-      - run: git diff --no-index --ignore-cr-at-eol -- frontend/src/bindings build/bindings
-      - run: npm run build --prefix frontend
+      - run: npm test --prefix frontend
+      - run: ./scripts/package-windows.ps1
       - run: go test -mod=readonly -tags production ./...
       - run: go vet -mod=readonly -tags production ./...
-      - run: go build -mod=readonly -tags production -o build/relayloom.exe ./cmd/relayloom

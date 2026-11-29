@@ -57,8 +57,14 @@ func (g RuleGraph) ValidatePolicyRuleSets(owner string, selected, existing []str
 		if identity.Owner != "" && identity.Owner != owner {
 			return "OWNERSHIP_VIOLATION"
 		}
-		if dns && !identity.Missing && !g.Expand(id).DNSApplicable && !slices.Contains(existing, id) {
-			return "DNS_RULE_INAPPLICABLE"
+		if dns && !identity.Missing && !slices.Contains(existing, id) {
+			scope := g.Expand(id)
+			if scope.Limited {
+				return ExpansionLimit
+			}
+			if !scope.DNSApplicable {
+				return "DNS_RULE_INAPPLICABLE"
+			}
 		}
 	}
 	return ""

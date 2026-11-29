@@ -37,6 +37,8 @@ const diagnosticLabels: Record<string, string> = {
   DNS_BOOTSTRAP_CYCLE: 'DNS 引导存在循环',
   EMPTY_GROUP: '代理组为空',
   EMPTY_SOURCE: '来源没有有效节点',
+  EXPANSION_LIMIT: '资源展开超出工作量上限',
+  ARTIFACT_LIMIT: '产物超过 64 MiB 上限',
   TASK_INTERRUPTED: '任务因工作区重开而中断',
   DETECTION_TIMEOUT: '检测超时',
 };

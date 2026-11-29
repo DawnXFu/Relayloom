@@ -198,25 +198,38 @@ type RuleScope struct {
 	Nodes         []RuleNode
 	Missing       []Ref
 	DNSApplicable bool
+	Limited       bool
 }
 
 func (g RuleGraph) Expand(setID string) RuleScope {
+	return g.ExpandWithBudget(setID, &ExpansionBudget{})
+}
+
+func (g RuleGraph) ExpandWithBudget(setID string, budget *ExpansionBudget) RuleScope {
 	result := RuleScope{DNSApplicable: true}
 	seen := make(map[Ref]bool)
-	var visit func(Ref)
-	visit = func(ref Ref) {
+	var visit func(Ref) bool
+	visit = func(ref Ref) bool {
+		if !budget.Take(1) {
+			return false
+		}
 		if seen[ref] {
-			return
+			return true
 		}
 		seen[ref] = true
 		if ref.Kind == "rule_set" {
 			if set, found := g.Sets[ref.ID]; found {
 				for _, item := range set.Members {
-					visit(item)
+					if !visit(item) {
+						return false
+					}
 				}
-				return
+				return true
 			}
 		} else if node, found := g.Nodes[ref.ID]; found {
+			if !budget.Take(len(node.Atoms)) {
+				return false
+			}
 			result.Nodes = append(result.Nodes, node)
 			if node.Remote != nil && node.Remote.MatchKind != "domain" {
 				result.DNSApplicable = false
@@ -226,11 +239,14 @@ func (g RuleGraph) Expand(setID string) RuleScope {
 					result.DNSApplicable = false
 				}
 			}
-			return
+			return true
 		}
 		result.Missing = append(result.Missing, ref)
 		result.DNSApplicable = false
+		return true
 	}
-	visit(Ref{Kind: "rule_set", ID: setID})
+	if !visit(Ref{Kind: "rule_set", ID: setID}) {
+		return RuleScope{Limited: true}
+	}
 	return result
 }

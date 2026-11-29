@@ -151,6 +151,9 @@ func (s *ResourcesService) GetGroup(ctx context.Context, request GroupRequest) R
 		return problem[GroupView]("NOT_FOUND", "找不到代理组。")
 	}
 	scope := graph.Expand([]resources.Ref{{Kind: "group", ID: group.ID}})
+	if scope.Limited {
+		return problem[GroupView](resources.ExpansionLimit, "代理组展开超出工作量上限。")
+	}
 	return success(GroupView{Group: group, Missing: scope.Missing, Empty: scope.Empty})
 }
 

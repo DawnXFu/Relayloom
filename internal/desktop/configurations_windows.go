@@ -96,7 +96,11 @@ func (s *ConfigService) GetEffectiveScope(ctx context.Context, request GroupRequ
 	if err != nil {
 		return problem[resources.Scope]("RESOURCE_READ_FAILED", "无法读取配置范围。")
 	}
-	return success(graph.ConfigurationScope(*config))
+	scope := graph.ConfigurationScope(*config)
+	if scope.Limited {
+		return problem[resources.Scope](resources.ExpansionLimit, "代理资源展开超出工作量上限。")
+	}
+	return success(scope)
 }
 
 func (s *ConfigService) ListBindingCandidates(ctx context.Context, request GroupRequest) Result[[]resources.Ref] {

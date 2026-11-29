@@ -47,6 +47,10 @@ func Resolve(config resources.Configuration, target resources.Target, scope reso
 	report := func(code, subject, field string) {
 		issues = append(issues, Diagnostic{Code: code, SubjectID: subject, TargetID: target.ID, Field: field})
 	}
+	if scope.Limited {
+		report(resources.ExpansionLimit, config.ID, "scope")
+		return snapshot, issues
+	}
 	for _, missing := range scope.Missing {
 		report("MISSING_REFERENCE", missing.ID, "scope")
 	}

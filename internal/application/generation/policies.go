@@ -67,12 +67,17 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		report("BINDING_MISSING", id, field)
 		return resources.Ref{}
 	}
-	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleNode) {
+	var budget resources.ExpansionBudget
+	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleNode, bool) {
 		var atoms []resources.RuleAtom
 		var remote []resources.RuleNode
 		seen := make(map[string]bool)
 		for _, id := range ids {
-			scope := rules.Expand(id)
+			scope := rules.ExpandWithBudget(id, &budget)
+			if scope.Limited {
+				report(resources.ExpansionLimit, id, "rules")
+				return nil, nil, false
+			}
 			if len(scope.Missing) > 0 || forDNS && !scope.DNSApplicable {
 				report("INVALID_RULE_SCOPE", id, "rules")
 				continue
@@ -91,7 +96,7 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		if len(atoms) == 0 && len(remote) == 0 {
 			report("EMPTY_RULE_SCOPE", subject, "rules")
 		}
-		return atoms, remote
+		return atoms, remote, true
 	}
 	for _, id := range scope.Groups {
 		group := groups.Groups[id]
@@ -121,6 +126,14 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 			}
 		}
 		for _, member := range group.Members {
+			cost := 1
+			if member.Kind == "source" {
+				cost += len(groups.SourceNodes[member.ID])
+			}
+			if !budget.Take(cost) {
+				report(resources.ExpansionLimit, id, "scope")
+				return FullSnapshot{Snapshot: snapshot}, issues
+			}
 			if member.Kind != "source" {
 				appendMember(member)
 				continue
@@ -138,7 +151,11 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 	for _, row := range routing.Classifications {
 		route := Route{ID: row.ID, Final: row.Final, Outbound: binding(config.RoutingBindings, row.ID, "routingBindings")}
 		if !row.Final {
-			route.Atoms, route.Remote = conditions(row.RuleSetIDs, row.ID, false)
+			atoms, remote, expanded := conditions(row.RuleSetIDs, row.ID, false)
+			if !expanded {
+				return FullSnapshot{Snapshot: snapshot}, issues
+			}
+			route.Atoms, route.Remote = atoms, remote
 		}
 		out.Routes = append(out.Routes, route)
 	}
@@ -153,7 +170,10 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: binding(config.DNSBindings, item.RequirementID, "dnsBindings")})
 	}
 	for _, item := range dns.Matches {
-		atoms, remote := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
+		atoms, remote, expanded := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
+		if !expanded {
+			return FullSnapshot{Snapshot: snapshot}, issues
+		}
 		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote})
 	}
 	return out, issues

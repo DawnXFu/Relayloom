@@ -75,6 +75,9 @@ func (g GroupGraph) ValidateConfiguration(config Configuration, prior *Configura
 		return "INVALID_REFERENCE"
 	}
 	scope := g.ConfigurationScope(config)
+	if scope.Limited {
+		return ExpansionLimit
+	}
 	if !g.validBindings(config.RoutingBindings, old.RoutingBindings, config.RoutingPolicyID, "classification", scope) ||
 		!g.validBindings(config.DNSBindings, old.DNSBindings, config.DNSPolicyID, "dns_requirement", scope) {
 		return "INVALID_BINDING"

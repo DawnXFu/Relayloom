@@ -129,7 +129,11 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 		return nil, err
 	}
 	for _, cfg := range configs {
-		for _, missing := range groups.ConfigurationScope(cfg).Missing {
+		scope := groups.ConfigurationScope(cfg)
+		if scope.Limited {
+			add(resources.ExpansionLimit, "error", cfg.ID, "", "scope", "")
+		}
+		for _, missing := range scope.Missing {
 			add("MISSING_REFERENCE", "error", cfg.ID, "", "scope/"+missing.ID, "")
 		}
 		for _, target := range cfg.Targets {
@@ -156,7 +160,11 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 		if len(item.Members) == 0 {
 			add("EMPTY_GROUP", "warning", id, "", "members", "")
 		}
-		for _, missing := range groups.Expand(item.Members).Missing {
+		scope := groups.Expand(item.Members)
+		if scope.Limited {
+			add(resources.ExpansionLimit, "error", id, "", "members", "")
+		}
+		for _, missing := range scope.Missing {
 			add("MISSING_REFERENCE", "error", id, "", "members/"+missing.ID, "")
 		}
 	}
@@ -167,7 +175,10 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 	for _, policy := range policies {
 		for _, row := range policy.Classifications {
 			for _, id := range row.RuleSetIDs {
-				if len(rules.Expand(id).Missing) > 0 {
+				scope := rules.Expand(id)
+				if scope.Limited {
+					add(resources.ExpansionLimit, "error", policy.ID, "", "classifications/"+row.ID, "")
+				} else if len(scope.Missing) > 0 {
 					add("MISSING_REFERENCE", "error", policy.ID, "", "classifications/"+row.ID, "")
 				}
 			}
@@ -180,7 +191,9 @@ func (s *DiagnosticsService) read(ctx context.Context, filter DiagnosticQuery) (
 	for _, policy := range dns {
 		for _, match := range policy.Matches {
 			expanded := rules.Expand(match.RuleSetID)
-			if len(expanded.Missing) > 0 || !expanded.DNSApplicable {
+			if expanded.Limited {
+				add(resources.ExpansionLimit, "error", policy.ID, "", "dnsMatches", "")
+			} else if len(expanded.Missing) > 0 || !expanded.DNSApplicable {
 				add("INVALID_RULE_SCOPE", "error", policy.ID, "", "dnsMatches", "")
 			}
 		}
@@ -235,6 +248,10 @@ func diagnosticMessage(code string) (string, string) {
 		return "有引用指向已缺失的资源。", "依赖此资源的目标可能无法生成。"
 	case "BINDING_MISSING":
 		return "需要为此策略项选择有效出口。", "当前目标无法生成。"
+	case resources.ExpansionLimit:
+		return "代理或规则资源展开超过 100,000 边的预算。", "依赖此范围的目标无法更新。"
+	case "ARTIFACT_LIMIT":
+		return "生成产物超过 64 MiB。", "此产物无法更新。"
 	}
 	return "此项检查需要处理。", "请查看关联的定义或任务。"
 }

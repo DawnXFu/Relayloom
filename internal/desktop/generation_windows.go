@@ -63,6 +63,10 @@ func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Confi
 		return generation.Snapshot{}, nil, err
 	}
 	scope := graph.ConfigurationScope(config)
+	if scope.Limited {
+		snapshot, issues := generation.Resolve(config, target, scope, nil, previous, compatible)
+		return snapshot, issues, nil
+	}
 	owners := make(map[string][]string)
 	for _, id := range scope.Nodes {
 		owner := graph.Identities[id].Owner
@@ -130,7 +134,8 @@ func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Conf
 	}
 	snapshot, issues, err := s.resolveNodes(ctx, config, target, previous, compatible)
 	full := generation.FullSnapshot{Snapshot: snapshot}
-	if target.Format == "uri_base64" || err != nil {
+	if target.Format == "uri_base64" || err != nil ||
+		(len(issues) == 1 && issues[0].Code == resources.ExpansionLimit) {
 		return full, issues, err
 	}
 	workspace := s.workspace.workspace

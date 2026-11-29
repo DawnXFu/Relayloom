@@ -120,21 +120,26 @@ type Scope struct {
 	Sources []string
 	Missing []Ref
 	Empty   []Ref
+	Limited bool `json:"-"`
 }
 
 func (g GroupGraph) Expand(members []Ref) Scope {
 	var result Scope
 	seen := make(map[Ref]bool)
-	var visit func(Ref)
-	visit = func(ref Ref) {
+	var budget ExpansionBudget
+	var visit func(Ref) bool
+	visit = func(ref Ref) bool {
+		if !budget.Take(1) {
+			return false
+		}
 		if seen[ref] || ref.Kind == "builtin" {
-			return
+			return true
 		}
 		seen[ref] = true
 		identity, exists := g.Identities[ref.ID]
 		if !exists || identity.Missing {
 			result.Missing = append(result.Missing, ref)
-			return
+			return true
 		}
 		switch ref.Kind {
 		case "node":
@@ -146,7 +151,9 @@ func (g GroupGraph) Expand(members []Ref) Scope {
 				result.Empty = append(result.Empty, ref)
 			}
 			for _, id := range nodes {
-				visit(Ref{Kind: "node", ID: id})
+				if !visit(Ref{Kind: "node", ID: id}) {
+					return false
+				}
 			}
 		case "group":
 			result.Groups = append(result.Groups, ref.ID)
@@ -155,12 +162,17 @@ func (g GroupGraph) Expand(members []Ref) Scope {
 				result.Empty = append(result.Empty, ref)
 			}
 			for _, member := range group.Members {
-				visit(member)
+				if !visit(member) {
+					return false
+				}
 			}
 		}
+		return true
 	}
 	for _, member := range members {
-		visit(member)
+		if !visit(member) {
+			return Scope{Limited: true}
+		}
 	}
 	return result
 }
