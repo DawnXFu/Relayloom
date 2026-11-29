@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"path/filepath"
+	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -18,8 +20,35 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		log.Fatal(err)
+		reportStartupError(err)
 	}
+}
+
+// reportStartupError surfaces a fatal startup failure to the user. The packaged
+// binary is built with -H windowsgui (no console), so log.Fatal alone would hide
+// the reason; show a native message box before exiting.
+func reportStartupError(err error) {
+	log.Printf("relayloom startup failed: %v", err)
+	showMessageBox("Relayloom 启动失败", err.Error())
+	os.Exit(1)
+}
+
+var (
+	user32          = windows.NewLazySystemDLL("user32.dll")
+	procMessageBoxW = user32.NewProc("MessageBoxW")
+)
+
+func showMessageBox(caption, text string) {
+	captionPtr, err := windows.UTF16PtrFromString(caption)
+	if err != nil {
+		return
+	}
+	textPtr, err := windows.UTF16PtrFromString(text)
+	if err != nil {
+		return
+	}
+	const mbOK, mbIconError = 0x00000000, 0x00000010
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(textPtr)), uintptr(unsafe.Pointer(captionPtr)), mbOK|mbIconError)
 }
 
 func run() error {

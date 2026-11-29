@@ -161,7 +161,7 @@ try {
     } finally {
         Remove-BuildScratch $bindings
     }
-    go build -mod=readonly -tags production -o build/relayloom.exe ./cmd/relayloom
+    go build -mod=readonly -tags production -ldflags "-H windowsgui" -o build/relayloom.exe ./cmd/relayloom
 
     $candidateRoot = (New-Item -ItemType Directory -Path build/candidate -Force).FullName
     if ((Get-Item -LiteralPath $candidateRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) {
