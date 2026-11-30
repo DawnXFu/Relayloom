@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Segmented, Select, Space, Table, Tabs, Tag } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, Button, Collapse, Input, Modal, Segmented, Select, Space, Table, Tabs, Tag } from 'antd';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DefinitionSummary, DetectionScope, ImportPreview, EntryRemovalPreview, SourceDeleteImpact, SourceEntrySummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
+import { useResourceNames, useSources } from '../../shared/catalog';
 import { detectionCounts, diagnosticLabel } from '../../shared/presentation';
 import { DataState, DetailModal, Field, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
 
@@ -17,6 +18,7 @@ export function SourceImports() {
   const [opened, open] = useState<string>();
   const [renaming, setRenaming] = useState<SourceSummary>();
   const [importing, setImporting] = useState<{ source?: SourceSummary; manual?: boolean }>();
+  const [importNotice, setImportNotice] = useState<string>();
   const sources = useInfiniteQuery({ queryKey: ['sources'], initialPageParam: '',
     queryFn: ({ pageParam }) => read(SourceService.List({ cursor: pageParam })),
     getNextPageParam: (page) => page.nextCursor || undefined });
@@ -38,22 +40,23 @@ export function SourceImports() {
   return <section className="page">
     <div className="page-header"><h1>代理来源</h1><Space wrap>
       <Button onClick={() => setImporting({ manual: true })}>新增自建节点</Button>
-      <Button onClick={() => wb.drawer('检测全部节点', <DetectionPanel scope="all" />)}>检测全部</Button>
+      <Button onClick={() => wb.drawer('检测全部节点', <DetectionPanel scope="all" autoStart />)}>检测全部</Button>
       <Button type="primary" onClick={() => setImporting({})}>导入来源</Button>
     </Space></div>
     {action.notice}
+    {importNotice && <Alert type="warning" closable showIcon title={importNotice} onClose={() => setImportNotice(undefined)} />}
     <DataState loading={sources.isPending} error={sources.error} empty={!sources.data?.pages.some(page => page.items?.length)} text="暂无来源">
       <Table<SourceSummary> rowKey="id" size="small" pagination={false}
         dataSource={rows}
         expandable={{ expandedRowKeys: opened ? [opened] : [], onExpand: (next, row) => wb.guard(() => open(next ? row.id : undefined)),
           expandedRowRender: (row) => <SourceDetail source={row} /> }}
         columns={[
-          { title: '名称', render: (_, row) => <Button type="link" onClick={() => wb.guard(() => open(opened === row.id ? undefined : row.id))}>{row.name}</Button> },
-          { title: '导入日期', render: (_, row) => row.importedAt ? new Date(row.importedAt).toLocaleString() : '—' },
-          { title: '操作', render: (_, row) => <Space wrap>
+          { title: '名称', ellipsis: true, render: (_, row) => <Button type="link" onClick={() => wb.guard(() => open(opened === row.id ? undefined : row.id))}>{row.name}</Button> },
+          { title: '导入日期', width: 180, render: (_, row) => row.importedAt ? new Date(row.importedAt).toLocaleString() : '—' },
+          { title: '操作', width: 500, render: (_, row) => <Space size={4} className="table-actions">
             <Button size="small" onClick={() => setImporting({ source: row })}>追加入口</Button>
             <Button size="small" onClick={() => action.run(async () => { await read(SourceService.RefreshSource({ sourceId: row.id })); })}>刷新来源</Button>
-            <Button size="small" onClick={() => wb.drawer('来源检测 · ' + row.name, <DetectionPanel scope="source" subjectId={row.id} />)}>检测</Button>
+            <Button size="small" onClick={() => wb.drawer('来源检测 · ' + row.name, <DetectionPanel scope="source" subjectId={row.id} subjectName={row.name} autoStart />)}>检测</Button>
             <Button size="small" onClick={() => wb.guard(() => setRenaming(row))}>重命名</Button>
             <Button size="small" danger disabled={action.busy} onClick={() => wb.guard(() => previewDelete(row))}>删除来源</Button>
           </Space> },
@@ -66,7 +69,10 @@ export function SourceImports() {
         await client.invalidateQueries();
       }}>{(name, update) => <Field label="来源名称"><Input value={name} onChange={(event) => update(event.target.value)} /></Field>}</DetailModal>}
     {importing?.manual ? <ManualEditor close={() => setImporting(undefined)} />
-      : importing && <ImportModal source={importing.source} close={() => setImporting(undefined)} />}
+      : importing && <ImportModal source={importing.source} close={() => setImporting(undefined)}
+        onImported={(issues) => setImportNotice(issues > 0
+          ? `已导入来源，其中 ${issues} 条节点未通过解析。请在来源详情的“解析记录”中查看原因。`
+          : undefined)} />}
   </section>;
 }
 
@@ -93,12 +99,15 @@ function SourceDeleteConfirmation({ name, impact, onDeleted }: {
 }
 
 function DependencyList({ label, ids }: { label: string; ids: string[] }) {
+  const names = useResourceNames();
   return <div><strong>{label}（{ids.length}）</strong>
-    {ids.length > 0 && <ul>{ids.map((id) => <li key={id}><code>{id}</code></li>)}</ul>}
+    {ids.length > 0 && <ul>{ids.map((id) => <li key={id}>{names.get(id) ?? <code>{id}</code>}</li>)}</ul>}
   </div>;
 }
 
-function ImportModal({ source, close }: { source?: SourceSummary; close: () => void }) {
+function ImportModal({ source, close, onImported }: {
+  source?: SourceSummary; close: () => void; onImported: (issues: number) => void;
+}) {
   const wb = useWorkbench();
   const client = useQueryClient();
   const action = useAction();
@@ -107,43 +116,32 @@ function ImportModal({ source, close }: { source?: SourceSummary; close: () => v
   const [input, setInput] = useState('');
   const [handle, setHandle] = useState('');
   const [preview, setPreview] = useState<ImportPreview>();
-  const [previewRequired, setPreviewRequired] = useState(false);
-  async function commit() {
-    if (!preview?.token) return false;
-    await read(SourceService.CommitImport({ token: preview.token }));
+  const canImport = !action.busy && Boolean(source || name.trim()) && Boolean(kind === 'file' ? handle : input.trim());
+  async function importNow() {
+    const result = await read(SourceService.PreviewImport({ name, kind, sourceId: source?.id,
+      url: kind === 'url' ? input : undefined, text: kind === 'text' ? input : undefined,
+      inputHandle: kind === 'file' ? handle : undefined }));
+    setHandle('');
+    setPreview(result);
+    if (!result.token) return false;
+    await read(SourceService.CommitImport({ token: result.token }));
     await client.invalidateQueries({ queryKey: ['sources'] });
+    onImported(result.issueCount ?? 0);
     close();
     return true;
   }
   useDraftGuard(Boolean(name || input || handle || preview), async () => {
-    try {
-      if (action.busy) return false;
-      if (!preview?.token) {
-        setPreviewRequired(true);
-        return false;
-      }
-      return await commit();
-    }
-    catch (error) { action.run(async () => { throw error; }); return false; }
+    if (!canImport) return false;
+    try { return await importNow(); } catch { return false; }
   }, close);
   return <Modal open centered title={source ? '追加入口 · ' + source.name : '导入来源'} onCancel={() => wb.guard(close)} mask={{ closable: false }}
     footer={<Space>
       <Button onClick={() => wb.guard(close)}>取消</Button>
-      <Button loading={action.busy && !preview?.token} disabled={action.busy || !(source || name.trim()) || !(kind === 'file' ? handle : input.trim())}
-        onClick={() => action.run(async () => {
-          setPreviewRequired(false);
-          setPreview(undefined);
-          try {
-            setPreview(await read(SourceService.PreviewImport({ name, kind, sourceId: source?.id, url: kind === 'url' ? input : undefined,
-              text: kind === 'text' ? input : undefined, inputHandle: kind === 'file' ? handle : undefined })));
-          } finally { setHandle(''); }
-        })}>预览导入</Button>
-      <Button type="primary" loading={action.busy && Boolean(preview?.token)} disabled={!preview?.token}
-        onClick={() => action.run(async () => { await commit(); })}>确认导入</Button>
+      <Button type="primary" loading={action.busy} disabled={!canImport}
+        onClick={() => action.run(async () => { await importNow(); })}>导入</Button>
     </Space>}>
     <div className="editor-grid">
       {action.notice}
-      {previewRequired && <Alert type="info" title="保存前请先预览导入。" />}
       {!source && <Field label="来源名称"><Input value={name} onChange={(e) => { setName(e.target.value); setPreview(undefined); }} /></Field>}
       <Segmented value={kind} options={(Object.keys(kinds) as Kind[]).map((value) => ({ value, label: kinds[value] }))}
         onChange={(value) => { setKind(value); setInput(''); setHandle(''); setPreview(undefined); }} />
@@ -178,7 +176,7 @@ function SourceDetail({ source }: { source: SourceSummary }) {
       { key: 'entries', label: '来源入口与记录', children: <>
         <DataState loading={entries.isPending} error={entries.error}>
           <Table<SourceEntrySummary> rowKey="id" dataSource={entries.data ?? []} size="small" pagination={false} columns={[
-            { title: '入口类型', render: (_, row) => kinds[row.kind as Kind] ?? row.kind },
+            { title: '入口类型', width: 110, render: (_, row) => kinds[row.kind as Kind] ?? row.kind },
             { title: '刷新状态', render: (_, row) => <>
               <Tag color={row.status.refresh.state === 'failed' ? 'warning' : 'default'}>{({ updated: '已更新', unchanged: '无变化', failed: '刷新失败', pending: '待刷新', static: '静态' } as Record<string, string>)[row.status.refresh.state] ?? row.status.refresh.state}</Tag>
               {row.status.refresh.code && <span>{diagnosticLabel(row.status.refresh.code)}</span>}
@@ -188,8 +186,8 @@ function SourceDetail({ source }: { source: SourceSummary }) {
                 {row.status.refresh.conflicts > 0 && ' · 身份冲突 ' + row.status.refresh.conflicts}
               </small>}
             </> },
-            { title: '上次成功', render: (_, row) => row.status.refresh.lastSuccess ? new Date(row.status.refresh.lastSuccess).toLocaleString() : '—' },
-            { title: '操作', render: (_, row) => <Space wrap>
+            { title: '上次成功', width: 180, render: (_, row) => row.status.refresh.lastSuccess ? new Date(row.status.refresh.lastSuccess).toLocaleString() : '—' },
+            { title: '操作', width: 300, render: (_, row) => <Space size={4} className="table-actions">
               <Button size="small" onClick={() => setEntry(entry?.id === row.id ? undefined : row)}>解析记录</Button>
               {row.kind === 'url' && <>
                 <Button size="small" onClick={() => action.run(async () => { await read(SourceService.RefreshEntry({ entryId: row.id })); })}>刷新</Button>
@@ -204,16 +202,16 @@ function SourceDetail({ source }: { source: SourceSummary }) {
         {entry && <RawRecords entry={entry} />}
       </> },
       { key: 'nodes', label: '逻辑节点与检测', children: <div className="editor-grid">
-        <Space><Button onClick={() => wb.drawer('来源检测 · ' + source.name, <DetectionPanel scope="source" subjectId={source.id} />)}>检测概况</Button></Space>
+        <Space><Button onClick={() => wb.drawer('来源检测 · ' + source.name, <DetectionPanel scope="source" subjectId={source.id} subjectName={source.name} />)}>检测概况</Button></Space>
         <DataState loading={nodes.isPending} error={nodes.error} empty={!nodes.data?.length} text="暂无逻辑节点">
           {(nodes.data ?? []).map((node) => <div className="panel" key={node.id}>
             <div className="section-header"><strong>{node.name}</strong>
-              <Button size="small" onClick={() => wb.drawer('逻辑节点检测 · ' + node.name, <DetectionPanel scope="node" subjectId={node.id} />)}>检测节点</Button></div>
+              <Button size="small" onClick={() => wb.drawer('逻辑节点检测 · ' + node.name, <DetectionPanel scope="node" subjectId={node.id} subjectName={node.name} />)}>检测节点</Button></div>
             <Table<DefinitionSummary> rowKey="id" dataSource={node.definitions ?? []} size="small" pagination={false} columns={[
-              { title: '连接定义', dataIndex: 'name' },
-              { title: '协议', render: (_, row) => [row.protocol, row.transport, row.tls && 'TLS'].filter(Boolean).join(' · ') },
-              { title: '操作', render: (_, row) => <Space wrap>
-                <Button size="small" onClick={() => wb.drawer('连接定义检测 · ' + row.name, <DetectionPanel scope="definition" subjectId={row.id} />)}>检测结果</Button>
+              { title: '连接定义', dataIndex: 'name', ellipsis: true },
+              { title: '协议', width: 180, render: (_, row) => [row.protocol, row.transport, row.tls && 'TLS'].filter(Boolean).join(' · ') },
+              { title: '操作', width: 280, render: (_, row) => <Space size={4} className="table-actions">
+                <Button size="small" onClick={() => wb.drawer('连接定义检测 · ' + row.name, <DetectionPanel scope="definition" subjectId={row.id} subjectName={row.name} />)}>检测结果</Button>
                 {row.manual && <><Button size="small" onClick={() => setManual(row)}>编辑</Button><Button size="small" danger onClick={() => wb.guard(() => action.run(async () => {
                   const impact = await read(SourceService.PreviewDeleteManualDefinition({ id: row.id, expectedRevision: row.revision }));
                   setDeleteManual({ definition: row, impact });
@@ -271,8 +269,8 @@ function RawRecords({ entry }: { entry: SourceEntrySummary }) {
   return <DataState loading={records.isPending} error={records.error}>
     <Table rowKey="index" pagination={false} size="small" dataSource={records.data?.pages.flatMap((page) => page.items ?? [])}
       columns={[
-        { title: '序号', dataIndex: 'index' }, { title: '协议', dataIndex: 'protocol' },
-        { title: '解析状态', dataIndex: 'state', render: (state: string) => ({ complete: '完整', unsupported: '暂未支持', error: '异常', non_node: '非节点' }[state] ?? state) },
+        { title: '序号', dataIndex: 'index', width: 70 }, { title: '协议', dataIndex: 'protocol', width: 110 },
+        { title: '解析状态', dataIndex: 'state', width: 110, render: (state: string) => ({ complete: '完整', unsupported: '暂未支持', error: '异常', non_node: '非节点' }[state] ?? state) },
         { title: '诊断', render: (_, record) => record.identityConflict ? '节点身份关联冲突' : record.code && diagnosticLabel(record.code) },
       ]} />
     {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>更多记录</Button>}
@@ -281,30 +279,80 @@ function RawRecords({ entry }: { entry: SourceEntrySummary }) {
 
 const probeState: Record<string, string> = { pass: '通过', fail: '失败', not_tested: '未检测', indeterminate: '无法确认' };
 
-function DetectionPanel(scope: DetectionScope) {
+function DetectionPanel(scope: DetectionScope & { autoStart?: boolean; subjectName?: string }) {
   const action = useAction();
   const [endpointIds, setEndpoints] = useState<string[]>([]);
+  const autoStarted = useRef(false);
   const key = ['detection', scope.scope, scope.subjectId];
   const summary = useQuery({ queryKey: [...key, 'summary'], queryFn: () => read(TasksService.GetDetectionSummary(scope)) });
   const results = useQuery({ queryKey: [...key, 'results'], queryFn: () => read(TasksService.ListDetectionResults(scope)) });
   const settings = useQuery({ queryKey: ['workspace', 'settings'], queryFn: () => read(WorkspaceService.GetSettings()) });
+  const nodes = useQuery({
+    queryKey: ['source-nodes', scope.subjectId],
+    queryFn: () => read(SourceService.ListNodes({ sourceId: scope.subjectId! })),
+    enabled: scope.scope === 'source' && Boolean(scope.subjectId),
+  });
+  const sources = useSources();
+  const allNodes = useQuery({
+    queryKey: ['detection-nodes', 'all'],
+    enabled: scope.scope === 'all' && Boolean(sources.data),
+    queryFn: async () => {
+      const pages = await Promise.all((sources.data ?? []).map((source) => read(SourceService.ListNodes({ sourceId: source.id }))));
+      return pages.flatMap((page) => page ?? []);
+    },
+  });
+  const nodeDetail = useQuery({
+    queryKey: ['detection-node', scope.subjectId],
+    enabled: scope.scope === 'node' && Boolean(scope.subjectId),
+    queryFn: () => read(SourceService.GetNode({ id: scope.subjectId! })),
+  });
   const endpoints = settings.data?.detectionEndpoints ?? [];
+  const names = new Map<string, string>();
+  const knownNodes = scope.scope === 'all' ? allNodes.data ?? [] : scope.scope === 'source' ? nodes.data ?? [] : [nodeDetail.data];
+  for (const node of knownNodes) {
+    if (!node) continue;
+    for (const definition of node.definitions ?? []) {
+      names.set(definition.id, definition.name && definition.name !== node.name ? `${node.name} / ${definition.name}` : node.name);
+    }
+  }
+  async function start() {
+    await read(TasksService.StartDetection({
+      ...scope, requestId: crypto.randomUUID(), endpointIds: endpointIds.length ? endpointIds : undefined,
+    }));
+    window.setTimeout(() => {
+      void summary.refetch();
+      void results.refetch();
+    }, 1500);
+    window.setTimeout(() => {
+      void summary.refetch();
+      void results.refetch();
+    }, 5000);
+  }
+  useEffect(() => {
+    if (!scope.autoStart || autoStarted.current || !settings.data) return;
+    autoStarted.current = true;
+    void start();
+    // Auto-start only once per opened panel; explicit re-runs use the button.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.data]);
   return <div className="editor-grid">
     {action.notice}
-    <Field label="检测端点"><Select mode="multiple" value={endpointIds} onChange={setEndpoints} placeholder="使用工作区默认端点"
-      options={endpoints.map((endpoint) => ({ value: endpoint.id, label: endpoint.name }))} /></Field>
-    <Button type="primary" loading={action.busy} onClick={() => action.run(async () => {
-      await read(TasksService.StartDetection({ ...scope, requestId: crypto.randomUUID(), endpointIds: endpointIds.length ? endpointIds : undefined }));
-    })}>开始检测</Button>
+    <Space><Button type="primary" loading={action.busy} onClick={() => action.run(start)}>重新检测</Button>
+      <span>使用默认连通性检测端点，打开面板时会自动开始一次。</span></Space>
+    <Collapse ghost items={[{ key: 'advanced', label: '高级：自定义检测端点', children:
+      <Field label="检测端点"><Select mode="multiple" value={endpointIds} onChange={setEndpoints} placeholder="使用工作区默认端点"
+        options={endpoints.map((endpoint) => ({ value: endpoint.id, label: endpoint.name }))} /></Field> }]} />
     <DataState loading={summary.isPending} error={summary.error}>
       <Space wrap>{detectionCounts(summary.data).map((item) => <Tag key={item.label} color={item.color}>{item.label} {item.count}</Tag>)}</Space>
     </DataState>
     <DataState loading={results.isPending} error={results.error} empty={!results.data?.length} text="暂无当前连接参数的检测结果">
       {(results.data ?? []).map((result) => <div className="panel" key={result.definitionId + '/' + result.endpointId}>
-        <strong>{endpoints.find((endpoint) => endpoint.id === result.endpointId)?.name ?? result.endpointId}</strong>
-        <p>TCP {probeState[result.tcpState] ?? result.tcpState} · UDP {probeState[result.udpState] ?? result.udpState}</p>
-        <small>{[result.latencyMs !== undefined && result.latencyMs + ' ms', result.exitIp, result.geo,
-          result.reason && diagnosticLabel(result.reason), new Date(result.checkedAt).toLocaleString()].filter(Boolean).join(' · ')}</small>
+        <strong>{names.get(result.definitionId) ?? scope.subjectName ?? result.definitionId}</strong>
+        <p>TCP {probeState[result.tcpState] ?? result.tcpState} · UDP {probeState[result.udpState] ?? result.udpState}
+          {result.latencyMs !== undefined && <span> · {result.latencyMs} ms</span>}</p>
+        <small>{[endpoints.find((endpoint) => endpoint.id === result.endpointId)?.name ?? result.endpointId,
+          result.exitIp, result.geo, result.reason && diagnosticLabel(result.reason),
+          new Date(result.checkedAt).toLocaleString()].filter(Boolean).join(' · ')}</small>
       </div>)}
     </DataState>
   </div>;

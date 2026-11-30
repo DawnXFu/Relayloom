@@ -47,23 +47,59 @@ type SourceEntrySummary struct {
 	Status EntryStatus `json:"status"`
 }
 
-func parseManual(draft ManualDefinitionDraft) (storedSourceInput, bool) {
+// parseManual returns the stored input or the precise parse error code so the
+// desktop binding can explain why a link was rejected instead of a generic
+// "invalid input".
+func parseManual(draft ManualDefinitionDraft) (storedSourceInput, string) {
 	name := strings.TrimSpace(draft.Name)
 	if name == "" || len(name) > 160 || strings.ContainsFunc(name, unicode.IsControl) || strings.Contains(name, "://") || len(draft.URI) > 8192 {
-		return storedSourceInput{}, false
+		return storedSourceInput{}, "INVALID_INPUT"
 	}
 	input := sourceinput.Parse([]byte(draft.URI))
 	if input.Format != "uri" || len(input.Records) != 1 || input.Records[0].State != source.Complete {
-		return storedSourceInput{}, false
+		code := input.Code
+		if len(input.Records) == 1 && input.Records[0].Code != "" {
+			code = input.Records[0].Code
+		}
+		if code == "" {
+			code = "INVALID_INPUT"
+		}
+		return storedSourceInput{}, code
 	}
 	input.Records[0].Name = name
-	return storedSourceInput{Input: input, Manual: true}, true
+	return storedSourceInput{Input: input, Manual: true}, ""
+}
+
+func manualParseMessage(code string) string {
+	switch code {
+	case "", "INVALID_INPUT":
+		return "请输入有效的名称和单条节点链接。"
+	case "UNSUPPORTED_ANYTLS_OPTIONS":
+		return "该 anytls 链接包含暂不支持的参数。"
+	case "INVALID_ANYTLS_OPTIONS":
+		return "anytls 参数无效，请检查 udp 与空闲会话设置。"
+	case "INVALID_TLS_OPTIONS":
+		return "TLS 参数无效，请检查 insecure、alpn 与 sni。"
+	case "INVALID_ENDPOINT":
+		return "节点地址或端口无效。"
+	case "INVALID_URI":
+		return "节点链接格式不正确。"
+	case "UNSUPPORTED_PROTOCOL":
+		return "暂不支持该节点协议。"
+	}
+	if reason, _, _ := diagnosticMessage(code); reason != "" {
+		return reason
+	}
+	return "请输入有效的名称和单条节点链接。"
 }
 
 func (s *SourceService) CreateManualDefinition(ctx context.Context, draft ManualDefinitionDraft) Result[DefinitionSummary] {
-	input, ok := parseManual(draft)
-	if !ok || draft.DefinitionID != "" || draft.ExpectedRevision != "" {
-		return problem[DefinitionSummary]("INVALID_INPUT", "请输入有效的名称和单条节点链接。")
+	input, code := parseManual(draft)
+	if code != "" || draft.DefinitionID != "" || draft.ExpectedRevision != "" {
+		if code == "" {
+			code = "INVALID_INPUT"
+		}
+		return problem[DefinitionSummary](code, manualParseMessage(code))
 	}
 	sourceID, srcErr := uuid.NewRandom()
 	entryID, entryErr := uuid.NewRandom()
@@ -98,9 +134,12 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 }
 
 func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft ManualDefinitionDraft) Result[DefinitionSummary] {
-	input, ok := parseManual(draft)
-	if !ok || !validUUID(draft.DefinitionID) {
-		return problem[DefinitionSummary]("INVALID_INPUT", "请输入有效的名称和单条节点链接。")
+	input, code := parseManual(draft)
+	if code != "" || !validUUID(draft.DefinitionID) {
+		if code == "" || !validUUID(draft.DefinitionID) {
+			code = "INVALID_INPUT"
+		}
+		return problem[DefinitionSummary](code, manualParseMessage(code))
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()

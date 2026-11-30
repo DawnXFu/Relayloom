@@ -126,6 +126,31 @@ func encode(connection source.Connection, name string) string {
 		if tls.Insecure {
 			query.Set("insecure", "1")
 		}
+	case "anytls":
+		if tls == nil {
+			return ""
+		}
+		set("alpn", strings.Join(tls.ALPN, ","))
+		set("fp", tls.Fingerprint)
+		if tls.Insecure {
+			query.Set("insecure", "1")
+		}
+		if connection.UDP != nil {
+			if *connection.UDP {
+				query.Set("udp", "1")
+			} else {
+				query.Set("udp", "0")
+			}
+		}
+		if connection.IdleSessionCheckInterval != nil {
+			query.Set("idle-session-check-interval", strconv.Itoa(*connection.IdleSessionCheckInterval))
+		}
+		if connection.IdleSessionTimeout != nil {
+			query.Set("idle-session-timeout", strconv.Itoa(*connection.IdleSessionTimeout))
+		}
+		if connection.MinIdleSession != nil {
+			query.Set("min-idle-session", strconv.Itoa(*connection.MinIdleSession))
+		}
 	default:
 		return ""
 	}

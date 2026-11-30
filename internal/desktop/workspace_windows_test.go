@@ -175,3 +175,41 @@ func TestKernelFileSelectionKeepClearAndCannotReplay(t *testing.T) {
 		t.Fatal("clearing kernel configuration retained settings")
 	}
 }
+
+func TestBundledSingBoxDiscovery(t *testing.T) {
+	dir := t.TempDir()
+	if cfg := bundledSingBoxConfigFromDir(dir); cfg.Path != "" || len(cfg.Approved) != 0 {
+		t.Fatalf("unexpected bundled kernel when absent: %+v", cfg)
+	}
+	kernelDir := filepath.Join(dir, "kernels")
+	if err := os.MkdirAll(kernelDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	exePath := filepath.Join(kernelDir, "sing-box.exe")
+	if err := os.WriteFile(exePath, []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := bundledSingBoxConfigFromDir(dir)
+	if cfg.Path != exePath || !slices.Equal(cfg.Approved[bundledSingBoxSHA256], []string{bundledSingBoxVersion}) {
+		t.Fatalf("bundled kernel discovery mismatch: %+v", cfg)
+	}
+}
+
+func TestDefaultDetectionEndpointIsConfigured(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	settings := requireGenerationResult(t, NewWorkspaceService(workspace).GetSettings(ctx))
+	for _, endpoint := range settings.DetectionEndpoints {
+		if endpoint.ID == "default" {
+			if endpoint.TCPURL != "https://www.gstatic.com/generate_204" || endpoint.Name != "默认连通性检测（gstatic 204）" {
+				t.Fatalf("unexpected default endpoint: %+v", endpoint)
+			}
+			return
+		}
+	}
+	t.Fatal("default detection endpoint missing")
+}

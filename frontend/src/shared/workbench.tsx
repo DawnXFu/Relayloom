@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Button, Drawer, Empty, Input, Modal, Space, Spin, Tag, Tooltip } from 'antd';
+import { Alert, Button, Drawer, Empty, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { failureMessage, ServiceError } from './api';
@@ -151,15 +151,24 @@ export function useAction() {
   };
 }
 
-export type PickOption<T> = { key: string; value: T; label: string; description?: string; disabled?: boolean };
+export type PickOption<T> = { key: string; value: T; label: string; description?: string; kind?: string; disabled?: boolean };
+
+const pickerKinds = [
+  { value: 'all', label: '全部' }, { value: 'source', label: '订阅来源' }, { value: 'node', label: '单个节点' },
+  { value: 'group', label: '代理组' }, { value: 'builtin', label: '内置出口' },
+];
 
 export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
   options: PickOption<T>[]; selected: string[]; onPick: (value: T) => void; onClose: () => void;
 }) {
   const [search, setSearch] = useState('');
-  const shown = options.filter((row) => !search || (row.label + ' ' + (row.description ?? '')).toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  const [category, setCategory] = useState('all');
+  const categorised = options.some((row) => row.kind);
+  const shown = options.filter((row) => (category === 'all' || row.kind === category) &&
+    (!search || (row.label + ' ' + (row.description ?? '')).toLocaleLowerCase().includes(search.toLocaleLowerCase())));
   return <div className="editor-grid">
     <Input.Search aria-label="搜索资源" placeholder="搜索资源" value={search} onChange={(e) => setSearch(e.target.value)} />
+    {categorised && <Segmented value={category} options={pickerKinds} onChange={(value) => setCategory(String(value))} />}
     <DataState empty={!shown.length} text="没有匹配的资源">
       {shown.map((row) => <div className="picker-row" key={row.key}>
         <span><strong>{row.label}</strong>{row.description && <small>{row.description}</small>}</span>

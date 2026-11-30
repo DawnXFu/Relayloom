@@ -63,8 +63,23 @@ func proxy(node generation.Selection) map[string]any {
 		if tls.ServerName != "" {
 			p["sni"] = tls.ServerName
 		}
+		if fp := targetconfig.TLSFingerprint(*tls); fp != "" {
+			p["client-fingerprint"] = fp
+		}
 		if c.Obfs != "" {
 			p["obfs"], p["obfs-password"] = c.Obfs, c.ObfsSecret
+		}
+		if c.Protocol == "anytls" {
+			// Mihomo parses these as integer seconds, not duration strings.
+			if c.IdleSessionCheckInterval != nil {
+				p["idle-session-check-interval"] = *c.IdleSessionCheckInterval
+			}
+			if c.IdleSessionTimeout != nil {
+				p["idle-session-timeout"] = *c.IdleSessionTimeout
+			}
+			if c.MinIdleSession != nil {
+				p["min-idle-session"] = *c.MinIdleSession
+			}
 		}
 		return p
 	}
@@ -187,7 +202,9 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	return data, issues, nil
 }
 
-func defaultUDP(c source.Connection) bool { return c.Protocol == "hysteria2" }
+func defaultUDP(c source.Connection) bool {
+	return c.Protocol == "hysteria2" || c.Protocol == "anytls"
+}
 
 func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) []string {
 	rules := []string{}

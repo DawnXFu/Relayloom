@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/google/uuid"
@@ -14,19 +15,28 @@ import (
 )
 
 func parseURI(value string) source.Record {
+	// Split the display name before parsing so a literal '%' in it (for
+	// example "ChatGPT 50%") cannot fail the whole URI as an escape error.
+	base, rawName, hasName := strings.Cut(value, "#")
+	name := rawName
+	if hasName {
+		if decoded, err := url.QueryUnescape(rawName); err == nil {
+			name = decoded
+		}
+	}
+	value = base
 	scheme, authority, found := strings.Cut(value, "://")
 	if !found {
 		return invalid("INVALID_URI")
 	}
 	scheme = strings.ToLower(scheme)
 	switch scheme {
-	case "ss", "vless", "hy2", "hysteria2", "trojan":
+	case "ss", "vless", "hy2", "hysteria2", "trojan", "anytls":
 	default:
 		return unsupported("UNSUPPORTED_PROTOCOL")
 	}
-	if scheme == "ss" && !strings.Contains(strings.SplitN(authority, "#", 2)[0], "@") {
-		encoded, name, hasName := strings.Cut(authority, "#")
-		decoded, ok := decodeBase64(encoded, false)
+	if scheme == "ss" && !strings.Contains(authority, "@") {
+		decoded, ok := decodeBase64(authority, false)
 		separator := strings.LastIndexByte(string(decoded), '@')
 		if !ok || separator < 0 {
 			return invalid("INVALID_SHADOWSOCKS_CREDENTIAL")
@@ -37,9 +47,6 @@ func parseURI(value string) source.Record {
 			return invalid("INVALID_SHADOWSOCKS_CREDENTIAL")
 		}
 		value = "ss://" + url.UserPassword(method, secret).String() + "@" + address
-		if hasName {
-			value += "#" + name
-		}
 	}
 	u, err := url.Parse(value)
 	if err != nil || u.User == nil || u.Opaque != "" || (u.EscapedPath() != "" && u.EscapedPath() != "/") {
@@ -49,14 +56,16 @@ func parseURI(value string) source.Record {
 	if err != nil {
 		return invalid("INVALID_URI_QUERY")
 	}
-	for _, values := range query {
-		if len(values) != 1 {
+	for key, values := range query {
+		// Repeated alpn parameters are merged below; every other repeated key
+		// stays ambiguous.
+		if len(values) != 1 && !(scheme == "anytls" && key == "alpn") {
 			return invalid("AMBIGUOUS_URI_QUERY")
 		}
 	}
 	address := canonicalHost(u.Hostname())
 	port := u.Port()
-	if port == "" && (scheme == "hy2" || scheme == "hysteria2") && !strings.HasSuffix(u.Host, ":") {
+	if port == "" && (scheme == "hy2" || scheme == "hysteria2" || scheme == "anytls") && !strings.HasSuffix(u.Host, ":") {
 		port = "443"
 	}
 	number, err := strconv.ParseUint(port, 10, 16)
@@ -120,8 +129,99 @@ func parseURI(value string) source.Record {
 		}
 		connection.TLS = tls
 		connection.Transport.Kind = "tcp"
+	case "anytls":
+		if !onlyQuery(query, "sni", "peer", "insecure", "allowInsecure", "alpn", "fp", "client-fingerprint",
+			"udp", "security", "type", "idle-session-check-interval", "idle-session-timeout", "min-idle-session") ||
+			!emptyOr(strings.ToLower(query.Get("security")), "tls") || !emptyOr(strings.ToLower(query.Get("type")), "tcp") {
+			return unsupported("UNSUPPORTED_ANYTLS_OPTIONS")
+		}
+		if hasPassword {
+			connection.Credential += ":" + password
+		}
+		serverName := query.Get("sni")
+		if serverName == "" {
+			serverName = query.Get("peer")
+		}
+		fingerprint := query.Get("fp")
+		if fingerprint == "" {
+			fingerprint = query.Get("client-fingerprint")
+		}
+		insecure := query.Get("insecure")
+		if allow := query.Get("allowInsecure"); allow != "" {
+			first, ok := parseInsecure(insecure)
+			second, allowed := parseInsecure(allow)
+			if insecure != "" && (!ok || !allowed || first != second) {
+				return invalid("INVALID_TLS_OPTIONS")
+			}
+			insecure = allow
+		}
+		tls, ok := parseTLS(serverName, insecure, joinALPN(query["alpn"]), fingerprint)
+		if !ok {
+			return invalid("INVALID_TLS_OPTIONS")
+		}
+		if value := strings.ToLower(strings.TrimSpace(query.Get("udp"))); value != "" {
+			var udp bool
+			switch value {
+			case "1", "true":
+				udp = true
+			case "0", "false":
+				udp = false
+			default:
+				return invalid("INVALID_ANYTLS_OPTIONS")
+			}
+			connection.UDP = &udp
+		}
+		for key, target := range map[string]**int{
+			"idle-session-check-interval": &connection.IdleSessionCheckInterval,
+			"idle-session-timeout":        &connection.IdleSessionTimeout,
+			"min-idle-session":            &connection.MinIdleSession,
+		} {
+			raw := strings.TrimSpace(query.Get(key))
+			if raw == "" {
+				continue
+			}
+			seconds, ok := parseSeconds(raw)
+			if !ok {
+				return invalid("INVALID_ANYTLS_OPTIONS")
+			}
+			value := seconds
+			*target = &value
+		}
+		connection.TLS = tls
 	}
-	return validateConnection(connection, u.Fragment)
+	return validateConnection(connection, name)
+}
+
+func joinALPN(values []string) string {
+	var protocols []string
+	for _, value := range values {
+		for _, item := range strings.Split(value, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				protocols = append(protocols, item)
+			}
+		}
+	}
+	return strings.Join(protocols, ",")
+}
+
+func parseSeconds(value string) (int, bool) {
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return seconds, seconds >= 0
+	}
+	if span, err := time.ParseDuration(value); err == nil && span >= 0 {
+		return int(span / time.Second), true
+	}
+	return 0, false
+}
+
+func parseInsecure(value string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "0", "false":
+		return false, true
+	case "1", "true":
+		return true, true
+	}
+	return false, false
 }
 
 func parseVLESS(query url.Values, connection *source.Connection) string {
@@ -183,8 +283,8 @@ func parseVLESS(query url.Values, connection *source.Connection) string {
 }
 
 func parseTLS(serverName, insecure, alpn, fingerprint string) (*source.TLS, bool) {
-	if serverName != "" && canonicalHost(serverName) == "" ||
-		(insecure != "" && insecure != "0" && insecure != "1") {
+	skipVerify, ok := parseInsecure(insecure)
+	if !ok || (serverName != "" && canonicalHost(serverName) == "") {
 		return nil, false
 	}
 	switch fingerprint {
@@ -201,7 +301,7 @@ func parseTLS(serverName, insecure, alpn, fingerprint string) (*source.TLS, bool
 			}
 		}
 	}
-	return &source.TLS{ServerName: canonicalHost(serverName), Insecure: insecure == "1", ALPN: protocols, Fingerprint: fingerprint}, true
+	return &source.TLS{ServerName: canonicalHost(serverName), Insecure: skipVerify, ALPN: protocols, Fingerprint: fingerprint}, true
 }
 
 func canonicalHost(host string) string {

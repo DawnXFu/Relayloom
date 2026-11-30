@@ -42,6 +42,9 @@ func TestStructuredFormatsNormalizeWithoutDroppingSemantics(t *testing.T) {
 		{"sing-box", `{"outbounds":[{"type":"shadowsocks","tag":"fixture","server":"proxy.example","server_port":443,"method":"aes-128-gcm","password":"synthetic"},{"type":"direct","tag":"direct"}]}`, "singbox_json", "ss", true},
 		{"xray", `{"outbounds":[{"protocol":"vless","tag":"fixture","settings":{"vnext":[{"address":"proxy.example","port":443,"users":[{"id":"9d3c67ca-47af-4fa8-b7c1-491120a4de0d","encryption":"none"}]}]},"streamSettings":{"network":"ws","security":"tls","tlsSettings":{"serverName":"front.example"},"wsSettings":{"path":"/synthetic"}}}]}`, "xray_json", "vless", false},
 		{"hysteria2", "hy2://synthetic@PROXY.example/?obfs=salamander&obfs-password=fixture&sni=front.example#fixture", "uri", "hysteria2", false},
+		{"anytls uri", "anytls://secret@PROXY.example/?sni=front.example&alpn=h2&fp=chrome&insecure=1&udp=1#fixture", "uri", "anytls", false},
+		{"anytls mihomo", "proxies:\n  - {name: fixture, type: anytls, server: PROXY.example, port: 443, password: secret, sni: front.example, client-fingerprint: chrome, alpn: [h2], skip-cert-verify: true, udp: true}\n", "clash_yaml", "anytls", false},
+		{"anytls sing-box", `{"outbounds":[{"type":"anytls","tag":"fixture","server":"proxy.example","server_port":443,"password":"secret","tls":{"enabled":true,"server_name":"front.example","insecure":true,"alpn":["h2"],"utls":{"enabled":true,"fingerprint":"chrome"}}}]}`, "singbox_json", "anytls", false},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			input := Parse([]byte(fixture.raw))
@@ -84,5 +87,54 @@ func TestInputRejectsWholeFailuresAndAmbiguousFields(t *testing.T) {
 		if input := Parse([]byte(fixture.raw)); input.Usable || input.Code != fixture.code {
 			t.Fatalf("unexpected failure: %s, expected %s", input.Code, fixture.code)
 		}
+	}
+}
+
+func TestURITextOnlyLooksAtFirstMeaningfulLine(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want bool
+	}{
+		{"# comment\nss://YWVzLTEyOC1nY206c3ludGhldGlj@proxy.example:443#fixture\n", true},
+		{"proxies:\n  - {type: ss, dns: [tls://1.1.1.1]}\n", false},
+		{"https://example.com/subscription", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := isURIText([]byte(c.raw)); got != c.want {
+			t.Fatalf("isURIText(%q) = %v, want %v", c.raw, got, c.want)
+		}
+	}
+}
+
+func TestAnyTLSOptionsSurviveEveryFormat(t *testing.T) {
+	for _, fixture := range []struct {
+		name, raw string
+	}{
+		{"uri", "anytls://secret@proxy.example:443?sni=front.example&client-fingerprint=chrome&alpn=h2%2Ch3&udp=1&idle-session-check-interval=30&idle-session-timeout=60&min-idle-session=2#50%节点"},
+		{"clash", "proxies:\n  - {name: fixture, type: anytls, server: proxy.example, port: 443, password: secret, sni: front.example, client-fingerprint: chrome, alpn: \"h2,h3\", skip-cert-verify: true, udp: true, tfo: false, mptcp: false, smux: {enabled: false}, idle-session-check-interval: 30s, idle-session-timeout: 60, min-idle-session: 2}\n"},
+		{"sing-box", `{"outbounds":[{"type":"anytls","tag":"fixture","server":"proxy.example","server_port":443,"password":"secret","idle_session_check_interval":"30s","idle_session_timeout":"60s","min_idle_session":2,"tls":{"enabled":true,"server_name":"front.example","alpn":["h2","h3"],"utls":{"enabled":false,"fingerprint":"chrome"}}}]}`},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			input := Parse([]byte(fixture.raw))
+			if !input.Usable || len(input.Records) != 1 || input.Records[0].State != source.Complete {
+				t.Fatalf("unexpected parse result: %#v", input)
+			}
+			connection := input.Records[0].Connection
+			if connection == nil || connection.Protocol != "anytls" || connection.TLS == nil {
+				t.Fatalf("anytls connection missing: %#v", connection)
+			}
+			if connection.IdleSessionCheckInterval == nil || *connection.IdleSessionCheckInterval != 30 ||
+				connection.IdleSessionTimeout == nil || *connection.IdleSessionTimeout != 60 ||
+				connection.MinIdleSession == nil || *connection.MinIdleSession != 2 {
+				t.Fatalf("idle settings lost: %#v", connection)
+			}
+			if strings.Join(connection.TLS.ALPN, ",") != "h2,h3" {
+				t.Fatalf("ALPN lost: %#v", connection.TLS.ALPN)
+			}
+		})
+	}
+	if name := Parse([]byte("anytls://secret@proxy.example:443#50%节点")).Records[0].Name; name != "50%节点" {
+		t.Fatalf("name with bare percent mangled: %q", name)
 	}
 }

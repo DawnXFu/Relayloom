@@ -1,6 +1,6 @@
 # G5 批次 C/D · 真机桌面走查与真实流量验收清单
 
-日期：2026-11-29 · 固定候选：`build/candidate/relayloom-windows-x64/relayloom.exe`（SHA-256 `47ecb2f6a52acaf4e744f9d253492bce1bdefd1de2aafd4db8e2c530686a6e6f`；`build/` 目录的 Low 完整性标签已于 2026-11-29 修复为 Medium，可从 `build/candidate` 或桌面副本 `%USERPROFILE%\Desktop\relayloom-windows-x64` 运行）
+日期：2026-11-29 · 固定候选：`build/candidate/relayloom-windows-x64/relayloom.exe`（SHA-256 `b364c21bcfa004142aedc6ebdea22f72cbc6ab2caacd205e2e67da59da5f2411`；随包已内置可核验的 `kernels/sing-box.exe`，SHA-256 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`；可从 `build/candidate` 或桌面副本 `%USERPROFILE%\Desktop\relayloom-windows-x64` 运行）
 已放行内核：`sing-box v1.14.6`、`Mihomo v1.19.34`、`Xray-core v26.11.9`（见 [G5-KERNEL-SECURITY.md](G5-KERNEL-SECURITY.md)）
 
 > 请在 Windows 11 x64（本机或干净虚拟机）按顺序执行并勾选结果，遇异常记录现象/错误码反馈给 Agent。**切勿将真实订阅 URL、节点密钥或未脱敏日志写入仓库。**
@@ -17,13 +17,10 @@
 
 ## C2 · 设置页：sing-box 放行核验与工作区备份恢复（M-AC-12 / M-AC-18 / M-AC-19 / M-AC-24）
 
-- [ ] **C2-1 原生 `.exe` 选择与放行核验**：
-  1. 进入 **设置 → 外部检测内核（sing-box） → 配置**。
-  2. 点击 **选择 .exe**，在原生文件对话框中选中 `build/g5-kernels/sing-box-v1.14.6/sing-box-1.14.6-windows-amd64/sing-box.exe`（界面只显示已选择状态/文件名，不暴露完整绝对路径）。
-  3. 添加允许项：
-     - **SHA-256**：`fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`
-     - **Version**：`1.14.6`
-  4. 保存设置后点击 **核验已配置内核**，确认状态变为 **摘要与版本已核验**（绿色标签）。
+- [ ] **C2-1 随包检测内核核验（或自定义 `.exe` 替换）**：
+  1. 进入 **设置 → 检测内核（sing-box）**。
+  2. 确认随包内置的 `sing-box.exe` 与 `v1.14.6` 已自动就绪，直接点击 **核验已配置内核**，确认状态变为 **摘要与版本已核验**（绿色标签）。
+  3. （可选）如需替换为自定义版本，点击 **配置 → 选择 .exe**，在原生文件对话框中选中外部 `sing-box.exe` 并填写对应 SHA-256 与 Version 保存后核验。
 - [ ] **C2-2 检测端点配置**：在设置页添加一个真实可达的 TCP 检测 URL（如 `https://www.gstatic.com/generate_204`）和 UDP 检测地址（如 `1.1.1.1:53`），设为默认检测端点并保存。
 - [ ] **C2-3 备份与确认恢复**：点击 **备份工作区** 通过原生保存对话框保存备份文件；做一处测试修改后点击 **选择备份以恢复**，确认弹窗提示后恢复并验证数据回退到备份时刻。
 

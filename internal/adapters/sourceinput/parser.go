@@ -59,12 +59,23 @@ func Parse(raw []byte) source.Input {
 }
 
 func isURIText(text []byte) bool {
+	// Only the first meaningful line decides. Scanning the whole file let a
+	// `tls://` address inside a Clash YAML document turn it into "URI text".
 	for line := range strings.Lines(string(text)) {
 		line = strings.TrimSpace(line)
-		scheme, _, found := strings.Cut(line, "://")
-		if found && scheme != "" && !strings.ContainsAny(scheme, " \t:") && scheme != "http" && scheme != "https" {
-			return true
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
 		}
+		scheme, _, found := strings.Cut(line, "://")
+		if !found || scheme == "" || scheme == "http" || scheme == "https" {
+			return false
+		}
+		for _, c := range scheme {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '+' || c == '.' || c == '-') {
+				return false
+			}
+		}
+		return true
 	}
 	return false
 }

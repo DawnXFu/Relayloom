@@ -34,9 +34,47 @@ func reportStartupError(err error) {
 }
 
 var (
-	user32          = windows.NewLazySystemDLL("user32.dll")
-	procMessageBoxW = user32.NewProc("MessageBoxW")
+	user32               = windows.NewLazySystemDLL("user32.dll")
+	kernel32             = windows.NewLazySystemDLL("kernel32.dll")
+	procMessageBoxW      = user32.NewProc("MessageBoxW")
+	procGetModuleHandleW = kernel32.NewProc("GetModuleHandleW")
+	procLoadImageW       = user32.NewProc("LoadImageW")
+	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
+	procSendMessageW     = user32.NewProc("SendMessageW")
 )
+
+// applyWindowIcons gives the window the same icon as the tray. The group icon
+// lives in rsrc_windows_amd64.syso under resource ID 3, matching the Wails
+// LoadIconWithResourceID / NewIconFromResource ID.
+func applyWindowIcons(hwnd uintptr) {
+	if hwnd == 0 {
+		return
+	}
+	const (
+		wmSetIcon  = 0x0080
+		imageIcon  = 1
+		iconSmall  = 0
+		iconBig    = 1
+		smCxIcon   = 11
+		smCyIcon   = 12
+		smCxSmIcon = 49
+		smCySmIcon = 50
+	)
+	instance, _, _ := procGetModuleHandleW.Call(0)
+	for _, slot := range []struct {
+		kind, cx, cy uintptr
+	}{
+		{iconSmall, smCxSmIcon, smCySmIcon},
+		{iconBig, smCxIcon, smCyIcon},
+	} {
+		cx, _, _ := procGetSystemMetrics.Call(slot.cx)
+		cy, _, _ := procGetSystemMetrics.Call(slot.cy)
+		icon, _, _ := procLoadImageW.Call(instance, 3, imageIcon, cx, cy, 0)
+		if icon != 0 {
+			procSendMessageW.Call(hwnd, wmSetIcon, slot.kind, icon)
+		}
+	}
+}
 
 func showMessageBox(caption, text string) {
 	captionPtr, err := windows.UTF16PtrFromString(caption)
@@ -77,9 +115,14 @@ func runWorkspace(directory string) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("task.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("diagnostics.changed")
 	workspaceService := desktop.NewWorkspaceService(workspace)
+	resourcesService := desktop.NewResourcesService(workspaceService)
+	if err := desktop.SeedDefaultPresetsIfNeeded(context.Background(), resourcesService, directory); err != nil {
+		fmt.Fprintln(os.Stderr, "seed default presets:", err)
+	}
 	configService := desktop.NewConfigService(workspaceService)
 	app := application.New(application.Options{
 		Name: "Relayloom",
+		Icon: trayIcon(),
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
 		},
@@ -88,18 +131,23 @@ func runWorkspace(directory string) (err error) {
 			application.NewService(workspaceService),
 			application.NewService(desktop.NewTasksService(workspaceService)),
 			application.NewService(desktop.NewSourceService(workspaceService)),
-			application.NewService(desktop.NewResourcesService(workspaceService)),
+			application.NewService(resourcesService),
 			application.NewService(desktop.NewPoliciesService(workspaceService)),
 			application.NewService(configService),
 			application.NewService(desktop.NewDiagnosticsService(workspaceService, configService)),
 		},
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Relayloom", Width: 1280, Height: 800, URL: "/",
+		Title: "Relayloom", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 600, URL: "/",
+		BackgroundColour: application.NewRGB(249, 250, 252),
+		Windows:          application.WindowsWindow{Theme: application.Light},
 	})
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		event.Cancel()
 		window.Hide()
+	})
+	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
+		applyWindowIcons(uintptr(window.NativeWindow()))
 	})
 	restore := func() { window.Show(); window.Restore(); window.Focus() }
 	menu := app.NewMenu()

@@ -38,8 +38,20 @@ func ValidConnection(c source.Connection) bool {
 		return c.Flow == "" && c.Transport == (source.Transport{}) && c.TLS.Reality == nil &&
 			c.TLS.Fingerprint == "" && ((c.Obfs == "" && c.ObfsSecret == "") ||
 			(c.Obfs == "salamander" && c.ObfsSecret != "" && safeText(c.ObfsSecret)))
+	case "anytls":
+		return c.Flow == "" && c.Transport == (source.Transport{}) && c.Obfs == "" && c.ObfsSecret == "" &&
+			c.TLS.Reality == nil && nonNegativeIdle(c)
 	}
 	return false
+}
+
+func nonNegativeIdle(c source.Connection) bool {
+	for _, value := range []*int{c.IdleSessionCheckInterval, c.IdleSessionTimeout, c.MinIdleSession} {
+		if value != nil && *value < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func validVLESS(c source.Connection) bool {

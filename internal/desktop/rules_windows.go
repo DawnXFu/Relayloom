@@ -3,6 +3,9 @@ package desktop
 import (
 	"cmp"
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -132,6 +135,13 @@ func (s *ResourcesService) SaveRuleNode(ctx context.Context, draft RuleNodeDraft
 		if node.SourceKind == "remote" && node.Remote == nil && current.SourceKind == "remote" {
 			node.Remote = current.Remote
 		}
+		// A preset that no longer matches its audited atoms is still a normal
+		// rule the user may keep: convert it in place so existing rule sets
+		// and policies keep pointing at the same ID.
+		if current.SourceKind == "preset" && node.SourceKind == "preset" && !resources.IsAuditedPresetAtoms(node.Atoms) {
+			node.SourceKind = "manual"
+			node.License = ""
+		}
 	} else if draft.ExpectedRevision != "" {
 		return problem[RuleNodeSummary]("INVALID_INPUT", "新规则无需提供版本。")
 	}
@@ -168,6 +178,9 @@ func (s *ResourcesService) CopyRuleNode(ctx context.Context, request RuleCopyReq
 }
 
 func (s *ResourcesService) persistRuleNode(ctx context.Context, node resources.RuleNode) Result[RuleNodeSummary] {
+	if node.SourceKind == "preset" && resources.IsAuditedPresetAtoms(node.Atoms) {
+		node.License = resources.AuditedPresetLicense
+	}
 	if code := resources.ValidateRuleNode(node); code != "" {
 		return problem[RuleNodeSummary](code, "请检查规则内容、格式或使用许可。")
 	}
@@ -348,4 +361,83 @@ func (s *ResourcesService) confirmRule(ctx context.Context, token, action string
 		return nil
 	}
 	return pending
+}
+
+const presetSeedMarker = ".presets-seeded-v1"
+
+// SeedDefaultPresetsIfNeeded installs the audited default rule packs once per
+// workspace. It must stay out of sqlite.OpenWorkspace: unit tests rely on a
+// freshly opened workspace being empty. The marker file makes the seed
+// idempotent and, deliberately, keeps deleted presets deleted.
+func SeedDefaultPresetsIfNeeded(ctx context.Context, service *ResourcesService, workspaceDir string) error {
+	if workspaceDir == "" {
+		return nil
+	}
+	marker := filepath.Join(workspaceDir, presetSeedMarker)
+	if _, err := os.Stat(marker); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	service.workspace.mu.Lock()
+	defer service.workspace.mu.Unlock()
+	for _, pack := range resources.BuiltinPresetPacks() {
+		graph, err := service.workspace.workspace.RuleGraph(ctx)
+		if err != nil {
+			return err
+		}
+		nodeID := ""
+		for id, node := range graph.Nodes {
+			if node.Name == pack.Name {
+				nodeID = id
+				break
+			}
+		}
+		if nodeID == "" {
+			id, err := uuid.NewRandom()
+			if err != nil {
+				return err
+			}
+			node := resources.RuleNode{
+				ID:         id.String(),
+				Name:       pack.Name,
+				SourceKind: "preset",
+				Atoms:      pack.Atoms,
+				License:    resources.AuditedPresetLicense,
+			}
+			saved, err := service.workspace.workspace.SaveRuleNode(ctx, node, true)
+			if err != nil {
+				return err
+			}
+			nodeID = saved.ID
+			if graph, err = service.workspace.workspace.RuleGraph(ctx); err != nil {
+				return err
+			}
+		}
+		for _, set := range graph.Sets {
+			if set.Owner == "" && set.Name == pack.Name {
+				nodeID = ""
+				break
+			}
+		}
+		if nodeID == "" {
+			continue
+		}
+		id, err := uuid.NewRandom()
+		if err != nil {
+			return err
+		}
+		set := resources.RuleSet{
+			ID:      id.String(),
+			Name:    pack.Name,
+			Members: []resources.Ref{{Kind: "rule_node", ID: nodeID}},
+		}
+		if code := graph.ValidateSet(set, nil); code != "" {
+			return fmt.Errorf("preset rule set %q rejected: %s", pack.Name, code)
+		}
+		if _, err := service.workspace.workspace.SaveRuleSet(ctx, set, true); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(marker, []byte("v1\n"), 0o600)
 }

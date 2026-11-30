@@ -49,13 +49,16 @@ export function WorkspaceSettingsPanel() {
         </DataState>
       </section>
       <section className="form-card">
-        <h2>外部检测内核（sing-box）</h2>
-        <p className="muted">通过本机文件对话框选择自行取得的程序，并填写安全放行的版本和 SHA-256。</p>
+        <h2>检测内核（sing-box）</h2>
+        <p className="muted">用于工作台内主动检测节点延迟与连通性（配置生成不依赖内核）。随包已内置可核验的 sing-box 内核，可直接点击核验或检测；如需替换为自定义版本，可手动选择 .exe 并配置放行摘要。</p>
         <div className="editor-row">
-          {status?.filename && <span>{status.filename}</span>}
-          <Tag color={state === 'verified' ? 'success' : state === 'configured' ? 'default' : 'warning'}>
-            {state === 'verified' ? '摘要与版本已核验' : state === 'configured' ? '已配置 · 待核验' : diagnosticLabel(state)}
-          </Tag>
+          <Space wrap>
+            {status?.filename && <span>{status.filename}</span>}
+            {status?.approvals?.map((a) => <Tag key={a.sha256 + '/' + a.version}>v{a.version}</Tag>)}
+            <Tag color={state === 'verified' ? 'success' : state === 'configured' ? 'default' : 'warning'}>
+              {state === 'verified' ? '摘要与版本已核验' : state === 'configured' ? '已配置 · 待核验' : diagnosticLabel(state)}
+            </Tag>
+          </Space>
           <Space wrap>
             <Button size="small" disabled={!status || action.busy} onClick={() => wb.guard(() => setKernel(true))}>配置</Button>
             <Button size="small" disabled={action.busy || !status?.approvals?.length} onClick={() => action.run(async () => {
@@ -159,7 +162,7 @@ function SettingsForm({ settings }: { settings: WorkspaceSettings }) {
         defaultDetectionEndpointId: value.defaultDetectionEndpointId === endpoint.id ? 'default' : value.defaultDetectionEndpointId })}>移除端点</Button></Space>
     </div>)}
     <Field label="默认检测端点"><Select value={value.defaultDetectionEndpointId}
-      options={[{ value: 'default', label: '默认检测（待配置）' }, ...endpoints.map((e) => ({ value: e.id, label: e.name || '未命名端点' }))]}
+      options={[{ value: 'default', label: '默认连通性检测（gstatic 204）' }, ...endpoints.map((e) => ({ value: e.id, label: e.name || '未命名端点' }))]}
       onChange={(id) => setDraft({ ...value, defaultDetectionEndpointId: id })} /></Field>
     {error != null && <Alert showIcon type="error" title={failureMessage(error)} />}
     <Space><Button type="primary" disabled={!dirty} loading={saving} onClick={() => void save()}>保存设置</Button>

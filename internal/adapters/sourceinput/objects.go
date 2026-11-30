@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -52,7 +53,12 @@ func (o *object) take(key string, value any) bool {
 	field, found := o.fields[key]
 	if found {
 		delete(o.fields, key)
-		o.bad = o.bad || bytes.Equal(field, []byte("null")) || json.Unmarshal(field, value) != nil
+		// A YAML null means "not set". Treating it as a type error made every
+		// node with an empty optional field fail the whole record.
+		if bytes.Equal(field, []byte("null")) {
+			return false
+		}
+		o.bad = o.bad || json.Unmarshal(field, value) != nil
 	}
 	return found
 }
@@ -66,10 +72,70 @@ func (o *object) text(key string) string {
 func (o *object) child(key string) (object, bool) {
 	raw, found := o.fields[key]
 	delete(o.fields, key)
-	if !found {
+	if !found || bytes.Equal(raw, []byte("null")) {
 		return object{}, false
 	}
 	return objectFrom(raw), true
+}
+
+// duration reads an optional whole-second value that may be written either as
+// an integer or as a Go/Clash duration string ("30s", "1m").
+func (o *object) duration(key string) (value int, present, ok bool) {
+	field, found := o.fields[key]
+	if !found {
+		return 0, false, true
+	}
+	delete(o.fields, key)
+	if bytes.Equal(field, []byte("null")) {
+		return 0, false, true
+	}
+	var number int64
+	if json.Unmarshal(field, &number) == nil {
+		return int(number), true, number >= 0 && int64(int(number)) == number
+	}
+	var text string
+	if json.Unmarshal(field, &text) != nil {
+		return 0, true, false
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return 0, true, true
+	}
+	if span, err := time.ParseDuration(text); err == nil {
+		return int(span / time.Second), true, span >= 0
+	}
+	if seconds, err := strconv.Atoi(text); err == nil {
+		return seconds, true, seconds >= 0
+	}
+	return 0, true, false
+}
+
+// alpn accepts both the YAML sequence form and the comma separated string some
+// providers emit.
+func (o *object) alpn(key string, query url.Values) (present, ok bool) {
+	field, found := o.fields[key]
+	if !found {
+		return false, true
+	}
+	delete(o.fields, key)
+	if bytes.Equal(field, []byte("null")) {
+		return false, true
+	}
+	var list []string
+	if json.Unmarshal(field, &list) == nil {
+		return true, setALPN(list, query)
+	}
+	var text string
+	if json.Unmarshal(field, &text) != nil {
+		return true, false
+	}
+	list = list[:0]
+	for _, item := range strings.Split(text, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			list = append(list, item)
+		}
+	}
+	return true, setALPN(list, query)
 }
 
 func (o object) finish() string {
@@ -223,6 +289,14 @@ func yamlJSON(node *yaml.Node, depth int) (any, error) {
 			var value int64
 			err := node.Decode(&value)
 			return value, err
+		case "!!float":
+			var value float64
+			err := node.Decode(&value)
+			return value, err
+		case "!!null":
+			// Empty optional keys are common in hand-written and exported
+			// Clash configs; they stay "unset" rather than failing the node.
+			return nil, nil
 		}
 	}
 	return nil, invalid
@@ -285,6 +359,39 @@ func parseClash(row object) source.Record {
 				query.Set("insecure", "1")
 			}
 		}
+	case "anytls":
+		link.User = url.User(row.text("password"))
+		var insecure, tlsEnabled bool
+		row.take("skip-cert-verify", &insecure)
+		if row.take("tls", &tlsEnabled) && !tlsEnabled {
+			return unsupported("UNSUPPORTED_TLS_OPTIONS")
+		}
+		copyText(&row, query, "sni", "sni")
+		if !query.Has("sni") {
+			copyText(&row, query, "servername", "sni")
+		}
+		copyText(&row, query, "client-fingerprint", "fp")
+		if !query.Has("fp") {
+			copyText(&row, query, "fingerprint", "fp")
+		}
+		if present, ok := row.alpn("alpn", query); present && !ok {
+			return invalid("INVALID_RECORD_FIELDS")
+		}
+		if insecure {
+			query.Set("insecure", "1")
+		}
+		for _, field := range []string{"idle-session-check-interval", "idle-session-timeout", "min-idle-session"} {
+			value, present, ok := row.duration(field)
+			if !ok {
+				return invalid("INVALID_RECORD_FIELDS")
+			}
+			if present {
+				query.Set(field, strconv.Itoa(value))
+			}
+		}
+		if issue := ignoreDisabledClashDefaults(&row); issue != "" {
+			return rejected(issue)
+		}
 	default:
 		if row.bad || kind == "" {
 			return invalid("INVALID_RECORD_FIELDS")
@@ -324,6 +431,29 @@ func clashTransport(row *object, query url.Values) string {
 		}
 		copyText(&grpc, query, "grpc-service-name", "serviceName")
 		return grpc.finish()
+	}
+	return ""
+}
+
+// ignoreDisabledClashDefaults accepts the explicitly-disabled tuning flags
+// Clash writes by default, but still rejects enabled features Relayloom cannot
+// carry into every target.
+func ignoreDisabledClashDefaults(row *object) string {
+	var enabled bool
+	if row.take("tfo", &enabled) && enabled {
+		return "UNSUPPORTED_RECORD_FIELDS"
+	}
+	if row.take("mptcp", &enabled) && enabled {
+		return "UNSUPPORTED_RECORD_FIELDS"
+	}
+	if smux, present := row.child("smux"); present {
+		smux.take("enabled", &enabled)
+		if issue := smux.finish(); issue != "" {
+			return issue
+		}
+		if enabled {
+			return "UNSUPPORTED_RECORD_FIELDS"
+		}
 	}
 	return ""
 }

@@ -56,6 +56,17 @@ func proxy(node generation.Selection) map[string]any {
 		if c.Obfs != "" {
 			p["obfs"] = map[string]string{"type": c.Obfs, "password": c.ObfsSecret}
 		}
+		if c.Protocol == "anytls" {
+			if c.IdleSessionCheckInterval != nil {
+				p["idle_session_check_interval"] = strconv.Itoa(*c.IdleSessionCheckInterval) + "s"
+			}
+			if c.IdleSessionTimeout != nil {
+				p["idle_session_timeout"] = strconv.Itoa(*c.IdleSessionTimeout) + "s"
+			}
+			if c.MinIdleSession != nil {
+				p["min_idle_session"] = *c.MinIdleSession
+			}
+		}
 	}
 	tls := map[string]any{"enabled": true}
 	if c.TLS.ServerName != "" {

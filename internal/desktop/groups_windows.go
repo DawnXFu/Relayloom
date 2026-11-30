@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
 )
 
 type GroupDraft struct {
@@ -103,6 +107,67 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 	if err != nil {
 		return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取代理资源。")
 	}
+	sourceNames := make(map[string]string)
+	nodeNames := make(map[string]string)
+	manualSources := make(map[string]bool)
+	for id, identity := range graph.Identities {
+		if identity.Missing || identity.Kind != "source" {
+			continue
+		}
+		if src, err := s.workspace.workspace.ImportedSource(ctx, id); err == nil {
+			sourceNames[id] = src.Name
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取来源名称。")
+		}
+		// A source made only of manually added nodes is represented by those
+		// nodes; offering the source itself duplicates the same choice.
+		if entries, err := s.workspace.workspace.SourceEntries(ctx, id, false); err == nil && len(entries) > 0 {
+			manual := true
+			for _, entry := range entries {
+				raw, err := s.workspace.workspace.ReadSourceInput(ctx, entry.ID)
+				if err != nil {
+					manual = false
+					break
+				}
+				var stored struct{ Manual bool }
+				err = json.Unmarshal(raw, &stored)
+				clear(raw)
+				if err != nil || !stored.Manual {
+					manual = false
+					break
+				}
+			}
+			manualSources[id] = manual
+		}
+		raw, err := s.workspace.workspace.ReadSourceGraph(ctx, id)
+		if err != nil {
+			return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取节点名称。")
+		}
+		if len(raw) > 0 {
+			var rec source.Reconciliation
+			unmarshalErr := json.Unmarshal(raw, &rec)
+			clear(raw)
+			if unmarshalErr != nil {
+				return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法解析节点名称。")
+			}
+			for _, node := range rec.State.Nodes {
+				if !node.Present {
+					continue
+				}
+				name := ""
+				for _, candidate := range node.Names {
+					if candidate != "" {
+						name = candidate
+						break
+					}
+				}
+				if name == "" {
+					name = "未命名节点"
+				}
+				nodeNames[node.ID] = name
+			}
+		}
+	}
 	items := []GroupCandidate{
 		{Ref: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Name: "DIRECT"},
 		{Ref: resources.Ref{Kind: "builtin", ID: "REJECT"}, Name: "REJECT"},
@@ -115,8 +180,20 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 		switch identity.Kind {
 		case "proxy_node":
 			kind = "node"
+			nodeName := nodeNames[id]
+			if nodeName == "" {
+				nodeName = "未命名节点"
+			}
+			if srcName := sourceNames[identity.Owner]; srcName != "" && srcName != nodeName {
+				name = srcName + " / " + nodeName
+			} else {
+				name = nodeName
+			}
 		case "source":
-			kind = "source"
+			if manualSources[id] {
+				continue
+			}
+			kind, name = "source", sourceNames[id]
 		case "proxy_group":
 			if identity.Owner != "" && identity.Owner != request.Owner {
 				continue
@@ -129,6 +206,9 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 	}
 	slices.SortFunc(items, func(a, b GroupCandidate) int {
 		if order := cmp.Compare(a.Ref.Kind, b.Ref.Kind); order != 0 {
+			return order
+		}
+		if order := cmp.Compare(a.Name, b.Name); order != 0 {
 			return order
 		}
 		return cmp.Compare(a.Ref.ID, b.Ref.ID)

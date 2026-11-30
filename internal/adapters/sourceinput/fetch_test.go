@@ -2,6 +2,7 @@ package sourceinput
 
 import (
 	"compress/gzip"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -91,5 +92,23 @@ func TestFetchBoundsRedirectsAndResponse(t *testing.T) {
 	}
 	if fetched := fetcher.Fetch(t.Context(), key, RequestProfile{URL: server.URL + "/inside"}, Validators{}); !fetched.Input.Usable {
 		t.Fatalf("safe redirect did not work: %s", fetched.Code)
+	}
+}
+
+func TestHTMLLabelDoesNotRejectUsableSubscriptionContent(t *testing.T) {
+	encoded := base64.StdEncoding.EncodeToString([]byte(ssURI))
+	var userAgent string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userAgent = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, encoded)
+	}))
+	defer server.Close()
+	result := NewFetcher().Fetch(t.Context(), make([]byte, 32), RequestProfile{URL: server.URL}, Validators{})
+	if !result.Input.Usable || result.Code != "" {
+		t.Fatalf("usable base64 body under text/html was rejected: %s", result.Code)
+	}
+	if userAgent != "clash-verge/v2.2.3" {
+		t.Fatalf("unexpected default user agent: %q", userAgent)
 	}
 }

@@ -5,15 +5,19 @@ import { ResourcesService } from '../../bindings/relayloom/internal/desktop';
 import type { GroupDraft } from '../../bindings/relayloom/internal/desktop/models';
 import type { Group, Ref } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
-import { refKey, refKind, useGroups, useProxyChoices } from '../../shared/catalog';
+import { refKey, refKind, useGroups, useProxyChoices, useResourceNames } from '../../shared/catalog';
 import { PageHeader } from '../../shared/PageHeader';
+import { subjectStatus } from '../../shared/presentation';
 import { DataState, DetailModal, Field, Reorder, ResourcePicker, ScopeTags, moved, useAction, useWorkbench } from '../../shared/workbench';
+import { useDiagnostics } from '../diagnostics/Diagnostics';
 
 const modes = [{ value: 'fixed', label: '固定出口' }, { value: 'select', label: '手动选择' }, { value: 'urltest', label: '自动测速' }];
 export const modeLabel = (mode: string) => modes.find((item) => item.value === mode)?.label ?? mode;
 
 export function GroupsPage({ owner }: { owner?: string }) {
   const groups = useGroups();
+  const diagnostics = useDiagnostics();
+  const names = useResourceNames();
   const query = useQueryClient();
   const wb = useWorkbench();
   const action = useAction();
@@ -26,7 +30,7 @@ export function GroupsPage({ owner }: { owner?: string }) {
       const draft = { id: group.id, owner: group.owner, expectedRevision: group.revision };
       const review = await read(operation === 'delete' ? ResourcesService.PreviewDeleteGroup(draft) : ResourcesService.PreviewPublicizeGroup(draft));
       wb.drawer(operation === 'delete' ? '删除代理组' : '公共化代理组', <div className="editor-grid">
-        <strong>{group.name}</strong><p>受影响的直接引用</p><ScopeTags items={review.dependents ?? []} />
+        <strong>{group.name}</strong><p>受影响的直接引用</p><ScopeTags items={(review.dependents ?? []).map((id) => names.get(id) ?? id)} />
         <Button danger={operation === 'delete'} type="primary" onClick={() => action.run(async () => {
           if (operation === 'delete') await read(ResourcesService.DeleteGroup({ token: review.token }));
           else await read(ResourcesService.PublicizeGroup({ token: review.token }));
@@ -41,11 +45,15 @@ export function GroupsPage({ owner }: { owner?: string }) {
     {!owner && <Input.Search className="search-box" placeholder="搜索代理组" aria-label="搜索代理组" value={search} onChange={(e) => setSearch(e.target.value)} />}
     {action.notice}
     <DataState error={groups.error} loading={groups.isPending}>
-      <Table size="small" rowKey="id" dataSource={rows} pagination={false} scroll={{ x: 620 }} columns={[
+      <Table size="small" rowKey="id" dataSource={rows} pagination={false} columns={[
         { title: '名称', dataIndex: 'name', ellipsis: true },
-        { title: '选择方式', dataIndex: 'mode', render: (mode: string) => modeLabel(mode) },
-        { title: '成员', render: (_, group) => (group.members ?? []).length ? (group.members ?? []).length : <Tag color="warning">空组</Tag> },
-        { title: '操作', render: (_, group) => <Space wrap>
+        { title: '选择方式', dataIndex: 'mode', width: 120, render: (mode: string) => modeLabel(mode) },
+        { title: '成员', width: 90, render: (_, group) => (group.members ?? []).length ? (group.members ?? []).length : <Tag color="warning">空组</Tag> },
+        { title: '状态', width: 110, render: (_, group) => {
+          const status = subjectStatus(group.id, diagnostics.data);
+          return <Tag color={status.color}>{status.text}</Tag>;
+        } },
+        { title: '操作', width: 230, render: (_, group) => <Space size={4} className="table-actions">
           <Button type="link" size="small" onClick={() => setEdit(group)}>编辑</Button>
           <Button type="link" size="small" onClick={() => setCopy(group)}>复制</Button>
           {owner && <Button type="link" size="small" onClick={() => impact(group, 'publicize')}>公共化</Button>}

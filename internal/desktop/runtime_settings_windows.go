@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,9 +19,33 @@ import (
 	"relayloom/internal/infrastructure/sqlite"
 )
 
+const (
+	bundledSingBoxVersion = "1.14.6"
+	bundledSingBoxSHA256  = "fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419"
+)
+
+func bundledSingBoxConfigFromDir(dir string) kernel.BinaryConfig {
+	candidate := filepath.Join(dir, "kernels", "sing-box.exe")
+	if info, err := os.Lstat(candidate); err == nil && info.Mode().IsRegular() {
+		return kernel.BinaryConfig{
+			Path:     candidate,
+			Approved: map[string][]string{bundledSingBoxSHA256: {bundledSingBoxVersion}},
+		}
+	}
+	return kernel.BinaryConfig{}
+}
+
+func bundledSingBoxBinary() kernel.BinaryConfig {
+	exe, err := os.Executable()
+	if err != nil {
+		return kernel.BinaryConfig{}
+	}
+	return bundledSingBoxConfigFromDir(filepath.Dir(exe))
+}
+
 func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
 	return WorkspaceSettings{RefreshMinutes: s.RefreshMinutes, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
-		SingBox: kernelBinaryStatus(r.SingBox), DetectionEndpoints: r.endpointList(), DefaultDetectionEndpointID: r.defaultEndpoint()}
+		SingBox: kernelBinaryStatus(r.effectiveSingBox()), DetectionEndpoints: r.endpointList(), DefaultDetectionEndpointID: r.defaultEndpoint()}
 }
 
 func (s *WorkspaceService) applyRuntimeUpdate(update SettingsUpdate, r *runtimeSettings) bool {
@@ -37,7 +62,7 @@ func (s *WorkspaceService) applyRuntimeUpdate(update SettingsUpdate, r *runtimeS
 		return false
 	}
 	if update.SingBox != nil {
-		binary, ok := s.readKernelUpdate(*update.SingBox, r.SingBox.Path)
+		binary, ok := s.readKernelUpdate(*update.SingBox, r.effectiveSingBox().Path)
 		if !ok {
 			return false
 		}
@@ -107,7 +132,7 @@ var errInvalidKernelFile = errors.New("invalid kernel executable selection")
 func (s *WorkspaceService) VerifyKernel(ctx context.Context) Result[KernelStatus] {
 	s.mu.Lock()
 	runtime, err := loadRuntimeSettings(ctx, s.workspace)
-	status, validator := kernelBinaryStatus(runtime.SingBox), runtime.validator()
+	status, validator := kernelBinaryStatus(runtime.effectiveSingBox()), runtime.validator()
 	s.mu.Unlock()
 	if err != nil {
 		return problem[KernelStatus]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
@@ -136,12 +161,23 @@ func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runt
 	return value, err
 }
 
+func (r runtimeSettings) effectiveSingBox() kernel.BinaryConfig {
+	if r.SingBox.Path != "" {
+		return r.SingBox
+	}
+	return bundledSingBoxBinary()
+}
+
 func (r runtimeSettings) validator() *kernel.Validator {
-	return kernel.NewValidator(kernel.KernelConfig{SingBox: r.SingBox})
+	return kernel.NewValidator(kernel.KernelConfig{SingBox: r.effectiveSingBox()})
 }
 
 func (r runtimeSettings) endpointList() []detection.Endpoint {
-	return append([]detection.Endpoint{{ID: "default", Name: "默认检测（待配置）"}}, r.Endpoints...)
+	return append([]detection.Endpoint{{
+		ID:     "default",
+		Name:   "默认连通性检测（gstatic 204）",
+		TCPURL: "https://www.gstatic.com/generate_204",
+	}}, r.Endpoints...)
 }
 
 func (r runtimeSettings) defaultEndpoint() string {

@@ -3,6 +3,7 @@ package sourceinput
 import (
 	"encoding/json"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"relayloom/internal/domain/source"
@@ -32,7 +33,7 @@ func parseSingBox(row object) source.Record {
 		if issue := singBoxTransport(&row, query); issue != "" {
 			return rejected(issue)
 		}
-	case "trojan", "hysteria2":
+	case "trojan", "hysteria2", "anytls":
 		link.User = url.User(row.text("password"))
 		if kind == "hysteria2" {
 			if obfs, present := row.child("obfs"); present {
@@ -40,6 +41,17 @@ func parseSingBox(row object) source.Record {
 				copyText(&obfs, query, "password", "obfs-password")
 				if issue := obfs.finish(); issue != "" {
 					return rejected(issue)
+				}
+			}
+		}
+		if kind == "anytls" {
+			for _, field := range []string{"idle_session_check_interval", "idle_session_timeout", "min_idle_session"} {
+				value, present, ok := row.duration(field)
+				if !ok {
+					return invalid("INVALID_RECORD_FIELDS")
+				}
+				if present {
+					query.Set(strings.ReplaceAll(field, "_", "-"), strconv.Itoa(value))
 				}
 			}
 		}
@@ -94,21 +106,29 @@ func singBoxTLS(row *object, query url.Values, kind string) string {
 			}
 			query.Set("security", "reality")
 		}
+	}
+	if kind == "vless" || kind == "anytls" {
 		if utls, present := tls.child("utls"); present {
 			var active bool
 			utls.take("enabled", &active)
-			copyText(&utls, query, "fingerprint", "fp")
+			if active {
+				copyText(&utls, query, "fingerprint", "fp")
+			} else {
+				// Disabled uTLS is the sing-box default; its fingerprint is
+				// irrelevant and must not make the node look unsupported.
+				utls.text("fingerprint")
+			}
 			if issue := utls.finish(); issue != "" {
 				return issue
 			}
-			if !active || query.Get("fp") == "" {
+			if active && query.Get("fp") == "" {
 				return "UNSUPPORTED_TLS_OPTIONS"
 			}
 		}
 	}
 	if insecure {
 		key := "allowInsecure"
-		if kind == "hysteria2" {
+		if kind == "hysteria2" || kind == "anytls" {
 			key = "insecure"
 		}
 		query.Set(key, "1")

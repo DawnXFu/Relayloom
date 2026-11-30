@@ -59,6 +59,8 @@ func TestSingboxProtocols(t *testing.T) {
 		{"vless reality grpc", source.Connection{Protocol: "vless", TLS: &source.TLS{ServerName: "edge.example", Fingerprint: "chrome", Reality: reality}, Transport: source.Transport{Kind: "grpc", ServiceName: "fixture"}}, "vless", map[string]any{"transport": map[string]any{"type": "grpc", "service_name": "fixture"}}},
 		{"trojan", source.Connection{Protocol: "trojan", TLS: &source.TLS{ServerName: "edge.example", Insecure: true, ALPN: []string{"h2"}}, Transport: source.Transport{Kind: "tcp"}}, "trojan", map[string]any{"password": uuid, "tls": map[string]any{"enabled": true, "server_name": "edge.example", "alpn": []any{"h2"}, "insecure": true}}},
 		{"hysteria2", source.Connection{Protocol: "hysteria2", TLS: &source.TLS{ServerName: "edge.example", Insecure: true}, Obfs: "salamander", ObfsSecret: "{{SECRET_cj6lqtis}}"}, "hysteria2", map[string]any{"password": uuid, "obfs": map[string]any{"type": "salamander", "password": "{{SECRET_cj6lqtis}}"}, "tls": map[string]any{"enabled": true, "server_name": "edge.example", "insecure": true}}},
+		{"anytls", source.Connection{Protocol: "anytls", TLS: &source.TLS{ServerName: "edge.example", Fingerprint: "chrome", ALPN: []string{"h2"}, Insecure: true}}, "anytls", map[string]any{"password": uuid, "tls": map[string]any{"enabled": true, "server_name": "edge.example", "alpn": []any{"h2"}, "insecure": true, "utls": map[string]any{"enabled": true, "fingerprint": "chrome"}}}},
+		{"anytls idle", source.Connection{Protocol: "anytls", TLS: &source.TLS{}, IdleSessionCheckInterval: secondsPointer(30), IdleSessionTimeout: secondsPointer(60), MinIdleSession: secondsPointer(2)}, "anytls", map[string]any{"idle_session_check_interval": "30s", "idle_session_timeout": "60s", "min_idle_session": float64(2)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,3 +215,5 @@ func TestSingboxDNSAndRemoteBootstrap(t *testing.T) {
 	s.DNSMatches[0].Atoms[0].Kind = "cidr"
 	wantSingIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
 }
+
+func secondsPointer(value int) *int { return &value }

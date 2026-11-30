@@ -58,6 +58,8 @@ func TestMihomoProtocols(t *testing.T) {
 		{"vless reality grpc", source.Connection{Protocol: "vless", TLS: fixtureReality(), Transport: source.Transport{Kind: "grpc", ServiceName: "fixture"}}, map[string]any{"network": "grpc", "reality-opts": map[string]any{"public-key": strings.Repeat("A", 43), "short-id": "abcd"}}},
 		{"trojan", source.Connection{Protocol: "trojan", TLS: &source.TLS{ServerName: "edge.example", Insecure: true, ALPN: []string{"h2"}}, Transport: source.Transport{Kind: "tcp"}}, map[string]any{"sni": "edge.example", "skip-cert-verify": true, "alpn": []any{"h2"}, "password": fixtureUUID}},
 		{"hysteria2", source.Connection{Protocol: "hysteria2", TLS: &source.TLS{ServerName: "edge.example", Insecure: true}, Obfs: "salamander", ObfsSecret: "synthetic"}, map[string]any{"sni": "edge.example", "skip-cert-verify": true, "obfs": "salamander", "obfs-password": "synthetic", "password": fixtureUUID}},
+		{"anytls", source.Connection{Protocol: "anytls", TLS: &source.TLS{ServerName: "edge.example", Fingerprint: "chrome", ALPN: []string{"h2"}, Insecure: true}, UDP: new(true)}, map[string]any{"sni": "edge.example", "client-fingerprint": "chrome", "skip-cert-verify": true, "alpn": []any{"h2"}, "password": fixtureUUID, "udp": true}},
+		{"anytls idle", source.Connection{Protocol: "anytls", TLS: &source.TLS{}, IdleSessionCheckInterval: intPointer(30), IdleSessionTimeout: intPointer(60), MinIdleSession: intPointer(2)}, map[string]any{"idle-session-check-interval": 30, "idle-session-timeout": 60, "min-idle-session": 2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,3 +227,5 @@ func TestMihomoGuardsUDPAndRemoteDownload(t *testing.T) {
 	s.Routes[0].Remote = []resources.RuleNode{{ID: "remote", Remote: &resources.RemoteRule{URL: "http://127.0.0.1/rules", Format: "mihomo_text", MatchKind: "domain"}}}
 	wantMihomoIssue(t, s, "REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED")
 }
+
+func intPointer(value int) *int { return &value }

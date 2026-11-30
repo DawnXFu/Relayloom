@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService, SourceService } from '../../bindings/relayloom/internal/desktop';
 import type { Binding, Configuration, Ref, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 import { failureMessage, read, ServiceError } from '../../shared/api';
-import { refKey, useDNSPolicies, useProxyChoices, useRoutingPolicies } from '../../shared/catalog';
+import { refKey, useConfigurations, useDNSPolicies, useProxyChoices, useResourceNames, useRoutingPolicies } from '../../shared/catalog';
 import { PageHeader } from '../../shared/PageHeader';
 import { draftChanged, targetStatus } from '../../shared/presentation';
 import { DataState, DetailModal, Field, ResourcePicker, ScopeTags, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
@@ -16,7 +16,8 @@ import { TargetDelivery, formats } from './TargetDelivery';
 const emptyConfig: Configuration = { id: '', revision: '', name: '', scope: [], targets: [], routingBindings: [], dnsBindings: [], connectionPreferences: [] };
 
 export function NodeConfigurations() {
-  const data = useQuery({ queryKey: ['configurations'], queryFn: async () => (await read(ConfigService.List())) ?? [] });
+  const data = useConfigurations();
+  const names = useResourceNames();
   const [opened, setOpened] = useState(() => sessionStorage.getItem('relayloom.config.opened') ?? '');
   const [search, setSearch] = useState(() => sessionStorage.getItem('relayloom.config.search') ?? '');
   const [create, setCreate] = useState(false);
@@ -39,7 +40,7 @@ export function NodeConfigurations() {
       const impact = await read(ConfigService.PreviewDelete({ id: cfg.id, expectedRevision: cfg.revision }));
       wb.drawer('删除配置', <div className="editor-grid">
         <strong>{cfg.name}</strong><p>产物与本机订阅将撤销。</p><ScopeTags items={impact.removedTargets ?? []} />
-        {Boolean(impact.dependents?.length) && <><strong>受影响的定义</strong><ScopeTags items={impact.dependents ?? []} /></>}
+        {Boolean(impact.dependents?.length) && <><strong>受影响的定义</strong><ScopeTags items={(impact.dependents ?? []).map((id) => names.get(id) ?? id)} /></>}
         <Button danger type="primary" onClick={() => action.run(async () => {
           await read(ConfigService.Delete({ token: impact.token }));
           wb.closeDrawer();
@@ -55,7 +56,7 @@ export function NodeConfigurations() {
     }} />
     {action.notice}
     <DataState error={data.error} loading={data.isPending}>
-      <Table<Configuration> rowKey="id" size="small" dataSource={rows} pagination={false} scroll={{ x: 780 }}
+      <Table<Configuration> rowKey="id" size="small" dataSource={rows} pagination={false}
         expandable={{ showExpandColumn: false, expandedRowKeys: opened ? [opened] : [], expandedRowRender: (cfg) => <ConfigDetail key={cfg.id} cfg={cfg} /> }}
         columns={[
           { title: '名称', dataIndex: 'name', width: 260, ellipsis: true },

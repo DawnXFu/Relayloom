@@ -171,32 +171,59 @@ try {
     $nonce = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $candidateRoot "stage-$nonce"
     $prior = Join-Path $candidateRoot "prior-$nonce"
-    $payload = @('relayloom.exe', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt')
+    $payload = @('relayloom.exe', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt', 'kernels')
+    $kernelSrcDir = 'build/g5-kernels/sing-box-v1.14.6/sing-box-1.14.6-windows-amd64'
+    $kernelExeSrc = Join-Path $kernelSrcDir 'sing-box.exe'
+    $kernelLicSrc = Join-Path $kernelSrcDir 'LICENSE'
+    $expectedKernelHash = 'fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419'
+    if (!(Test-Path -LiteralPath $kernelExeSrc) -or !(Test-Path -LiteralPath $kernelLicSrc)) {
+        throw "Missing G5-approved sing-box kernel payload at $kernelSrcDir"
+    }
+    $actualKernelHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $kernelExeSrc).Hash.ToLowerInvariant()
+    if ($actualKernelHash -ne $expectedKernelHash) {
+        throw "sing-box.exe SHA-256 mismatch: got $actualKernelHash, expected $expectedKernelHash"
+    }
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
         Copy-Item -LiteralPath build/relayloom.exe -Destination (Join-Path $stage 'relayloom.exe')
+        $stageKernels = Join-Path $stage 'kernels'
+        New-Item -ItemType Directory -Path $stageKernels | Out-Null
+        Copy-Item -LiteralPath $kernelExeSrc -Destination (Join-Path $stageKernels 'sing-box.exe')
+        Copy-Item -LiteralPath $kernelLicSrc -Destination (Join-Path $stageKernels 'SING_BOX_LICENSE.txt')
         @'
-Relayloom G4 development candidate for Windows 11 x64
+Relayloom G5 acceptance candidate for Windows 11 x64
 
 Run relayloom.exe from this directory. The application uses the installed
 Microsoft Edge WebView2 Runtime and stores its workspace under
 %LOCALAPPDATA%\Relayloom-v2. Closing the window keeps it running in the tray.
 Use Settings or the tray's Quit command to stop the local subscription listener.
 
-This candidate contains the app and notices. Configuration generation works
-with no external kernel. Active connectivity detection can use one optional
-user-supplied sing-box executable. The default allowlist is empty. After a
-version passes the project security review, obtain it from the official
-sing-box release channel. In Settings, open the native .exe picker and add
-the approved SHA-256 and version, then verify the kernel. The package builder
-does not download or supply a kernel or runtime installer.
+Configuration generation works without any external kernel. This portable
+package bundles the G5-approved sing-box v1.14.6 binary under
+kernels\sing-box.exe (GPL-3.0-or-later; license in kernels\SING_BOX_LICENSE.txt)
+for optional in-app active connectivity probing, with pinned SHA-256
+verification. You can also override it with your own verified sing-box.exe
+in Settings.
 
-SHA256SUMS.txt lists the hashes of the other three portable files. This build
-is intended for G4 review. Windows installation and client traffic acceptance
-are G5 work, and public release requires G6 approval.
+SHA256SUMS.txt lists the hashes of the portable files. Public release
+requires G6 approval.
 '@ | Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Encoding utf8
-        Write-ThirdPartyLicenses (Join-Path $stage 'THIRD_PARTY_LICENSES.md')
-        $sums = foreach ($name in $payload[0..2]) {
+        $licenseOut = Join-Path $stage 'THIRD_PARTY_LICENSES.md'
+        Write-ThirdPartyLicenses $licenseOut
+        $kernelLicenseBody = (Get-Content -Raw -LiteralPath $kernelLicSrc).TrimEnd()
+        Add-Content -LiteralPath $licenseOut -Encoding utf8 -Value @"
+
+## Bundled detection kernel: sing-box v1.14.6 (GPL-3.0-or-later)
+
+- Corresponding source and release archive: https://github.com/SagerNet/sing-box/releases/tag/v1.14.6
+- Bundled binary: ``kernels/sing-box.exe`` (SHA-256 ``$expectedKernelHash``)
+
+~~~text
+$kernelLicenseBody
+~~~
+"@
+        $sumTargets = @('relayloom.exe', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'kernels/sing-box.exe', 'kernels/SING_BOX_LICENSE.txt')
+        $sums = foreach ($name in $sumTargets) {
             $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage $name)
             "$($hash.Hash.ToLowerInvariant())  $name"
         }
@@ -204,10 +231,19 @@ are G5 work, and public release requires G6 approval.
 
         if (Test-Path -LiteralPath $portable) {
             $old = Get-Item -LiteralPath $portable -Force
-            if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                (Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object {
-                    $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notin $payload
-                })) {
+            $unexpected = Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object {
+                ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $_.Name -notin $payload -or
+                ($_.PSIsContainer -and $_.Name -ne 'kernels')
+            }
+            $kernelsOld = Join-Path $old.FullName 'kernels'
+            if (Test-Path -LiteralPath $kernelsOld) {
+                $unexpectedKernels = Get-ChildItem -LiteralPath $kernelsOld -Force | Where-Object {
+                    $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notin @('sing-box.exe', 'SING_BOX_LICENSE.txt')
+                }
+                if ($unexpectedKernels) { $unexpected = @($unexpected) + @($unexpectedKernels) }
+            }
+            if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $unexpected) {
                 throw "Unexpected files in $portable. Existing directory preserved."
             }
             Move-Item -LiteralPath $old.FullName -Destination $prior

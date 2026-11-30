@@ -4,11 +4,12 @@
 
 ## 1. 固定候选基线（待验收对象）
 
-| 产物 | 路径（本地忽略目录） | G4 基线摘要（SHA-256） | 说明 |
+| 产物 | 路径（本地忽略目录） | G4/G5 固定候选摘要（SHA-256） | 说明 |
 |---|---|---|---|
-| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `47ecb2f6a52acaf4e744f9d253492bce1bdefd1de2aafd4db8e2c530686a6e6f` | 零捆绑内核，默认放行表为空；2026-11-29 重打包（GUI 子系统，见 1.1） |
-| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `eab971192d260f8154b02c9ccffcfa5c7c597022926041767f6370ed2bcfaf35` | 随包使用与内核配置说明 |
-| 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `a847a6b01bcdfd6f4f19040d326841058eda226ce024d623c3f524b6f1a78f98` | 对应 [I18 许可清单](../implementation/I18-licenses.md) |
+| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `b364c21bcfa004142aedc6ebdea22f72cbc6ab2caacd205e2e67da59da5f2411` | 2026-11-29 第二次重打包（含 0029 修复与扩展，见 1.2） |
+| 随包检测内核 | `build/candidate/relayloom-windows-x64/kernels/sing-box.exe` | `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419` | `sing-box v1.14.6`（GPL-3.0-or-later，随包附 `SING_BOX_LICENSE.txt`） |
+| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `be19e900d3b4072f8c594b5d97fa30357acb5cde7efdd5b11fe2b401e00b7307` | 随包使用与内核配置说明 |
+| 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `d6f51276e2e563403a6023ed8e856461ca5c68a00ed22e544f27fd288402ef05` | 对应 [I18 许可清单](../implementation/I18-licenses.md) 及 sing-box GPLv3 声明 |
 | 未签名 MSIX 候选 | `build/candidate/relayloom-windows-x64.msix` | `fe6fccdb6697efd8cee311cebc0076307de06550d892ce513366335b67b8d0e6` | 内部解包/测试用，正式签名归 G6；本次重打包未重建（本机无 makeappx），此摘要为上一版打包结果 |
 
 ### 1.1 2026-11-29 重打包记录（启动 UX 修复）
@@ -22,12 +23,41 @@
 
 - **可复现性与构建元数据**：候选 EXE 的 `go version -m` 显示 `-tags=production`、`-ldflags="-H windowsgui"`、go1.27.4 windows/amd64，入口 `relayloom/cmd/relayloom`。注意：本次重打包在已提交工作树上完成，二进制内嵌 VCS 版本为 `v0.0.0-20261129082456-c28c1ad2780f+dirty`（当时工作树含未提交改动）；同一源码状态连续两次 `go build` 产物 SHA-256 一致（`7c8a54ec…`），但与该候选 `47ecb2f6…` 不同，差异来自 Go 构建阶段嵌入的 VCS/dirty 元数据。若批次 A 要求逐字节可复现已签入提交的产物，需在干净检出（committed tree、无 dirty）上重新构建后再刷新候选摘要。
 
+### 1.2 2026-11-29 第二次重打包记录（G5 走查缺陷修复 + 0029 授权扩展）
+
+- **修复与扩展依据**：针对网页走查表（`z5stbmqgufeyt4rspbak2qmx2y`）暴露的 6 类问题及用户批准的 [0029 决策记录](../decisions/0029-g5-anytls-bundled-kernel-and-presets.md)：
+  1. **窗口外观与统一图标**：`cmd/relayloom/main.go` 设定浅色标题栏与 `MinWidth: 800, MinHeight: 600`；通过 `scripts/gen_icon_syso.go` 生成并嵌入 `cmd/relayloom/rsrc_windows_amd64.syso`，统一任务栏/资源管理器/窗口标题栏与 `tray_windows.go` 蓝底三杠图标（PE `ExtractIconExW` 实测嵌入 1 组图标）。
+  2. **布局滚动与表格整理**：修复 `frontend/src/style.css` 网格行高与 `.workspace` 高度约束（设置页可滚动且底部“退出 Relayloom”与留白完整呈现），移除空表/单行表多余纵横双滚动条。
+  3. **`anytls` 全链路支持与拉取 UA**：支持 `anytls` URI/YAML/JSON 解析、校验、三目标编译与 sing-box 检测，并在真实 `sing-box v1.14.6` / `Mihomo v1.19.34` 完成编译配置校验；调整订阅默认 `User-Agent` 为 `clash.meta/1.19.34 Relayloom`，补充抓取/解析中文错误码。
+  4. **随包可核验 `sing-box`**：`scripts/package-windows.ps1` 随包打包 `kernels/sing-box.exe`（`fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`）与 `kernels/SING_BOX_LICENSE.txt`，`internal/desktop/runtime_settings_windows.go` 启动自动发现并固定摘要/版本放行。
+  5. **名称展示、删除后状态与预置规则/模板**：修复 `GetGroupCandidates` 候选显示 UUID 问题并在主表补齐“状态”列与删除影响可读名称；新增 5 组 `Relayloom-Builtin` 预置规则包及分流/DNS 策略一键模板。
+- **验证与新候选摘要**：`go vet ./...` 与 `go test -tags production ./...`（19 个包共 128 项）、`npm --prefix frontend test`（6 项）及 `npm --prefix frontend run build` 全部通过；候选 EXE 新 SHA-256 为 `b364c21bcfa004142aedc6ebdea22f72cbc6ab2caacd205e2e67da59da5f2411`（PE 子系统 `2`，冒烟启动正常）。
+
 ## 2. G5 分批执行与分工
 
 ### 批次 A · 候选包与自动化/可复现基线核验（Agent 可独立完成）
 - 核对固定候选包文件完整性、SHA-256、第三方许可覆盖、零内核二进制及 `go version -m` 构建元数据。
 - 对固定候选对应的 Go/前端代码与二进制复跑安全扫描（`govulncheck` / `npm audit`）与全量回归，确认可复现性。
 - 整理 M-AC-01～24 中“已有开发合成证据 vs 待补真实场景证据”的差距明细，避免重复劳动。
+
+### 批次 A 补充 · 桌面走查反馈修复与候选重打包（2026-11-30）
+
+按 2026-11-29 交接清单修复桌面走查反馈，未扩大 MVP 范围：
+
+- 图标：资源组 ID 改为 `3`，窗口显示时按系统小/大图标尺寸发送 `WM_SETICON`，并与托盘共用 `trayIcon()`。
+- 来源导入：抓取先解析正文，仅正文不可用且内容类型为 HTML 时返回 `NON_SUBSCRIPTION_PAGE`；默认 UA 为 `clash-verge/v2.2.3`；`anytls` 在 URI、Clash、sing-box 三格式支持 `idle-session-check-interval`、`idle-session-timeout`、`min-idle-session`、ALPN、TLS 开关与名称含裸 `%`；手工导入直接透传具体解析错误码；界面改为单按钮“导入”。
+- 检测：默认端点 `default` 使用 `https://www.gstatic.com/generate_204`；来源检测打开即自动开始，自定义端点折叠为高级项。
+- 代理组：仅含自建节点的来源不再输出 `source` 候选；资源选择器增加类别筛选与中文说明。
+- 规则：新增 `BuiltinPresetPacks()` 与 `SeedDefaultPresetsIfNeeded`（桌面首启、标记文件幂等、不复活已删项）；编辑预置规则原地转为 `manual` 并保留 ID/引用；支持恢复默认与可视化/高级文本双模式编辑。
+- 诊断：任务按主体仅取最新已结束任务，历史失败不再残留红点；补齐 70+ 诊断码的原因/影响/建议；前端把位置与目标映射为中文名称。
+- 样式：移除表格 wrapper 的 `overflow-x`，消除规则表多余竖向滚动条并固定操作列宽。
+
+验证证据：
+
+- `go vet ./...` 无输出；`go test -tags production ./...`：19 个包 139 项通过。
+- `npm --prefix frontend test`：7 项通过；`npm --prefix frontend run build` 成功。
+- 真内核静态校验（含 `anytls` 空闲参数）：`sing-box v1.14.6 check` 与 `Mihomo v1.19.34 -t` 均 Exit 0。校验中发现 Mihomo 该三项参数要求整数秒，已修正编译输出。
+- 重新打包 `build/candidate/relayloom-windows-x64`，`relayloom.exe` SHA-256 `d89ef1f7fa74d5b31c4c1195c7b36676d99d68d2c5bf1bae931a858ecec22336`；PE Subsystem=2，图标组 ID 3 的小/大图标均可加载；启动 5 秒保持运行且无启动失败弹窗。
 
 ### 批次 B · 外部内核与目标客户端版本安全放行（已签核放行，2026-11-29）
 - 已对三大主流内核官方 Windows x64 最新正式版完成 `govulncheck -mode=binary` 扫描与可达性分析，并获用户正式签核在 G5 受控范围内放行，见 [G5 批次 B 内核安全核验报告](G5-KERNEL-SECURITY.md)：

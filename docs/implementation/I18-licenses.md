@@ -36,5 +36,5 @@
 ## 系统运行时与外部程序
 
 - Windows 11 x64 候选使用系统已安装的 Microsoft Edge WebView2 Runtime。候选未携带运行时或其安装程序。干净系统中的运行时发现、安装路径及显示行为由 G5 复核。
-- G4 应用只接入外部检测用的 sing-box（GPL-3.0-or-later）。由用户在安全放行后按上游渠道取得，并通过原生文件选择和 SHA-256、版本允许项配置。生产默认允许项为空。Mihomo YAML 与 sing-box JSON 的生成由 Go 完成。Mihomo（GPL-3.0）作为真实客户端的运行验收归 G5。仓库和候选包含零个 GPLv3 内核二进制，构建没有内核下载或镜像步骤。 [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
-- 首版候选使用自建、用户文件及远程定义入口。预置规则需要独立许可审查。产品本身的分发条款、最终通知、包签名和分发等由 G6 审核。
+- 按 [0029](../decisions/0029-g5-anytls-bundled-kernel-and-presets.md) 授权，Windows 便携候选包在 `kernels/sing-box.exe` 随包携带经 G5 批次 B 安全签核的官方 `sing-box v1.14.6`（GPL-3.0-or-later，SHA-256 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`），用于可选的主动连通性检测；随包附带 `kernels/SING_BOX_LICENSE.txt`，并在 `THIRD_PARTY_LICENSES.md` 列出许可原文与官方对应源码归档（`https://github.com/SagerNet/sing-box/releases/tag/v1.14.6`）。Git 仓库本身不存放内核二进制；用户仍可在设置页覆盖自定义 `.exe`。Mihomo（GPL-3.0）仍仅作真实客户端验收目标，不随包分发。 [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) · [0029](../decisions/0029-g5-anytls-bundled-kernel-and-presets.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
+- 首版候选支持自建、用户文件、远程定义及经许可审查的项目自维护内置预置规则（`Relayloom-Builtin`）；第三方规则集合仍需逐项独立许可审查。产品本身的分发条款、最终通知、包签名和分发等由 G6 审核。

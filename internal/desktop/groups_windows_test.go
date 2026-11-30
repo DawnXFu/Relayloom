@@ -48,3 +48,67 @@ func TestGroupLifecyclePreservesIncomingReference(t *testing.T) {
 		t.Fatal("incoming reference was removed when its destination was deleted")
 	}
 }
+
+func TestGetGroupCandidatesReturnsReadableSourceAndNodeNames(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	host := NewWorkspaceService(workspace)
+	sources, resourcesSvc := NewSourceService(host), NewResourcesService(host)
+	preview := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{
+		Name: "Airport Alpha", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8021#HK-01",
+	}))
+	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))
+	candidates := requireGenerationResult(t, resourcesSvc.GetGroupCandidates(ctx, GroupCandidateRequest{}))
+	var foundSource, foundNode bool
+	for _, item := range candidates.Items {
+		if item.Ref.Kind == "source" && item.Ref.ID == imported.SourceID {
+			if item.Name != "Airport Alpha" {
+				t.Fatalf("unexpected source candidate name: %q", item.Name)
+			}
+			foundSource = true
+		}
+		if item.Ref.Kind == "node" {
+			if item.Name != "Airport Alpha / HK-01" {
+				t.Fatalf("unexpected node candidate name: %q", item.Name)
+			}
+			foundNode = true
+		}
+	}
+	if !foundSource || !foundNode {
+		t.Fatalf("missing source or node candidate: %+v", candidates.Items)
+	}
+}
+
+func TestGetGroupCandidatesHidesManualOnlySource(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	host := NewWorkspaceService(workspace)
+	sources, resourcesSvc := NewSourceService(host), NewResourcesService(host)
+	manual := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
+		Name: "WAP", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8100",
+	}))
+	candidates := requireGenerationResult(t, resourcesSvc.GetGroupCandidates(ctx, GroupCandidateRequest{}))
+	nodes := 0
+	for _, item := range candidates.Items {
+		if item.Ref.Kind == "source" && item.Ref.ID == manual.SourceID {
+			t.Fatalf("manual-only source leaked into candidates: %+v", item)
+		}
+		if item.Ref.Kind == "node" && item.Ref.ID == manual.NodeID {
+			nodes++
+			if item.Name != "WAP" {
+				t.Fatalf("unexpected manual node name: %q", item.Name)
+			}
+		}
+	}
+	if nodes != 1 {
+		t.Fatalf("manual node candidate count = %d, want 1", nodes)
+	}
+}

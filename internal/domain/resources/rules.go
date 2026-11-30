@@ -79,7 +79,9 @@ func ValidateRuleNode(node RuleNode) string {
 			return "INVALID_INPUT"
 		}
 	case "preset":
-		return "PRESET_LICENSE_REQUIRED"
+		if node.Remote != nil || node.License == "" || len(node.Atoms) == 0 {
+			return "PRESET_LICENSE_REQUIRED"
+		}
 	case "remote":
 		if len(node.Atoms) != 0 || node.Remote == nil || len(node.Remote.URL) > 8192 {
 			return "INVALID_INPUT"

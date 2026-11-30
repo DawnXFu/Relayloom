@@ -111,11 +111,13 @@ func (f *Fetcher) Fetch(ctx context.Context, key []byte, profile RequestProfile,
 	if code != "" {
 		return FetchResult{Input: source.Input{Raw: body}, Code: code, Metadata: metadata}
 	}
-	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if contentType == "text/html" || contentType == "application/xhtml+xml" {
-		return FetchResult{Input: source.Input{Raw: body}, Metadata: metadata, Code: "NON_SUBSCRIPTION_PAGE"}
-	}
+	// Trust the body over the header: some providers mislabel Base64 or YAML
+	// subscriptions as text/html.
 	input := Parse(body)
+	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if !input.Usable && (contentType == "text/html" || contentType == "application/xhtml+xml") {
+		return FetchResult{Input: input, Metadata: metadata, Code: "NON_SUBSCRIPTION_PAGE"}
+	}
 	result := FetchResult{Input: input, Metadata: metadata, Code: input.Code}
 	if !input.Usable {
 		return result
@@ -163,7 +165,7 @@ func sourceRequest(ctx context.Context, key []byte, profile RequestProfile) (*ht
 		return nil, ""
 	}
 	if profile.UserAgent == "" {
-		profile.UserAgent = "Relayloom"
+		profile.UserAgent = "clash-verge/v2.2.3"
 	}
 	if profile.Accept == "" {
 		profile.Accept = "*/*"

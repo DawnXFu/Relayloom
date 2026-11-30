@@ -42,6 +42,11 @@ type Connection struct {
 	Obfs       string
 	ObfsSecret string
 	UDP        *bool
+	// Anytls keeps its session tuning on the connection so every target can
+	// round-trip it. Values are whole seconds; nil means "not specified".
+	IdleSessionCheckInterval *int `json:",omitempty"`
+	IdleSessionTimeout       *int `json:",omitempty"`
+	MinIdleSession           *int `json:",omitempty"`
 }
 
 // Raw, Name and Connection can contain secrets. They belong in the workspace's
