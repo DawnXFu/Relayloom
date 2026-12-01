@@ -21,6 +21,13 @@ type SourceEntryImport struct {
 	ExistingSource bool
 	Graph          []byte
 	Identity       source.IdentityState
+	// Manual marks the dedicated manual-node collection so it can be found
+	// without decrypting every source. It is only set on first creation.
+	Manual bool
+	// ExpectedRevision enables an optimistic revision check for callers that
+	// previewed an edit earlier. Zero keeps the unconditional behaviour used
+	// by refresh flows, which compare payload digests themselves.
+	ExpectedRevision int64
 }
 
 type ImportedSource struct {
@@ -92,6 +99,16 @@ func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImpo
 				return err
 			}
 		}
+		if value.Manual {
+			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS manual_source (
+				source_id TEXT PRIMARY KEY REFERENCES proxy_source(id)
+			) STRICT`); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO manual_source VALUES (?)`, value.SourceID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id)
 			VALUES (?, 'source_entry', ?)`, value.EntryID, value.SourceID); err != nil {
 			return err
@@ -156,6 +173,21 @@ func (w *Workspace) HasProxySource(ctx context.Context, sourceID string) (bool, 
 	return exists, err
 }
 
+// ManualSourceID returns the id of the dedicated manual-node collection. The
+// marker table is created on first manual save and removed with the source.
+func (w *Workspace) ManualSourceID(ctx context.Context) (string, error) {
+	var exists bool
+	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='manual_source' AND type='table')`).Scan(&exists); err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", sql.ErrNoRows
+	}
+	var id string
+	err := w.db.QueryRowContext(ctx, `SELECT source_id FROM manual_source ORDER BY source_id LIMIT 1`).Scan(&id)
+	return id, err
+}
+
 func (w *Workspace) ReadSourceGraph(ctx context.Context, sourceID string) ([]byte, error) {
 	var exists bool
 	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_graph' AND type='table')`).Scan(&exists); err != nil || !exists {
@@ -179,7 +211,11 @@ func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryIm
 	}
 	var revision int64
 	err = w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&revision); err != nil {
+		if value.ExpectedRevision > 0 {
+			if err := advanceConfirmedChange(ctx, tx, value.ExpectedRevision, &revision); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&revision); err != nil {
 			return err
 		}
 		write, err := tx.ExecContext(ctx, `UPDATE source_entry SET input_payload=? WHERE id=? AND source_id=?`,

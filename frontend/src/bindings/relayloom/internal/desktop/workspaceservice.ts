@@ -13,15 +13,47 @@ export function Backup(): $CancellablePromise<$models.Result<$models.FileAction>
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.Backup");
 }
 
+/**
+ * ClearLogs empties only the in-memory view. Business objects, diagnostics and
+ * persisted detection results are untouched.
+ */
+export function ClearLogs(): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.ClearLogs");
+}
+
+/**
+ * CloseToTray reports whether closing the main window should hide it. The
+ * default is to keep running in the tray; an explicit "quit" behavior exits.
+ */
+export function CloseToTray(): $CancellablePromise<boolean> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.CloseToTray");
+}
+
+/**
+ * GetLicenseSummary returns the bundled third-party license text for the
+ * settings dialog. Reads are capped and fall back to a short built-in notice in
+ * development where the packaged file is absent.
+ */
+export function GetLicenseSummary(): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetLicenseSummary");
+}
+
 export function GetSettings(): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetSettings");
 }
 
 /**
- * PickKernelFile returns a one-time handle to a local executable selection.
+ * ListLogs returns newest first. It never touches workspace state.
  */
-export function PickKernelFile(): $CancellablePromise<$models.Result<$models.PickedImportFile>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.PickKernelFile");
+export function ListLogs(query: $models.ActivityLogQuery): $CancellablePromise<$models.Result<$models.ActivityLogEntry[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.ListLogs", query);
+}
+
+/**
+ * OpenDataDir reveals the application data directory in Explorer.
+ */
+export function OpenDataDir(): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.OpenDataDir");
 }
 
 export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
@@ -38,8 +70,4 @@ export function RestorePreview(): $CancellablePromise<$models.Result<$models.Res
 
 export function UpdateSettings(update: $models.SettingsUpdate): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.UpdateSettings", update);
-}
-
-export function VerifyKernel(): $CancellablePromise<$models.Result<$models.KernelStatus>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.VerifyKernel");
 }

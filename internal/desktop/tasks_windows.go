@@ -18,6 +18,7 @@ import (
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/kernel"
+	"relayloom/internal/infrastructure/sqlite"
 )
 
 type DetectionScope struct {
@@ -119,6 +120,12 @@ func (s *TasksService) recoverInterrupted(ctx context.Context) error {
 			if err := w.UpdateDetectionTask(ctx, task, state); err != nil {
 				return err
 			}
+			scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
+			s.workspace.upsertActivity(ActivityLogEntry{
+				GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+				Title: detectionActivityTitle(scope), Detail: "已中断：" + activityDetail("TASK_INTERRUPTED"), Code: "TASK_INTERRUPTED",
+				SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
+			})
 			s.emitTask(ctx, task)
 		}
 	}
@@ -179,6 +186,12 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	if s.activeID == task.ID && s.cancelActive != nil {
 		s.cancelActive()
 	}
+	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
+	s.workspace.upsertActivity(ActivityLogEntry{
+		GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+		Title: detectionActivityTitle(scope), Detail: "已取消，本次检测没有完整结果", Code: "TASK_CANCELLED",
+		SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
+	})
 	s.emitTask(ctx, task)
 	return success(task)
 }
@@ -238,9 +251,15 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 	if w.EnsureDetection(ctx) != nil {
 		return
 	}
-	task := detectionapp.Task{ID: id.String(), Kind: "detection", SubjectID: sourceID, State: "failed",
+	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: "source", SubjectID: sourceID, State: "failed",
 		Reason: kernel.BusyCode, Diagnostics: []string{kernel.BusyCode}, FinishedAt: timestamp()}
 	if w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request}) == nil {
+		s.workspace.upsertActivity(ActivityLogEntry{
+			GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+			Title:  detectionActivityTitle(DetectionScope{Scope: "source", SubjectID: sourceID}),
+			Detail: "自动检测已跳过：" + activityDetail(kernel.BusyCode), Code: kernel.BusyCode,
+			SubjectID: sourceID, Subject: detectionSubjectName(ctx, w, DetectionScope{Scope: "source", SubjectID: sourceID}),
+		})
 		s.emitTask(ctx, task)
 	}
 }
@@ -300,33 +319,46 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	if err != nil {
 		return problem[detectionapp.Task]("INTERNAL_ERROR", "无法分配任务标识。")
 	}
-	task := detectionapp.Task{ID: id.String(), Kind: "detection", SubjectID: request.SubjectID, State: "queued", Total: total, Diagnostics: []string{}}
+	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: request.Scope, SubjectID: request.SubjectID, State: "queued", Total: total, Diagnostics: []string{}}
 	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
 		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "检测队列不可用。")
 	}
 	s.pendingID, s.releasePending = task.ID, release
 	release = nil // the worker or queued cancellation now owns the reservation
+	s.workspace.upsertActivity(ActivityLogEntry{
+		GroupKey: "detection:" + task.ID, Time: timestamp(), StartedAt: timestamp(),
+		Level: "info", Category: "detection", Title: detectionActivityTitle(scope),
+		Detail:    "正在检测 0/" + strconv.Itoa(total) + " 项…",
+		SubjectID: request.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
+	})
 	s.emitTask(ctx, task)
 	s.wake()
 	return success(task)
 }
 
+// requestedEndpoints always returns the one effective endpoint. Legacy callers
+// may still send "default" (or an empty list); any other ID is rejected.
 func requestedEndpoints(runtime runtimeSettings, ids []string) ([]detection.Endpoint, bool) {
-	if len(ids) == 0 {
-		ids = []string{runtime.defaultEndpoint()}
-	}
-	available := runtime.endpointList()
-	result := make([]detection.Endpoint, 0, len(ids))
-	seen := make(map[string]bool)
 	for _, id := range ids {
-		index := slices.IndexFunc(available, func(e detection.Endpoint) bool { return e.ID == id })
-		if index < 0 || seen[id] {
+		if id != "" && id != defaultEndpointID {
 			return nil, false
 		}
-		result = append(result, available[index])
-		seen[id] = true
 	}
-	return result, true
+	return []detection.Endpoint{runtime.detectionEndpoint()}, true
+}
+
+func detectionScopeLabel(scope DetectionScope) string {
+	switch scope.Scope {
+	case "all":
+		return "全部节点"
+	case "source":
+		return "单个来源"
+	case "node":
+		return "单个节点"
+	case "definition":
+		return "单个连接"
+	}
+	return scope.Scope
 }
 
 func validDetectionScope(scope DetectionScope) bool {
@@ -486,7 +518,8 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 		return false
 	}
 	epoch := s.workspace.generation
-	ctx, cancel := context.WithTimeout(hostCtx, s.taskTimeout)
+	timeout := s.batchTimeout(task.Total)
+	ctx, cancel := context.WithTimeout(hostCtx, timeout)
 	defer cancel()
 	s.activeID, s.cancelActive = task.ID, cancel
 	scope := DetectionScope{Scope: inputs.Request.Scope, SubjectID: inputs.Request.SubjectID}
@@ -497,7 +530,7 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 		if err != nil {
 			readErr = err
 		}
-		runner = probe.Runner{Validator: runtime.validator()}
+		runner = probe.Runner{Validator: runtime.validator(), Timeout: timeout}
 	}
 	s.emitTask(hostCtx, task)
 	s.workspace.mu.Unlock()
@@ -529,9 +562,184 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 	save, stop := context.WithTimeout(context.WithoutCancel(hostCtx), 2*time.Second)
 	defer stop()
 	if err := w.UpdateDetectionTask(save, task, "running"); err == nil {
+		s.workspace.upsertActivity(detectionOutcome(ctx, w, task, current))
 		s.emitTask(save, task)
 	}
 	return true
+}
+
+func detectionActivityTitle(scope DetectionScope) string {
+	return "检测" + detectionScopeLabel(scope)
+}
+
+// detectionSubjectName resolves a human-readable target for the task row.
+func detectionSubjectName(ctx context.Context, w *sqlite.Workspace, scope DetectionScope) string {
+	switch scope.Scope {
+	case "all":
+		return "全部节点"
+	case "source":
+		if item, err := w.ImportedSource(ctx, scope.SubjectID); err == nil && item.Name != "" {
+			return item.Name
+		}
+		return "单个来源"
+	case "node", "definition":
+		graph, err := w.GroupGraph(ctx)
+		if err != nil {
+			break
+		}
+		owner := scope.SubjectID
+		if scope.Scope == "definition" {
+			owner = graph.Identities[scope.SubjectID].Owner
+		}
+		sourceID := graph.Identities[owner].Owner
+		if sourceID == "" {
+			break
+		}
+		state := readSourceIdentity(ctx, w, sourceID)
+		for _, node := range state.Nodes {
+			if node.ID == owner && len(node.Names) > 0 {
+				return node.Names[0]
+			}
+		}
+	}
+	return detectionScopeLabel(scope)
+}
+
+func readSourceIdentity(ctx context.Context, w *sqlite.Workspace, sourceID string) source.IdentityState {
+	raw, err := w.ReadSourceGraph(ctx, sourceID)
+	if err != nil || len(raw) == 0 {
+		return source.IdentityState{}
+	}
+	defer clear(raw)
+	var graph source.Reconciliation
+	if json.Unmarshal(raw, &graph) != nil {
+		return source.IdentityState{}
+	}
+	return graph.State
+}
+
+// detectionDefinitionNames maps definition IDs to their node's display name.
+func detectionDefinitionNames(ctx context.Context, w *sqlite.Workspace, definitions []detection.Definition) map[string]string {
+	names := make(map[string]string, len(definitions))
+	states := make(map[string]source.IdentityState)
+	for _, definition := range definitions {
+		state, ok := states[definition.SourceID]
+		if !ok {
+			state = readSourceIdentity(ctx, w, definition.SourceID)
+			states[definition.SourceID] = state
+		}
+		name := ""
+		for _, node := range state.Nodes {
+			if node.ID == definition.NodeID && len(node.Names) > 0 {
+				name = node.Names[0]
+				break
+			}
+		}
+		if name == "" {
+			name = definition.NodeID
+		}
+		names[definition.DefinitionID] = name
+	}
+	return names
+}
+
+func probeActivityValue(result detection.Result) (string, string) {
+	if result.TCPState == detection.Pass {
+		if result.LatencyMs > 0 {
+			return strconv.Itoa(result.LatencyMs) + " ms", "ok"
+		}
+		return "通过", "ok"
+	}
+	reason := result.Reason
+	switch {
+	case strings.Contains(reason, "TIMEOUT") || strings.Contains(reason, "DEADLINE"):
+		return "超时", "error"
+	case strings.Contains(reason, "UNSUPPORTED") || reason == "PROBE_CONNECTION_INCOMPATIBLE" || reason == "TARGET_INCOMPATIBLE":
+		return "不支持", "warn"
+	case reason == "PROBE_START_FAILED" || reason == "TCP_PROBE_REJECTED" || result.TCPState == detection.Fail:
+		return "失败", "error"
+	case result.TCPState == detection.Indeterminate:
+		return "不可达", "warn"
+	}
+	return "无法确认", "warn"
+}
+
+// detectionOutcome folds the final task state and every probe result into the
+// single grouped log row created when the task was queued.
+func detectionOutcome(ctx context.Context, w *sqlite.Workspace, task detectionapp.Task, definitions []detection.Definition) ActivityLogEntry {
+	fingerprints := make(map[string]string, len(definitions))
+	for _, definition := range definitions {
+		fingerprints[definition.DefinitionID] = definition.Fingerprint
+	}
+	results, _ := w.DetectionResults(ctx, fingerprints)
+	names := detectionDefinitionNames(ctx, w, definitions)
+	items := make([]ActivityLogDetail, 0, len(results))
+	pass, fail, unknown := 0, 0, 0
+	for _, result := range results {
+		label := names[result.DefinitionID]
+		if label == "" {
+			label = result.DefinitionID
+		}
+		value, status := probeActivityValue(result)
+		switch status {
+		case "ok":
+			pass++
+		case "error":
+			fail++
+		default:
+			unknown++
+		}
+		items = append(items, ActivityLogDetail{Label: label, Value: value, Status: status})
+	}
+	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
+	entry := ActivityLogEntry{
+		GroupKey: "detection:" + task.ID, Time: task.FinishedAt, Level: "info", Category: "detection",
+		Title: detectionActivityTitle(scope), SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
+		Items: items,
+	}
+	if entry.Time == "" {
+		entry.Time = timestamp()
+	}
+	switch task.State {
+	case "succeeded":
+		if len(definitions) == 1 && len(items) == 1 {
+			entry.Detail = items[0].Value
+			if items[0].Status == "ok" {
+				entry.Detail += "（通过）"
+			}
+		} else {
+			entry.Detail = "通过 " + strconv.Itoa(pass) + " · 失败 " + strconv.Itoa(fail) + " · 无法确认 " + strconv.Itoa(unknown)
+		}
+		if fail+unknown > 0 {
+			entry.Level = "warning"
+		}
+	case "interrupted":
+		entry.Level, entry.Code, entry.Detail = "warning", task.Reason, "已中断："+activityDetail(task.Reason)
+	default:
+		entry.Level, entry.Code = "warning", task.Reason
+		if task.Reason != "" {
+			entry.Detail = "检测失败：" + activityDetail(task.Reason)
+		} else {
+			entry.Detail = "检测失败"
+		}
+	}
+	return entry
+}
+
+// batchTimeout keeps short explicit test deadlines but widens the default
+// task window by 15s per probe, capped at ten minutes.
+func (s *TasksService) batchTimeout(total int) time.Duration {
+	if s.taskTimeout != 30*time.Second {
+		return s.taskTimeout
+	}
+	timeout := max(30*time.Second, time.Duration(total)*15*time.Second)
+	return min(timeout, 10*time.Minute)
+}
+
+type probeSlot struct {
+	definition detection.Definition
+	endpoint   detection.Endpoint
+	batch      int // index into batch targets, or -1 for a stale definition
 }
 
 func (s *TasksService) executeProbes(ctx context.Context, epoch uint64, task *detectionapp.Task, inputs detectionapp.Inputs, current []detection.Definition, params map[string]source.Connection, runner detectionapp.ProbeRunner) {
@@ -539,39 +747,72 @@ func (s *TasksService) executeProbes(ctx context.Context, epoch uint64, task *de
 	for _, item := range current {
 		present[item.DefinitionID] = item.Fingerprint
 	}
-	usable := false
-probes:
+	// Build the whole work list first so a batch-capable runner can validate
+	// and stage the kernel once for the entire task.
+	slots := make([]probeSlot, 0, len(inputs.Definitions)*len(inputs.Endpoints))
+	targetSlot := make([]int, 0, len(slots))
+	var targets []detectionapp.ProbeTarget
 	for _, d := range inputs.Definitions {
 		for _, endpoint := range inputs.Endpoints {
-			if ctx.Err() != nil {
-				break probes
-			}
-			result := detection.Result{TCPState: detection.Indeterminate, UDPState: detection.Indeterminate, Reason: "DEFINITION_CHANGED"}
+			slot := probeSlot{definition: d, endpoint: endpoint, batch: -1}
 			if connection, exists := params[d.DefinitionID]; exists && present[d.DefinitionID] == d.Fingerprint {
-				result = runner.Probe(ctx, connection, endpoint)
+				slot.batch = len(targets)
+				targets = append(targets, detectionapp.ProbeTarget{Connection: connection, Endpoint: endpoint})
+				targetSlot = append(targetSlot, len(slots))
 			}
-			result.DefinitionID, result.Fingerprint, result.EndpointID, result.CheckedAt = d.DefinitionID, d.Fingerprint, endpoint.ID, timestamp()
-			s.workspace.mu.Lock()
-			if s.workspace.generation == epoch && ctx.Err() == nil {
-				if err := s.workspace.workspace.SaveDetectionResult(ctx, result); err != nil {
-					task.Reason = "DETECTION_SAVE_FAILED"
-				} else {
-					task.Progress++
-					if result.TCPState == detection.Pass || result.UDPState == detection.Pass || result.TCPState == detection.Fail || result.UDPState == detection.Fail {
-						usable = true
-					}
-					if result.Reason != "" && !slices.Contains(task.Diagnostics, result.Reason) && len(task.Diagnostics) < 16 {
-						task.Diagnostics = append(task.Diagnostics, result.Reason)
-					}
-					if task.Progress == task.Total || task.Progress%8 == 0 || task.Total <= 8 {
-						if s.workspace.workspace.UpdateDetectionTask(ctx, *task, "running") == nil {
-							s.emitTask(ctx, *task)
-						}
-					}
-				}
-			}
-			s.workspace.mu.Unlock()
+			slots = append(slots, slot)
 		}
+	}
+	probed := make([]detection.Result, len(targets))
+	saved := make([]bool, len(slots))
+	usable := false
+	save := func(index int, result detection.Result) {
+		slot := slots[index]
+		result.DefinitionID, result.Fingerprint, result.EndpointID, result.CheckedAt = slot.definition.DefinitionID, slot.definition.Fingerprint, slot.endpoint.ID, timestamp()
+		s.workspace.mu.Lock()
+		defer s.workspace.mu.Unlock()
+		if s.workspace.generation != epoch || ctx.Err() != nil {
+			return
+		}
+		if err := s.workspace.workspace.SaveDetectionResult(ctx, result); err != nil {
+			task.Reason = "DETECTION_SAVE_FAILED"
+			return
+		}
+		task.Progress++
+		saved[index] = true
+		if result.TCPState == detection.Pass || result.UDPState == detection.Pass || result.TCPState == detection.Fail || result.UDPState == detection.Fail {
+			usable = true
+		}
+		if result.Reason != "" && !slices.Contains(task.Diagnostics, result.Reason) && len(task.Diagnostics) < 16 {
+			task.Diagnostics = append(task.Diagnostics, result.Reason)
+		}
+		// Push every finished probe so card progress stays live.
+		if s.workspace.workspace.UpdateDetectionTask(ctx, *task, "running") == nil {
+			s.emitTask(ctx, *task)
+		}
+	}
+	if len(targets) > 0 {
+		if batcher, ok := runner.(detectionapp.BatchProbeRunner); ok {
+			probed = batcher.ProbeBatch(ctx, targets, func(index int, result detection.Result) {
+				save(targetSlot[index], result)
+			})
+		} else {
+			for i, target := range targets {
+				if ctx.Err() != nil {
+					break
+				}
+				probed[i] = runner.Probe(ctx, target.Connection, target.Endpoint)
+				save(targetSlot[i], probed[i])
+			}
+		}
+	}
+	// Definitions whose connection changed while the task ran never reach the
+	// kernel; record the stale outcome so every planned item has a result.
+	for index, slot := range slots {
+		if saved[index] || ctx.Err() != nil || slot.batch >= 0 {
+			continue
+		}
+		save(index, detection.Result{TCPState: detection.Indeterminate, UDPState: detection.Indeterminate, Reason: "DEFINITION_CHANGED"})
 	}
 	if !usable && task.Reason == "" {
 		task.Reason = "DETECTION_INDETERMINATE"

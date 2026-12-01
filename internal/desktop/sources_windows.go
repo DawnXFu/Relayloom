@@ -24,7 +24,9 @@ type ImportDraft struct {
 	Text        string `json:"text,omitempty"`
 	URL         string `json:"url,omitempty"`
 	InputHandle string `json:"inputHandle,omitempty"`
-	SourceID    string `json:"sourceId,omitempty"`
+	// SourceID is kept only to reject legacy "append to source" requests with
+	// a clear validation problem. Every import creates its own 1:1 source.
+	SourceID string `json:"sourceId,omitempty"`
 }
 
 type PickedImportFile struct {
@@ -56,6 +58,19 @@ type PageRequest struct {
 	Limit  int    `json:"limit,omitempty"`
 }
 
+// sourceDisplayName resolves a source's user-facing name for activity logs.
+// Callers must not hold activity.mu; workspace.mu may be held.
+func (s *SourceService) sourceDisplayName(ctx context.Context, sourceID string) string {
+	if sourceID == "" {
+		return ""
+	}
+	source, err := s.workspace.workspace.ImportedSource(ctx, sourceID)
+	if err != nil {
+		return ""
+	}
+	return source.Name
+}
+
 type SourceSummary struct {
 	Revision   string `json:"revision"`
 	ID         string `json:"id"`
@@ -63,6 +78,21 @@ type SourceSummary struct {
 	EntryID    string `json:"entryId"`
 	Kind       string `json:"kind"`
 	ImportedAt string `json:"importedAt"`
+	// Card-facing summary fields. They spare the list view a second request
+	// per source card and reflect the last persisted snapshot only.
+	Manual          bool   `json:"manual"`
+	NodeCount       int    `json:"nodeCount"`
+	Refresh         string `json:"refreshState"`
+	RefreshCode     string `json:"refreshCode,omitempty"`
+	LastSuccess     string `json:"lastSuccess,omitempty"`
+	Added           int    `json:"added"`
+	Removed         int    `json:"removed"`
+	Changed         int    `json:"changed"`
+	Conflicts       int    `json:"conflicts"`
+	MetadataChanged bool   `json:"metadataChanged"`
+	IssueCount      int    `json:"issueCount"`
+	// EntryRevision is the revision UpdateEntry expects for this source card.
+	EntryRevision string `json:"entryRevision,omitempty"`
 }
 
 type SourcePage struct {
@@ -116,6 +146,7 @@ type SourceService struct {
 	mu             sync.Mutex
 	pending        *pendingImport
 	removal        *pendingEntryRemoval
+	manualRemoval  *pendingManualRemoval
 	sourceDeletion *pendingSourceDeletion
 	lastToken      string
 	last           ImportedSourceChange
@@ -150,23 +181,18 @@ func (s *SourceService) PickImportFile() Result[PickedImportFile] {
 }
 
 func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Result[ImportPreview] {
-	name := strings.TrimSpace(draft.Name)
-	if draft.SourceID == "" && !validSourceName(name) {
-		return problem[ImportPreview]("INVALID_INPUT", "请填写有效的来源名称。")
+	// A source is exactly one entry (0030). Combining multiple sources is a
+	// proxy-group concern, so appending to an existing source is rejected
+	// instead of silently creating a second entry.
+	if draft.SourceID != "" {
+		return problem[ImportPreview]("INVALID_INPUT", "每个来源仅对应一个入口，请新建来源。")
 	}
-	if draft.SourceID != "" && !validUUID(draft.SourceID) {
-		return problem[ImportPreview]("INVALID_INPUT", "来源标识无效。")
+	name := strings.TrimSpace(draft.Name)
+	if !validSourceName(name) {
+		return problem[ImportPreview]("INVALID_INPUT", "请填写有效的来源名称。")
 	}
 	if !validImportDraft(draft) {
 		return problem[ImportPreview]("INVALID_INPUT", "请提供一种有效的输入。")
-	}
-	if draft.SourceID != "" {
-		s.workspace.mu.Lock()
-		exists, err := s.workspace.workspace.HasProxySource(ctx, draft.SourceID)
-		s.workspace.mu.Unlock()
-		if err != nil || !exists {
-			return problem[ImportPreview]("NOT_FOUND", "找不到要追加入口的来源。")
-		}
 	}
 	select {
 	case s.preview <- struct{}{}:
@@ -216,9 +242,6 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	if errors.Join(tokenErr, sourceErr, entryErr) != nil {
 		return problem[ImportPreview]("INTERNAL_ERROR", "无法建立导入预览。")
 	}
-	if draft.SourceID != "" {
-		sourceID = uuid.MustParse(draft.SourceID)
-	}
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return problem[ImportPreview]("INTERNAL_ERROR", "无法保存导入预览。")
@@ -228,7 +251,7 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	defer s.mu.Unlock()
 	s.pending = &pendingImport{token: preview.Token, expires: time.Now().Add(5 * time.Minute), value: sqlite.SourceEntryImport{
 		SourceID: sourceID.String(), EntryID: entryID.String(), Name: name, Kind: draft.Kind,
-		Payload: payload, Revision: settings.Revision, ExistingSource: draft.SourceID != "",
+		Payload: payload, Revision: settings.Revision,
 	}}
 	return success(preview)
 }
@@ -296,26 +319,15 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	}
 	value := s.pending.value
 	s.workspace.mu.Lock()
-	prior, err := s.readGraph(ctx, value.SourceID)
-	if err == nil && value.ExistingSource && len(prior.Links) > 0 {
-		var first storedSourceInput
-		first, err = s.savedEntry(ctx, prior.Links[0].EntryID)
-		if err == nil && first.Manual {
-			s.workspace.mu.Unlock()
-			s.clearImport()
-			return problem[ImportedSourceChange]("INVALID_INPUT", "自建连接请通过节点编辑操作修改。")
-		}
-	}
 	var revision int64
+	var related source.Reconciliation
+	var err error
+	value.Graph, related, err = s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
 	if err == nil {
-		var related source.Reconciliation
-		value.Graph, related, err = s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
-		if err == nil {
-			value.Identity = related.State
-			revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
-			if err == nil && s.workspace.autoDetection != nil {
-				s.workspace.autoDetection(ctx, value.SourceID, sourceIdentityDelta{prior.State, related.State})
-			}
+		value.Identity = related.State
+		revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
+		if err == nil && s.workspace.autoDetection != nil {
+			s.workspace.autoDetection(ctx, value.SourceID, sourceIdentityDelta{next: related.State})
 		}
 	}
 	s.workspace.mu.Unlock()
@@ -324,11 +336,23 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "工作区已更新，请重新预览。")
 	}
 	if err != nil {
+		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "error", Category: "source",
+			Title: "来源导入未完成", Detail: activityDetail("IMPORT_FAILED"), Code: "IMPORT_FAILED",
+			SubjectID: value.SourceID, Subject: value.Name})
 		return problem[ImportedSourceChange]("IMPORT_FAILED", "无法保存来源。")
 	}
 	seq := strconv.FormatInt(revision, 10)
 	s.lastToken = confirm.Token
 	s.last = ImportedSourceChange{SourceID: value.SourceID, EntryID: value.EntryID, ChangeSeq: seq}
+	nodes := 0
+	for _, definition := range related.State.Definitions {
+		if definition.Present {
+			nodes++
+		}
+	}
+	s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
+		Title: "来源已导入", Detail: "已加入 " + strconv.Itoa(nodes) + " 个可用节点",
+		SubjectID: value.SourceID, Subject: value.Name})
 	s.clearImport()
 	emitSourceDefinition(value.SourceID, seq)
 	return success(s.last)
@@ -355,11 +379,55 @@ func (s *SourceService) List(ctx context.Context, page PageRequest) Result[Sourc
 		result.NextCursor = rows[len(rows)-1].ID
 	}
 	for _, row := range rows {
-		result.Items = append(result.Items, SourceSummary{
-			ID: row.ID, Name: row.Name, EntryID: row.EntryID, Kind: row.Kind, ImportedAt: row.ImportedAt, Revision: result.SnapshotSeq,
-		})
+		result.Items = append(result.Items, s.sourceSummary(ctx, row, result.SnapshotSeq))
 	}
 	return success(result)
+}
+
+// sourceSummary builds the card-facing view of one source. Callers hold the
+// workspace lock so the payload and graph reads see one consistent snapshot.
+func (s *SourceService) sourceSummary(ctx context.Context, row sqlite.ImportedSource, snapshot string) SourceSummary {
+	summary := SourceSummary{
+		ID: row.ID, Name: row.Name, EntryID: row.EntryID, Kind: row.Kind, ImportedAt: row.ImportedAt, Revision: snapshot,
+		Refresh: "static",
+	}
+	if row.EntryID == "" {
+		return summary
+	}
+	if saved, err := s.savedEntry(ctx, row.EntryID); err == nil {
+		summary.Manual = saved.Manual
+		summary.IssueCount = issueCount(saved.Input)
+		if saved.Profile != nil {
+			summary.Refresh = saved.Refresh.State
+			if summary.Refresh == "" {
+				summary.Refresh = "pending"
+			}
+			summary.RefreshCode = saved.Refresh.Code
+			summary.LastSuccess = saved.Refresh.LastSuccess
+			summary.Added, summary.Removed = saved.Refresh.Added, saved.Refresh.Removed
+			summary.Changed, summary.Conflicts = saved.Refresh.Changed, saved.Refresh.Conflicts
+			summary.MetadataChanged = saved.Refresh.MetadataChanged
+		}
+		summary.EntryRevision = snapshot
+	}
+	if graph, err := s.readGraph(ctx, row.ID); err == nil {
+		for _, node := range graph.State.Nodes {
+			if node.Present {
+				summary.NodeCount++
+			}
+		}
+	}
+	return summary
+}
+
+func issueCount(input source.Input) int {
+	count := 0
+	for _, record := range input.Records {
+		if record.State != source.Complete && record.State != source.NonNode {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordRequest) Result[RawRecordPage] {

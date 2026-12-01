@@ -74,6 +74,7 @@ func (s *ConfigService) ServiceShutdown() error {
 
 type generationJob struct {
 	configID       string
+	configName     string
 	input          generation.FullSnapshot
 	issues         []generation.Diagnostic
 	plan           sqlite.GenerationPlan
@@ -176,7 +177,7 @@ func (s *ConfigService) generationJobs(ctx context.Context, active map[string]bo
 }
 
 func (s *ConfigService) planTarget(ctx context.Context, config resources.Configuration, target resources.Target, sequence int64) (generationJob, error) {
-	job := generationJob{configID: config.ID, workspaceEpoch: s.workspace.generation}
+	job := generationJob{configID: config.ID, configName: config.Name, workspaceEpoch: s.workspace.generation}
 	workspace := s.workspace.workspace
 	previous, err := workspace.GenerationState(ctx, target.ID)
 	if err != nil {
@@ -198,6 +199,18 @@ func (s *ConfigService) planTarget(ctx context.Context, config resources.Configu
 		clear(previous.Artifact)
 	}
 	return job, err
+}
+
+func targetFormatLabel(format string) string {
+	switch format {
+	case "mihomo":
+		return "Mihomo YAML"
+	case "singbox":
+		return "sing-box JSON"
+	case "uri_base64":
+		return "节点订阅"
+	}
+	return format
 }
 
 func (s *ConfigService) generate(ctx context.Context, job generationJob) {
@@ -238,6 +251,29 @@ func (s *ConfigService) generate(ctx context.Context, job generationJob) {
 		s.workspace.workspace.SaveGeneration(ctx, target.ID, job.plan, state) != nil {
 		return
 	}
+	code := ""
+	item := ActivityLogDetail{Label: targetFormatLabel(target.Format)}
+	if len(issues) == 0 && len(data) > 0 {
+		item.Value, item.Status = "已更新", "ok"
+	} else {
+		item.Status = "warn"
+		if state.Digest != "" {
+			item.Value = "保留旧产物"
+		} else {
+			item.Value = "暂无可用产物"
+		}
+		if len(issues) > 0 {
+			code = issues[0].Code
+			item.Value += "：" + activityDetail(code)
+		}
+	}
+	s.workspace.upsertActivity(ActivityLogEntry{
+		GroupKey: "generation:" + job.configID + ":" + strconv.FormatInt(job.plan.ObservedSeq, 10),
+		Time:     time.Now().UTC().Format(time.RFC3339Nano),
+		Category: "generation", Title: "配置生成", Code: code,
+		SubjectID: job.configID, Subject: job.configName,
+		Items: []ActivityLogDetail{item},
+	})
 	if app := application.Get(); app != nil {
 		event := ChangeEvent{Type: "target.generation.changed", Seq: strconv.FormatInt(job.plan.ObservedSeq, 10), SubjectKind: "configuration", SubjectID: job.configID, TargetID: target.ID}
 		app.Event.Emit(event.Type, event)

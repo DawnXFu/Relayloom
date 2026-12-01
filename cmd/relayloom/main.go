@@ -114,7 +114,8 @@ func runWorkspace(directory string) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("delivery.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("task.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("diagnostics.changed")
-	workspaceService := desktop.NewWorkspaceService(workspace)
+	application.RegisterEvent[desktop.ChangeEvent]("activity.logged")
+	workspaceService := desktop.NewWorkspaceServiceWithDir(workspace, directory)
 	resourcesService := desktop.NewResourcesService(workspaceService)
 	if err := desktop.SeedDefaultPresetsIfNeeded(context.Background(), resourcesService, directory); err != nil {
 		fmt.Fprintln(os.Stderr, "seed default presets:", err)
@@ -143,8 +144,12 @@ func runWorkspace(directory string) (err error) {
 		Windows:          application.WindowsWindow{Theme: application.Light},
 	})
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		event.Cancel()
-		window.Hide()
+		if workspaceService.CloseToTray(context.Background()) {
+			event.Cancel()
+			window.Hide()
+			return
+		}
+		app.Quit()
 	})
 	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
 		applyWindowIcons(uintptr(window.NativeWindow()))

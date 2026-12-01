@@ -6,10 +6,46 @@
 import * as generation$0 from "../application/generation/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import * as detection$0 from "../domain/detection/models.js";
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore: Unused imports
 import * as resources$0 from "../domain/resources/models.js";
+
+/**
+ * ActivityLogDetail is one expandable line under a grouped log entry.
+ */
+export interface ActivityLogDetail {
+    "label": string;
+    "value": string;
+
+    /**
+     * "ok" | "warn" | "error" | "muted"
+     */
+    "status"?: string;
+}
+
+/**
+ * ActivityLogEntry is one redacted, user-facing runtime event. Entries that
+ * share a GroupKey are merged in place instead of being appended twice.
+ */
+export interface ActivityLogEntry {
+    "id": string;
+    "groupKey"?: string;
+    "time": string;
+    "startedAt"?: string;
+    "durationMs"?: number;
+    "level": string;
+    "category": string;
+    "title": string;
+    "detail": string;
+    "code"?: string;
+    "subjectId"?: string;
+    "subject"?: string;
+    "items"?: ActivityLogDetail[] | null;
+}
+
+export interface ActivityLogQuery {
+    "category"?: string;
+    "level"?: string;
+    "search"?: string;
+}
 
 export interface ArtifactExport {
     "targetId": string;
@@ -24,6 +60,17 @@ export interface ArtifactStatus {
     "diagnostics": generation$0.Diagnostic[] | null;
     "desiredEpoch": string;
     "appliedEpoch": string;
+}
+
+/**
+ * BatchManualDraft accepts plain multi-line URIs or a Base64-wrapped URI list.
+ * Position is "append" (default) or "prepend".
+ */
+export interface BatchManualDraft {
+    "text": string;
+    "position"?: string;
+    "expectedRevision"?: string;
+    "sourceId"?: string;
 }
 
 export interface ChangeEvent {
@@ -61,13 +108,24 @@ export interface DefinitionSummary {
     "protocol": string;
     "transport"?: string;
     "tls": boolean;
+    "udp"?: boolean | null;
     "manual": boolean;
     "revision": string;
+    "recordIndex": number;
 }
 
 export interface DetectionScope {
     "scope": string;
     "subjectId"?: string;
+}
+
+/**
+ * DetectionTarget is one selectable latency-test address.
+ */
+export interface DetectionTarget {
+    "id": string;
+    "name": string;
+    "url": string;
 }
 
 export interface DetectionTaskList {
@@ -198,6 +256,11 @@ export interface ImportDraft {
     "text"?: string;
     "url"?: string;
     "inputHandle"?: string;
+
+    /**
+     * SourceID is kept only to reject legacy "append to source" requests with
+     * a clear validation problem. Every import creates its own 1:1 source.
+     */
     "sourceId"?: string;
 }
 
@@ -216,28 +279,50 @@ export interface ImportedSourceChange {
     "changeSeq": string;
 }
 
-export interface KernelApproval {
-    "sha256": string;
-    "version": string;
-}
-
-export interface KernelStatus {
-    "state": string;
-    "filename"?: string;
-    "approvals": KernelApproval[] | null;
-}
-
-export interface KernelUpdate {
-    "fileHandle"?: string;
-    "keepPath"?: boolean;
-    "approvals": KernelApproval[] | null;
-}
-
 export interface ManualDefinitionDraft {
     "name": string;
     "uri": string;
     "definitionId"?: string;
     "expectedRevision"?: string;
+
+    /**
+     * SourceID selects the source being edited. Empty keeps the dedicated
+     * manual collection used by older callers.
+     */
+    "sourceId"?: string;
+}
+
+export interface ManualDefinitionPage {
+    "sourceId": string;
+    "revision": string;
+    "items": DefinitionSummary[] | null;
+}
+
+export interface ManualImportIssue {
+    "line": number;
+    "code": string;
+    "message": string;
+}
+
+export interface ManualImportResult {
+    "sourceId": string;
+    "revision": string;
+    "added": DefinitionSummary[] | null;
+    "items": DefinitionSummary[] | null;
+    "issues": ManualImportIssue[] | null;
+    "nodeCount": number;
+}
+
+export interface ManualReorderDraft {
+    "definitionIds": string[] | null;
+    "expectedRevision"?: string;
+    "sourceId"?: string;
+}
+
+export interface ManualReplaceDraft {
+    "text": string;
+    "expectedRevision"?: string;
+    "sourceId"?: string;
 }
 
 export interface PageRequest {
@@ -380,9 +465,10 @@ export interface SettingsUpdate {
     "refreshMinutes": number;
     "subscriptionPort"?: number | null;
     "expectedRevision": string;
-    "singBox"?: KernelUpdate | null;
-    "detectionEndpoints"?: detection$0.Endpoint[] | null;
-    "defaultDetectionEndpointId"?: string | null;
+    "detectionUrl"?: string | null;
+    "detectionTargets"?: DetectionTarget[] | null;
+    "activeDetectionTargetId"?: string | null;
+    "closeBehavior"?: string | null;
 }
 
 export interface SourceDeleteImpact {
@@ -403,6 +489,12 @@ export interface SourceEntrySummary {
 export interface SourceImpactRequest {
     "id": string;
     "expectedRevision": string;
+
+    /**
+     * SourceID is only read by node-level deletions; empty means the dedicated
+     * manual collection. Source deletion keeps using ID.
+     */
+    "sourceId"?: string;
 }
 
 export interface SourceNodeSummary {
@@ -432,6 +524,27 @@ export interface SourceSummary {
     "entryId": string;
     "kind": string;
     "importedAt": string;
+
+    /**
+     * Card-facing summary fields. They spare the list view a second request
+     * per source card and reflect the last persisted snapshot only.
+     */
+    "manual": boolean;
+    "nodeCount": number;
+    "refreshState": string;
+    "refreshCode"?: string;
+    "lastSuccess"?: string;
+    "added": number;
+    "removed": number;
+    "changed": number;
+    "conflicts": number;
+    "metadataChanged": boolean;
+    "issueCount": number;
+
+    /**
+     * EntryRevision is the revision UpdateEntry expects for this source card.
+     */
+    "entryRevision"?: string;
 }
 
 export interface SourceUpdate {
@@ -455,9 +568,10 @@ export interface WorkspaceSettings {
     "refreshMinutes": number;
     "subscriptionPort": number;
     "revision": string;
-    "singBox": KernelStatus;
-    "detectionEndpoints": detection$0.Endpoint[] | null;
-    "defaultDetectionEndpointId": string;
+    "detectionUrl": string;
+    "detectionTargets": DetectionTarget[] | null;
+    "activeDetectionTargetId": string;
+    "closeBehavior": string;
 }
 
 export interface WorkspaceStatus {

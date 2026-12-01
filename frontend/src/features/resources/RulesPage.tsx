@@ -1,18 +1,25 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { Alert, Button, Input, Segmented, Select, Space, Table, Tabs, Tag } from 'antd';
+import { Alert, Button, Input, Modal, Select, Space, Tabs } from 'antd';
+import { CopyOutlined, DeleteOutlined, EditOutlined, ExclamationCircleFilled, ShareAltOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ResourcesService } from '../../bindings/relayloom/internal/desktop';
 import type { RuleNodeDraft, RuleNodeSummary } from '../../bindings/relayloom/internal/desktop/models';
 import type { Ref, RuleAtom, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
-import { read, ServiceError } from '../../shared/api';
+import { read } from '../../shared/api';
+import { EntityCard, IconAction, Pill } from '../../shared/CardList';
+import {
+  atomToRuleLine, parseRuleNodeJson, parseRuleSetJson, reorderItems, ruleAtomLabel,
+  serializeRuleNodeJson, serializeRuleSetJson,
+} from '../../shared/editorJson';
+import { CandidatePane, SplitEditorModal, SortableCardList } from '../../shared/SplitEditor';
+import type { PaneOption } from '../../shared/SplitEditor';
 import { refKey, useResourceNames, useRuleLibrary } from '../../shared/catalog';
 import { PageHeader } from '../../shared/PageHeader';
-import { subjectStatus } from '../../shared/presentation';
+import { draftChanged, subjectStatus } from '../../shared/presentation';
 import { formatRuleAtoms, presetRulePacks, restorePresetRuleSets } from '../../shared/presets';
-import { DataState, DetailModal, Field, Reorder, ResourcePicker, ScopeTags, moved, useAction, useWorkbench } from '../../shared/workbench';
-import type { PickOption } from '../../shared/workbench';
-import { useDiagnostics } from '../diagnostics/Diagnostics';
+import { ConfirmCardModal, DataState, DetailModal, Field, ScopeTags, useAction, useWorkbench } from '../../shared/workbench';
+import type { ConfirmCard, PickOption } from '../../shared/workbench';
+import { SubjectStatusPill, useDiagnostics } from '../diagnostics/Diagnostics';
 
 const kinds: Record<string, string> = { manual: '手工', file: '本地文件', remote: '远程', preset: '预置' };
 const remoteFormats = [
@@ -20,20 +27,6 @@ const remoteFormats = [
   { value: 'singbox_source', label: 'sing-box JSON' }, { value: 'singbox_binary', label: 'sing-box SRS' },
 ];
 const matchKinds = [{ value: 'domain', label: '域名' }, { value: 'ip', label: 'IP' }, { value: 'mixed', label: '混合' }];
-const atomKinds: Record<string, string> = { domain: 'DOMAIN', suffix: 'DOMAIN-SUFFIX', keyword: 'DOMAIN-KEYWORD', cidr: 'IP-CIDR' };
-
-function parseAtoms(text: string): RuleAtom[] {
-  const byLabel = Object.fromEntries(Object.entries(atomKinds).map(([kind, label]) => [label, kind]));
-  return text.split(/\r?\n/).map((line, index) => ({ line: line.trim(), index })).filter(({ line }) => line && !line.startsWith('#')).map(({ line, index }) => {
-    const [prefix, value, ...extra] = line.split(',').map((part) => part.trim());
-    const kind = prefix === 'IP-CIDR6' ? 'cidr' : byLabel[prefix];
-    if (!kind || !value || extra.length) throw new ServiceError({
-      code: 'INVALID_RULE_ATOM', message: `第 ${index + 1} 行：请使用「类型,值」，每行一条。`,
-      fieldIssues: [], diagnosticIds: [], retryable: true,
-    });
-    return { kind, value };
-  });
-}
 
 export function RulesPage({ owner }: { owner?: string }) {
   const [tab, setTab] = useState(owner ? 'sets' : 'nodes');
@@ -48,77 +41,90 @@ export function RulesPage({ owner }: { owner?: string }) {
   const [editNode, setEditNode] = useState<RuleNodeSummary | 'new'>();
   const [editSet, setEditSet] = useState<RuleSet | 'new'>();
   const [copy, setCopy] = useState<{ kind: 'node' | 'set'; row: RuleNodeSummary | RuleSet }>();
+  const [restoring, setRestoring] = useState(false);
+  const [confirm, setConfirm] = useState<ConfirmCard>();
   const contains = (name: string) => name.toLocaleLowerCase().includes(search.toLocaleLowerCase());
   const nodes = (library.data?.nodes ?? []).filter((row) => contains(row.name));
   const sets = (library.data?.sets ?? []).filter((row) => (row.owner ?? '') === (owner ?? '') && contains(row.name));
-  function restore() {
-    const run = (mode: 'missing' | 'reset') => action.run(async () => {
+  function runRestore(mode: 'missing' | 'reset') {
+    action.run(async () => {
       const result = await restorePresetRuleSets(library.data, mode);
       setNotice([result.createdNodes && `新增 ${result.createdNodes} 个预置节点`,
         result.updatedNodes && `恢复 ${result.updatedNodes} 个内置规则`,
         result.createdSets && `新增 ${result.createdSets} 个公共规则集`].filter(Boolean).join('，') || '内置规则已是最新状态。');
-      wb.closeDrawer();
+      setRestoring(false);
     });
-    wb.drawer('恢复默认规则集', <div className="editor-grid">
-      <p>默认规则集包含局域网、国内直连、AI 服务、海外开发与广告追踪五组已审查规则。已修改的内置规则会保留原 ID 与引用关系。</p>
-      <strong>仅补齐缺失</strong>
-      <p className="muted">只为被删除的内置节点与规则集补回默认内容，不改动你编辑过的规则。</p>
-      <Button loading={action.busy} onClick={() => run('missing')}>仅补齐缺失</Button>
-      <strong>全量重置</strong>
-      <p className="muted">把五个内置规则节点恢复为默认内容，并补回缺失的规则集。自定义规则不受影响。</p>
-      <Button danger loading={action.busy} onClick={() => run('reset')}>全量重置内置规则</Button>
-    </div>);
   }
   function impact(row: RuleNodeSummary | RuleSet, publish: boolean) {
     action.run(async () => {
       const request = { id: row.id, expectedRevision: row.revision };
       const value = await read(publish ? ResourcesService.PreviewPublicizeRuleSet(request) : ResourcesService.PreviewDeleteRule(request));
-      wb.drawer(publish ? '公共化规则集' : '删除规则资源', <div className="editor-grid">
-        <strong>{row.name}</strong><p>受影响的直接引用</p><ScopeTags items={(value.dependents ?? []).map((id) => names.get(id) ?? id)} />
-        <Button type="primary" danger={!publish} onClick={() => action.run(async () => {
+      setConfirm({
+        title: publish ? '公共化规则集' : '删除规则资源',
+        subject: row.name,
+        description: publish
+          ? '规则集将变为公共资源，可供所有配置引用。'
+          : '删除后引用它的策略与配置需要重新选择规则。',
+        detail: (value.dependents ?? []).length > 0
+          ? <><strong>受影响的直接引用</strong><ScopeTags items={(value.dependents ?? []).map((id) => names.get(id) ?? id)} /></>
+          : <span className="muted">没有策略或配置直接引用该规则资源。</span>,
+        confirmText: publish ? '确认公共化' : '确认删除',
+        tone: publish ? 'warning' : 'danger',
+        onConfirm: async () => {
           if (publish) await read(ResourcesService.PublicizeRuleSet({ token: value.token }));
           else await read(ResourcesService.DeleteRule({ token: value.token }));
-          wb.closeDrawer();
-        })}>{publish ? '确认公共化' : '确认删除'}</Button>
-      </div>);
+          await query.invalidateQueries();
+        },
+      });
     });
   }
-  const setTable = <Table size="small" rowKey="id" dataSource={sets} pagination={false} columns={[
-    { title: '名称', dataIndex: 'name', ellipsis: true },
-    { title: '成员', width: 80, render: (_, row) => row.members?.length ?? 0 },
-    { title: '状态', width: 110, render: (_, row) => {
-      const status = subjectStatus(row.id, diagnostics.data);
-      return <Tag color={status.color}>{status.text}</Tag>;
-    } },
-    { title: '操作', width: 230, render: (_, row) => <Space size={4} className="table-actions">
-      <Button size="small" type="link" onClick={() => setEditSet(row)}>编辑</Button>
-      <Button size="small" type="link" onClick={() => setCopy({ kind: 'set', row })}>复制</Button>
-      {owner && <Button size="small" type="link" onClick={() => impact(row, true)}>公共化</Button>}
-      <Button size="small" type="link" danger onClick={() => impact(row, false)}>删除</Button>
-    </Space> },
-  ]} />;
+  const nodeList = <DataState empty={!nodes.length} text={search ? '没有匹配的规则集节点' : '暂无规则集节点'}
+    subtext="规则集节点承载一组可复用的匹配规则。"
+    action={!search ? <Button type="primary" onClick={() => setEditNode('new')}>新建规则集节点</Button> : undefined}>
+    <div className="card-list">
+      {nodes.map((row) => <EntityCard key={row.id} title={row.name}
+        status={<>
+          <Pill tone="accent">{kinds[row.sourceKind] ?? row.sourceKind}</Pill>
+          <Pill>{row.format ?? '内联规则'}</Pill>
+        </>}
+        actions={<>
+          <IconAction title="编辑" icon={<EditOutlined />} onClick={() => setEditNode(row)} />
+          <IconAction title="复制" icon={<CopyOutlined />} onClick={() => setCopy({ kind: 'node', row })} />
+          <IconAction title="删除" danger icon={<DeleteOutlined />} onClick={() => impact(row, false)} />
+        </>} />)}
+    </div>
+  </DataState>;
+  const setList = <DataState empty={!sets.length} text={search ? '没有匹配的规则集' : owner ? '暂无私有规则集' : '暂无公共规则集'}
+    subtext="规则集把多个规则集节点组合成一个匹配范围。"
+    action={!search ? <Button type="primary" onClick={() => setEditSet('new')}>{owner ? '新建私有规则集' : '新建规则集'}</Button> : undefined}>
+    <div className="card-list">
+      {sets.map((row) => {
+        const status = subjectStatus(row.id, diagnostics.data);
+        return <EntityCard key={row.id} title={row.name} count={row.members?.length ?? 0}
+          status={<SubjectStatusPill text={status.text} color={status.color} subjectId={row.id} name={row.name} />}
+          meta={<span>{row.members?.length ?? 0} 个成员</span>}
+          actions={<>
+            <IconAction title="编辑" icon={<EditOutlined />} onClick={() => setEditSet(row)} />
+            <IconAction title="复制" icon={<CopyOutlined />} onClick={() => setCopy({ kind: 'set', row })} />
+            {owner && <IconAction title="公共化" icon={<ShareAltOutlined />} onClick={() => impact(row, true)} />}
+            <IconAction title="删除" danger icon={<DeleteOutlined />} onClick={() => impact(row, false)} />
+          </>} />;
+      })}
+    </div>
+  </DataState>;
   return <section className="page-grid">
     {owner ? <div className="section-toolbar"><strong>私有规则集</strong><Button onClick={() => setEditSet('new')}>新建私有规则集</Button></div>
       : <PageHeader title="规则资源" actions={<Space wrap>
-        <Button onClick={restore}>恢复默认规则集</Button>
+        <Button onClick={() => setRestoring(true)}>恢复默认规则集</Button>
         <Button type="primary" onClick={() => tab === 'nodes' ? setEditNode('new') : setEditSet('new')}>{tab === 'nodes' ? '新建规则集节点' : '新建规则集'}</Button>
       </Space>} />}
     {!owner && <Input.Search className="search-box" aria-label="搜索规则" placeholder="搜索规则" value={search} onChange={(e) => setSearch(e.target.value)} />}
     {action.notice}
     {notice && <Alert showIcon type="success" title={notice} closable onClose={() => setNotice('')} />}
     <DataState error={library.error} loading={library.isPending}>
-      {owner ? setTable : <Tabs activeKey={tab} onChange={setTab} animated={false} items={[
-        { key: 'nodes', label: '规则集节点', children: <Table size="small" rowKey="id" dataSource={nodes} pagination={false} columns={[
-          { title: '名称', dataIndex: 'name', ellipsis: true },
-          { title: '来源', width: 100, render: (_, row) => kinds[row.sourceKind] ?? row.sourceKind },
-          { title: '格式', width: 120, render: (_, row) => row.format ?? '内联规则' },
-          { title: '操作', width: 190, render: (_, row) => <Space size={4} className="table-actions">
-            <Button size="small" type="link" onClick={() => setEditNode(row)}>编辑</Button>
-            <Button size="small" type="link" onClick={() => setCopy({ kind: 'node', row })}>复制</Button>
-            <Button size="small" type="link" danger onClick={() => impact(row, false)}>删除</Button>
-          </Space> },
-        ]} /> },
-        { key: 'sets', label: '公共规则集', children: setTable },
+      {owner ? setList : <Tabs activeKey={tab} onChange={setTab} animated={false} items={[
+        { key: 'nodes', label: '规则集节点', children: nodeList },
+        { key: 'sets', label: '公共规则集', children: setList },
       ]} />}
     </DataState>
     {editNode && <RuleNodeEditor existing={editNode === 'new' ? undefined : editNode} close={() => setEditNode(undefined)} />}
@@ -130,6 +136,27 @@ export function RulesPage({ owner }: { owner?: string }) {
         else await read(ResourcesService.CopyRuleSet(input));
         await query.invalidateQueries();
       }}>{(name, update) => <Field label="名称"><Input value={name} onChange={(e) => update(e.target.value)} /></Field>}</DetailModal>}
+    <ConfirmCardModal card={confirm} close={() => setConfirm(undefined)} />
+    <Modal open={restoring} centered width={460} destroyOnHidden mask={{ closable: false }} keyboard={!action.busy}
+      onCancel={() => { if (!action.busy) setRestoring(false); }}
+      title={<span className="confirm-title"><ExclamationCircleFilled className="confirm-icon warning" />恢复默认规则集</span>}
+      footer={<Space wrap>
+        <Button disabled={action.busy} onClick={() => setRestoring(false)}>取消</Button>
+        <Button loading={action.busy} onClick={() => runRestore('missing')}>仅补齐缺失</Button>
+        <Button danger type="primary" loading={action.busy} onClick={() => runRestore('reset')}>全量重置</Button>
+      </Space>}>
+      <div className="confirm-card">
+        <div className="confirm-desc">
+          默认规则集包含局域网、国内直连、AI 服务、海外开发与广告追踪五组已审查规则，已修改的内置规则会保留原 ID 与引用关系。
+        </div>
+        <div className="confirm-detail">
+          <div><strong>仅补齐缺失</strong></div>
+          <div className="muted">只为被删除的内置节点与规则集补回默认内容，不改动你编辑过的规则。</div>
+          <div><strong>全量重置</strong></div>
+          <div className="muted">把五个内置规则节点恢复为默认内容，并补回缺失的规则集；自定义规则不受影响。</div>
+        </div>
+      </div>
+    </Modal>
   </section>;
 }
 
@@ -139,180 +166,233 @@ const visualKinds = [
   { value: 'cidr6', label: 'IP-CIDR6' },
 ];
 
-function atomLabel(atom: RuleAtom) {
-  return atom.kind === 'cidr' && atom.value.includes(':') ? 'IP-CIDR6' : atomKinds[atom.kind] ?? atom.kind;
-}
-
-function VisualRuleEditor({ atoms, onChange, extra }: {
-  atoms: RuleAtom[]; onChange: (atoms: RuleAtom[]) => void; extra?: ReactNode;
-}) {
-  const [kind, setKind] = useState('domain');
-  const [value, setValue] = useState('');
-  const [search, setSearch] = useState('');
-  function add(to: 'before' | 'after') {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    const atom: RuleAtom = { kind: kind === 'cidr6' ? 'cidr' : kind as RuleAtom['kind'], value: trimmed };
-    onChange(to === 'before' ? [atom, ...atoms] : [...atoms, atom]);
-    setValue('');
-  }
-  function move(index: number, to: number) {
-    if (to < 0 || to >= atoms.length) return;
-    onChange(moved(atoms, index, to));
-  }
-  const shown = atoms.map((atom, index) => ({ atom, index }))
-    .filter(({ atom }) => !search || atom.value.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
-  return <div className="rule-visual-editor">
-    <p className="muted">这里的规则只负责匹配范围；出口动作在分流策略与配置工作台中绑定。</p>
-    <div className="rule-add-row">
-      <Select value={kind} options={visualKinds} onChange={setKind} className="rule-kind" />
-      <Input value={value} placeholder="输入域名、后缀、关键字或 CIDR" onChange={(e) => setValue(e.target.value)}
-        onPressEnter={() => add('after')} />
-      <Button onClick={() => add('before')}>添加前置规则</Button>
-      <Button type="primary" onClick={() => add('after')}>添加后置规则</Button>
-    </div>
-    {extra}
-    <div className="rule-list-head">
-      <Input.Search aria-label="搜索规则条目" placeholder="搜索规则值" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <span className="muted">共 {atoms.length} 条{search && `，匹配 ${shown.length} 条`}</span>
-    </div>
-    <div className="rule-card-list">
-      {!shown.length && <p className="muted">暂无规则条目。</p>}
-      {shown.map(({ atom, index }) => <div className="rule-card" key={index}>
-        <div><strong>{atom.value}</strong><Tag>{atomLabel(atom)}</Tag></div>
-        <Space size={4} className="table-actions">
-          <Button size="small" aria-label="上移" disabled={index === 0} onClick={() => move(index, index - 1)}>↑</Button>
-          <Button size="small" aria-label="下移" disabled={index === atoms.length - 1} onClick={() => move(index, index + 1)}>↓</Button>
-          <Button size="small" danger onClick={() => onChange(atoms.filter((_, i) => i !== index))}>删除</Button>
-        </Space>
-      </div>)}
-    </div>
-  </div>;
-}
+type NodeDraftState = {
+  name: string;
+  sourceKind: string;
+  atoms: RuleAtom[];
+  url: string;
+  format: string;
+  matchKind: string;
+  handle: string;
+  presetId: string;
+};
 
 function RuleNodeEditor({ existing, close }: { existing?: RuleNodeSummary; close: () => void }) {
-  const client = useQueryClient();
-  const action = useAction();
-  const [parseError, setParseError] = useState<string>();
   const detail = useQuery({ queryKey: ['rules', 'node', existing?.id], enabled: Boolean(existing),
     queryFn: () => read(ResourcesService.GetRuleNode({ id: existing!.id, expectedRevision: existing!.revision })) });
   if (existing && !detail.data) return <DetailModal key="loading" title="读取规则集节点" initial={null} close={close} save={async () => {}}>
     {() => <DataState loading={detail.isPending} error={detail.error}><span>正在读取</span></DataState>}
   </DetailModal>;
   const summary = detail.data?.summary;
-  const atoms = detail.data?.atoms ?? [];
+  return <RuleNodeEditorBody existing={existing} summary={summary} atoms={detail.data?.atoms ?? []} close={close} />;
+}
+
+function RuleNodeEditorBody({ existing, summary, atoms, close }: {
+  existing?: RuleNodeSummary; summary?: RuleNodeSummary; atoms: RuleAtom[]; close: () => void;
+}) {
+  const client = useQueryClient();
+  const action = useAction();
   const matchedPack = presetRulePacks.find((pack) => pack.name === summary?.name);
   const resetPack = matchedPack ?? (summary?.sourceKind === 'preset' ? presetRulePacks[0] : undefined);
-  const initial = {
-    name: summary?.name ?? '', sourceKind: summary?.sourceKind ?? 'manual',
-    atoms,
-    text: formatRuleAtoms(atoms),
-    url: '', format: summary?.format ?? 'mihomo_yaml', matchKind: summary?.matchKind ?? 'domain', handle: '',
-    presetId: matchedPack?.id ?? presetRulePacks[0].id,
-    mode: 'visual' as 'visual' | 'text',
+  const initial: NodeDraftState = {
+    name: summary?.name ?? '', sourceKind: summary?.sourceKind ?? 'manual', atoms,
+    url: '', format: summary?.format ?? 'mihomo_yaml', matchKind: summary?.matchKind ?? 'domain',
+    handle: '', presetId: matchedPack?.id ?? presetRulePacks[0].id,
   };
-  return <DetailModal key="editing" title={existing ? '编辑规则集节点' : '新建规则集节点'} initial={initial} close={close} save={async (value) => {
-    const atoms = value.mode === 'text' ? parseAtoms(value.text) : value.atoms;
-    const draft: RuleNodeDraft = { id: existing?.id, expectedRevision: summary?.revision, name: value.name, sourceKind: value.sourceKind };
-    if (value.sourceKind === 'remote') {
-      if (value.url || !existing || summary?.sourceKind !== 'remote' || summary.format !== value.format || summary.matchKind !== value.matchKind) {
-        draft.remote = { url: value.url, format: value.format, matchKind: value.matchKind };
-      }
-    } else if (value.sourceKind === 'file' && value.handle) {
-      draft.inputHandle = value.handle;
-    } else if (value.sourceKind === 'preset' && !existing) {
-      const pack = presetRulePacks.find((item) => item.id === value.presetId);
-      draft.atoms = pack ? pack.atoms : atoms;
+  const [draft, setDraft] = useState<NodeDraftState>(initial);
+  const [kind, setKind] = useState('domain');
+  const [valueText, setValueText] = useState('');
+  const [highlight, setHighlight] = useState<number[]>([]);
+  const editingAtoms = draft.sourceKind === 'manual' || (draft.sourceKind === 'file' && !draft.handle) ||
+    (draft.sourceKind === 'preset' && Boolean(existing));
+
+  function add(position: 'before' | 'after') {
+    const values = valueText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (!values.length) return;
+    const atomKind = kind === 'cidr6' ? 'cidr' : kind;
+    const created: RuleAtom[] = values.map((value) => ({ kind: atomKind, value }));
+    const index = draft.atoms.length;
+    setDraft({ ...draft, atoms: position === 'before' ? [...created, ...draft.atoms] : [...draft.atoms, ...created] });
+    setHighlight(created.map((_, offset) => position === 'before' ? offset : index + offset));
+    setValueText('');
+  }
+  function changeSource(sourceKind: string) {
+    if (sourceKind === 'preset') {
+      const pack = presetRulePacks.find((item) => item.id === draft.presetId) ?? presetRulePacks[0];
+      setDraft({ ...draft, sourceKind, presetId: pack.id, name: draft.name || pack.name, atoms: pack.atoms });
     } else {
-      draft.atoms = atoms;
+      setDraft({ ...draft, sourceKind });
     }
-    await read(ResourcesService.SaveRuleNode(draft));
-    await client.invalidateQueries();
-  }}>{(value, set) => <>
-    <Field label="名称"><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
-    <Field label="来源"><Select value={value.sourceKind} onChange={(sourceKind) => {
-      if (sourceKind === 'preset') {
-        const pack = presetRulePacks.find((item) => item.id === value.presetId) ?? presetRulePacks[0];
-        set({ ...value, sourceKind, presetId: pack.id, name: value.name || pack.name, atoms: pack.atoms, text: formatRuleAtoms(pack.atoms) });
+  }
+  const nameField = <Field label="名称"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>;
+  const sourceField = <Field label="来源"><Select value={draft.sourceKind}
+    onChange={changeSource} options={Object.entries(kinds).map(([value, label]) => ({ value, label }))} /></Field>;
+
+  return <SplitEditorModal<{ name: string; atoms: RuleAtom[] }>
+    title={existing ? '编辑规则集节点' : '新建规则集节点'}
+    dirty={draftChanged(initial, draft)}
+    onClose={close}
+    headerBar={<>{nameField}{sourceField}</>}
+    onSave={async (override) => {
+      const current = override
+        ? { ...draft, name: override.name || draft.name, atoms: override.atoms }
+        : draft;
+      const nextAtoms = current.atoms;
+      const nodeDraft: RuleNodeDraft = { id: existing?.id, expectedRevision: summary?.revision, name: current.name, sourceKind: current.sourceKind };
+      if (current.sourceKind === 'remote') {
+        if (current.url || !existing || summary?.sourceKind !== 'remote' || current.format !== summary?.format || current.matchKind !== summary?.matchKind) {
+          nodeDraft.remote = { url: current.url, format: current.format, matchKind: current.matchKind };
+        }
+      } else if (current.sourceKind === 'file' && current.handle) {
+        nodeDraft.inputHandle = current.handle;
+      } else if (current.sourceKind === 'preset' && !existing) {
+        const pack = presetRulePacks.find((item) => item.id === current.presetId);
+        nodeDraft.atoms = pack ? pack.atoms : nextAtoms;
       } else {
-        set({ ...value, sourceKind });
+        nodeDraft.atoms = nextAtoms;
       }
-    }} options={Object.entries(kinds).map(([kind, label]) => ({ value: kind, label }))} /></Field>
-    {parseError && <Alert showIcon type="error" title={parseError} closable onClose={() => setParseError(undefined)} />}
-    {value.sourceKind === 'file' && <div>
-      {action.notice}
-      <Button loading={action.busy} onClick={() => action.run(async () => {
-        const chosen = await read(ResourcesService.PickRuleFile()); if (chosen.handle) set({ ...value, handle: chosen.handle });
-      })}>{value.handle ? '已选择文件，可重新选择' : '选择规则文件'}</Button>
-      {!value.handle && value.atoms.length > 0 && <p className="muted">当前有 {value.atoms.length} 条已保存规则，可在下方继续编辑。</p>}
-    </div>}
-    {value.sourceKind === 'remote' && <>
-      <Field label="规则地址"><Input value={value.url} placeholder={summary?.sourceKind === 'remote' ? '留空保留已保存地址' : 'https://…'} onChange={(e) => set({ ...value, url: e.target.value })} /></Field>
-      <div className="field-columns">
-        <Field label="格式"><Select options={remoteFormats} value={value.format} onChange={(format) => set({ ...value, format })} /></Field>
-        <Field label="匹配范围"><Select options={matchKinds} value={value.matchKind} onChange={(matchKind) => set({ ...value, matchKind })} /></Field>
+      await read(ResourcesService.SaveRuleNode(nodeDraft));
+      await client.invalidateQueries();
+    }}
+    left={draft.sourceKind === 'remote'
+      ? <div className="rule-form">
+        <Field label="规则地址"><Input value={draft.url} placeholder={summary?.sourceKind === 'remote' ? '留空保留已保存地址' : 'https://…'}
+          onChange={(e) => setDraft({ ...draft, url: e.target.value })} /></Field>
+        <div className="field-columns">
+          <Field label="格式"><Select options={remoteFormats} value={draft.format} onChange={(format) => setDraft({ ...draft, format })} /></Field>
+          <Field label="匹配范围"><Select options={matchKinds} value={draft.matchKind} onChange={(matchKind) => setDraft({ ...draft, matchKind })} /></Field>
+        </div>
+        <p className="muted">远程规则在刷新时下载并解析，保存后可直接在规则集中引用。</p>
       </div>
+      : draft.sourceKind === 'preset' && !existing
+        ? <div className="rule-form">
+          <Alert showIcon type="info" title="内置已审查规则（RFC / Relayloom 自维护）。新建时只能保存完整的预置规则包。" />
+          <Field label="预置规则包"><Select value={draft.presetId} options={presetRulePacks.map((pack) => ({ value: pack.id, label: pack.name }))}
+            onChange={(presetId) => {
+              const pack = presetRulePacks.find((item) => item.id === presetId);
+              setDraft({ ...draft, presetId, name: pack?.name ?? draft.name, atoms: pack?.atoms ?? draft.atoms });
+            }} /></Field>
+          <Field label="规则预览"><Input.TextArea rows={12} readOnly value={formatRuleAtoms(draft.atoms)} /></Field>
+        </div>
+        : draft.sourceKind === 'file' && draft.handle
+          ? <div className="rule-form">
+            {action.notice}
+            <p>已选择新的规则文件，保存后将重新解析。</p>
+            <Button onClick={() => action.run(async () => {
+              const chosen = await read(ResourcesService.PickRuleFile()); if (chosen.handle) setDraft({ ...draft, handle: chosen.handle });
+            })}>重新选择文件</Button>
+          </div>
+          : <div className="rule-form">
+            <p className="muted">这里的规则只负责匹配范围；出口动作在分流策略与配置工作台中绑定。</p>
+            <Field label="规则类型"><Select value={kind} options={visualKinds} onChange={setKind} /></Field>
+            <Field label="规则内容"><Input.TextArea rows={3} value={valueText} placeholder={'example.com，支持粘贴多行'}
+              onChange={(e) => setValueText(e.target.value)} /></Field>
+            <Button type="primary" className="full-btn" onClick={() => add('before')}>↑ 添加前置规则</Button>
+            <Button type="primary" className="full-btn" onClick={() => add('after')}>↓ 添加后置规则</Button>
+            {draft.sourceKind === 'file' && <div>
+              {action.notice}
+              <Button loading={action.busy} onClick={() => action.run(async () => {
+                const chosen = await read(ResourcesService.PickRuleFile()); if (chosen.handle) setDraft({ ...draft, handle: chosen.handle });
+              })}>选择规则文件</Button>
+              {draft.atoms.length > 0 && <p className="muted">当前有 {draft.atoms.length} 条已保存规则，可在右侧继续编辑。</p>}
+            </div>}
+            {resetPack && existing && <Button onClick={() => {
+              setDraft({ ...draft, sourceKind: 'preset', atoms: resetPack.atoms });
+              setHighlight([]);
+            }}>重置为此预置默认值（{resetPack.name}）</Button>}
+            {draft.sourceKind === 'preset' && existing && <p className="muted">修改内置规则后会自动转为普通手工规则，并保留原 ID、规则集与策略引用。</p>}
+          </div>}
+    right={<>
+      <div className="section-toolbar"><strong>{draft.sourceKind === 'remote' ? '远程规则' : draft.sourceKind === 'preset' && !existing ? '预置规则预览' : '规则列表'}</strong>
+        <span className="muted">{draft.atoms.length} 条</span></div>
+      {editingAtoms
+        ? <SortableCardList items={draft.atoms} keyOf={(_, index) => index}
+          filterText={(atom) => atom.value} searchPlaceholder="过滤条件" emptyText="暂无规则条目，从左侧添加。"
+          highlightKeys={highlight}
+          onReorder={(from, to) => { setDraft({ ...draft, atoms: reorderItems(draft.atoms, from, to) }); setHighlight([]); }}
+          onDelete={(_, index) => setDraft({ ...draft, atoms: draft.atoms.filter((__, i) => i !== index) })}
+          renderCard={(atom) => <>
+            <div className="sortable-card-line"><span className="sortable-card-title">{atom.value}</span></div>
+            <div className="sortable-card-pills"><Pill tone="accent">{ruleAtomLabel(atom)}</Pill></div>
+          </>} />
+        : <div className="form-card">
+          <p>{draft.sourceKind === 'remote' ? '远程规则由订阅刷新时下载。' : '预置规则包为完整只读规则。'}</p>
+          <pre className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{draft.atoms.slice(0, 40).map(atomToRuleLine).join('\n') || '暂无预览'}</pre>
+        </div>}
     </>}
-    {value.sourceKind === 'preset' && !existing && <>
-      <Alert showIcon type="info" title="内置已审查规则（RFC / Relayloom 自维护）。新建时只能保存完整的预置规则包。" />
-      <Field label="预置规则包"><Select value={value.presetId} options={presetRulePacks.map((pack) => ({ value: pack.id, label: pack.name }))}
-        onChange={(presetId) => {
-          const pack = presetRulePacks.find((item) => item.id === presetId);
-          set({ ...value, presetId, name: pack?.name ?? value.name, atoms: pack?.atoms ?? value.atoms, text: pack ? formatRuleAtoms(pack.atoms) : value.text });
-        }} /></Field>
-      <Field label="规则预览"><Input.TextArea rows={8} readOnly value={formatRuleAtoms(value.atoms)} /></Field>
-    </>}
-    {(value.sourceKind === 'manual' || (value.sourceKind === 'file' && !value.handle) || (value.sourceKind === 'preset' && Boolean(existing))) && <>
-      <Segmented value={value.mode} options={[{ value: 'visual', label: '可视化编辑' }, { value: 'text', label: '高级' }]}
-        onChange={(next) => {
-          const mode = next as 'visual' | 'text';
-          if (mode === 'visual' && value.mode === 'text') {
-            try {
-              const parsed = parseAtoms(value.text);
-              setParseError(undefined);
-              set({ ...value, mode, atoms: parsed, text: formatRuleAtoms(parsed) });
-            } catch (error) {
-              setParseError(error instanceof ServiceError ? error.problem?.message ?? error.message : String(error));
-            }
-            return;
-          }
-          set({ ...value, mode, text: value.mode === 'visual' ? formatRuleAtoms(value.atoms) : value.text });
-        }} />
-      {value.mode === 'visual' ? <VisualRuleEditor atoms={value.atoms} onChange={(next) => set({ ...value, atoms: next, text: formatRuleAtoms(next) })}
-        extra={resetPack && existing && <Button onClick={() => set({ ...value, sourceKind: 'preset', atoms: resetPack.atoms, text: formatRuleAtoms(resetPack.atoms) })}>
-          重置为此预置默认值（{resetPack.name}）</Button>} />
-        : <Field label="规则内容"><Input.TextArea rows={12} value={value.text} spellCheck={false}
-          placeholder={'DOMAIN,example.com\nDOMAIN-SUFFIX,example.org\nIP-CIDR,192.0.2.0/24'}
-          onChange={(e) => set({ ...value, text: e.target.value })} /></Field>}
-      {value.sourceKind === 'preset' && existing && <p className="muted">修改内置规则后会自动转为普通手工规则，并保留原 ID、规则集与策略引用。</p>}
-    </>}
-  </>}</DetailModal>;
+    json={editingAtoms ? {
+      serialize: () => serializeRuleNodeJson({ name: draft.name, atoms: draft.atoms }),
+      parse: parseRuleNodeJson,
+      apply: (value) => { setDraft({ ...draft, name: value.name || draft.name, atoms: value.atoms }); setHighlight([]); },
+      hint: '结构：{ name, rules: ["DOMAIN-SUFFIX,example.com"] }；也接受纯 JSON 数组或直接粘贴规则行。',
+    } : undefined}
+  />;
 }
 
 function RuleSetEditor({ existing, owner, close }: { existing?: RuleSet; owner?: string; close: () => void }) {
   const library = useRuleLibrary();
   const client = useQueryClient();
-  const wb = useWorkbench();
   const options: PickOption<Ref>[] = [
     ...(library.data?.nodes ?? []).map((node) => ({ label: node.name, value: { kind: 'rule_node', id: node.id }, description: kinds[node.sourceKind] })),
     ...(library.data?.sets ?? []).filter((set) => set.id !== existing?.id && (!set.owner || set.owner === owner))
       .map((set) => ({ label: set.name, value: { kind: 'rule_set', id: set.id }, description: set.owner ? '本策略私有规则集' : '公共规则集' })),
   ].map((item) => ({ ...item, key: refKey(item.value) }));
-  return <DetailModal title={existing ? '编辑规则集' : '新建规则集'} initial={{ name: existing?.name ?? '', members: existing?.members ?? [] }}
-    close={close} save={async (value) => {
-      await read(ResourcesService.SaveRuleSet({ ...value, id: existing?.id, owner: owner ?? existing?.owner, expectedRevision: existing?.revision }));
+  const initial = { name: existing?.name ?? '', members: existing?.members ?? [] };
+  const [draft, setDraft] = useState(initial);
+  const byKey = new Map(options.map((option) => [option.key, option]));
+  const memberByKey = new Map(draft.members.map((ref) => [refKey(ref), ref]));
+  const hint = options.map((option) => ({ kind: option.value.kind, id: option.value.id, label: option.label }));
+  const selectedOptions: PaneOption[] = draft.members.map((ref) => {
+    const option = byKey.get(refKey(ref));
+    return option
+      ? { key: option.key, label: option.label, description: option.description, kind: option.value.kind }
+      : { key: refKey(ref), label: ref.id, kind: ref.kind, description: '引用缺失' };
+  });
+  const candidateOptions: PaneOption[] = options.map((option) => ({
+    key: option.key, label: option.label, description: option.description, kind: option.value.kind,
+  }));
+  function add(option: PaneOption, position: 'prepend' | 'append') {
+    const ref = memberByKey.get(option.key) ?? byKey.get(option.key)?.value;
+    if (!ref) return;
+    setDraft({ ...draft, members: position === 'prepend' ? [ref, ...draft.members] : [...draft.members, ref] });
+  }
+  return <SplitEditorModal<{ name: string; members: Ref[] }>
+    title={existing ? '编辑规则集' : '新建规则集'}
+    dirty={draftChanged(initial, draft)}
+    error={library.error}
+    onClose={close}
+    onSave={async (override) => {
+      const next = override ? { ...draft, name: override.name, members: override.members } : draft;
+      await read(ResourcesService.SaveRuleSet({ ...next, id: existing?.id, owner: owner ?? existing?.owner, expectedRevision: existing?.revision }));
       await client.invalidateQueries();
-    }}>{(value, update) => <>
-    <Field label="名称"><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
-    {value.members.map((ref, index) => {
-      const item = options.find((option) => option.key === refKey(ref));
-      return <div className="editor-row" key={refKey(ref)}>
-        <span><Tag color={item ? undefined : 'warning'}>{item?.description ?? '引用缺失'}</Tag>{item?.label ?? ref.id}</span>
-        <Reorder index={index} count={value.members.length} move={(to) => update({ ...value, members: moved(value.members, index, to) })}
-          remove={() => update({ ...value, members: value.members.filter((_, i) => i !== index) })} />
-      </div>;
-    })}
-    <div><Button onClick={() => wb.drawer('添加规则成员', <ResourcePicker options={options} selected={value.members.map(refKey)}
-      onPick={(ref) => update({ ...value, members: [...value.members, ref] })} onClose={wb.closeDrawer} />)}>添加任一匹配成员</Button></div>
-  </>}</DetailModal>;
+    }}
+    headerBar={<Field label="名称"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>}
+    left={<>
+      <div className="section-toolbar"><strong>已有规则成员</strong><span className="muted">点击加入右侧</span></div>
+      <CandidatePane options={candidateOptions} selectedKeys={draft.members.map(refKey)} onAdd={add}
+        categories={[{ value: 'rule_node', label: '规则集节点' }, { value: 'rule_set', label: '子规则集' }]}
+        searchPlaceholder="搜索规则集节点或子规则集" />
+    </>}
+    right={<>
+      <div className="section-toolbar"><strong>已添加成员</strong><span className="muted">顺序决定匹配顺序</span></div>
+      <SortableCardList items={selectedOptions} keyOf={(item) => item.key}
+        filterText={(item) => item.label + ' ' + (item.description ?? '')}
+        searchPlaceholder="过滤成员" emptyText="还没有成员，从左侧选择。"
+        onReorder={(from, to) => setDraft({ ...draft, members: reorderItems(draft.members, from, to) })}
+        onDelete={(_, index) => setDraft({ ...draft, members: draft.members.filter((__, i) => i !== index) })}
+        renderCard={(item) => <>
+          <div className="sortable-card-line"><span className="sortable-card-title">{item.label}</span></div>
+          <div className="sortable-card-pills">
+            <Pill tone={item.description === '引用缺失' ? 'danger' : 'muted'}>{item.kind === 'rule_set' ? '规则集' : item.kind === 'rule_node' ? '规则集节点' : item.kind}</Pill>
+            {item.description && <Pill>{item.description}</Pill>}
+          </div>
+        </>} />
+    </>}
+    json={{
+      serialize: () => serializeRuleSetJson({ name: draft.name, members: draft.members }, hint),
+      parse: (text) => parseRuleSetJson(text, hint),
+      apply: (value) => setDraft({ ...draft, name: value.name, members: value.members }),
+      hint: '结构：{ name, members }；成员可写 { kind, id } 或 { kind, name }。',
+    }}
+  />;
 }

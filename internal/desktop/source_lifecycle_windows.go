@@ -21,6 +21,9 @@ type SourceUpdate struct {
 type SourceImpactRequest struct {
 	ID               string `json:"id"`
 	ExpectedRevision string `json:"expectedRevision"`
+	// SourceID is only read by node-level deletions; empty means the dedicated
+	// manual collection. Source deletion keeps using ID.
+	SourceID string `json:"sourceId,omitempty"`
 }
 
 type SourceDeleteImpact struct {
@@ -72,7 +75,9 @@ func (s *SourceService) Update(ctx context.Context, request SourceUpdate) Result
 		revision = strconv.FormatInt(seq, 10)
 		emitSourceDefinition(row.ID, revision)
 	}
-	return success(SourceSummary{ID: row.ID, Name: name, EntryID: row.EntryID, Kind: row.Kind, ImportedAt: row.ImportedAt, Revision: revision})
+	summary := s.sourceSummary(ctx, row, revision)
+	summary.Name = name
+	return success(summary)
 }
 
 func sourceRevisionConflict[T any](revision string) Result[T] {

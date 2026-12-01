@@ -131,7 +131,24 @@ func (s *SourceService) RefreshEntry(ctx context.Context, request EntryRequest) 
 	if !validUUID(request.EntryID) {
 		return problem[EntryRefresh]("INVALID_INPUT", "入口标识无效。")
 	}
-	return s.refreshEntry(ctx, request.EntryID)
+	result := s.refreshEntry(ctx, request.EntryID)
+	if result.Error != nil {
+		s.logRefreshFailure(ctx, request.EntryID, result.Error.Code)
+	}
+	return result
+}
+
+func (s *SourceService) logRefreshFailure(ctx context.Context, entryID, code string) {
+	s.workspace.mu.Lock()
+	entry, err := s.workspace.workspace.SourceEntry(context.WithoutCancel(ctx), entryID)
+	s.workspace.mu.Unlock()
+	sourceID, subject := "", ""
+	if err == nil {
+		sourceID = entry.SourceID
+		subject = s.sourceDisplayName(ctx, sourceID)
+	}
+	s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "warning", Category: "source",
+		Title: "来源刷新失败", Detail: activityDetail(code), Code: code, SubjectID: sourceID, Subject: subject})
 }
 
 func (s *SourceService) RefreshSource(ctx context.Context, request SourceRequest) Result[SourceRefresh] {
@@ -153,6 +170,7 @@ func (s *SourceService) RefreshSource(ctx context.Context, request SourceRequest
 		if refreshed.OK {
 			result.Entries = append(result.Entries, *refreshed.Data)
 		} else {
+			s.logRefreshFailure(ctx, entry.ID, refreshed.Error.Code)
 			result.Entries = append(result.Entries, EntryRefresh{
 				EntryID: entry.ID, Result: RefreshState{State: "failed", Code: refreshed.Error.Code},
 			})
@@ -300,6 +318,21 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 		s.workspace.autoDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
 	}
 	result := EntryRefresh{EntryID: entry.ID, ChangeSeq: strconv.FormatInt(seq, 10), Result: active.Refresh}
+	subject := s.sourceDisplayName(ctx, entry.SourceID)
+	switch active.Refresh.State {
+	case "failed":
+		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "warning", Category: "source",
+			Title: "来源刷新失败", Detail: activityDetail(active.Refresh.Code), Code: active.Refresh.Code,
+			SubjectID: entry.SourceID, Subject: subject})
+	case "updated":
+		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
+			Title: "来源已更新", Detail: "新增 " + strconv.Itoa(active.Refresh.Added) + " · 移除 " + strconv.Itoa(active.Refresh.Removed) +
+				" · 更新 " + strconv.Itoa(active.Refresh.Changed),
+			SubjectID: entry.SourceID, Subject: subject})
+	default:
+		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
+			Title: "来源无变化", Detail: "订阅内容与上次一致", SubjectID: entry.SourceID, Subject: subject})
+	}
 	if app := application.Get(); app != nil {
 		app.Event.Emit("source.refresh.changed", ChangeEvent{
 			Type: "source.refresh.changed", Seq: result.ChangeSeq, SubjectKind: "source", SubjectID: entry.SourceID,
@@ -341,9 +374,10 @@ func (s *SourceService) ServiceShutdown() error {
 func (s *SourceService) refreshDueEntries(ctx context.Context) {
 	s.workspace.mu.Lock()
 	settings, err := s.workspace.workspace.Settings(ctx)
+	runtime, runtimeErr := loadRuntimeSettings(ctx, s.workspace.workspace)
 	list, listErr := s.workspace.workspace.SourceEntries(ctx, "", true)
 	s.workspace.mu.Unlock()
-	if err != nil || listErr != nil {
+	if err != nil || listErr != nil || runtimeErr != nil || runtime.AutoRefreshDisabled {
 		return
 	}
 	var pending sync.WaitGroup

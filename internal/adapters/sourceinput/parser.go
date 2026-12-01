@@ -96,6 +96,18 @@ func parseURILines(text []byte) []source.Record {
 	return records
 }
 
+// DecodeURIListBase64 reports whether the whole text is a Base64 body whose
+// decoded content is a URI list. Manual node editors accept both plain
+// multi-line URIs and Base64-wrapped lists, so line-level diagnostics need the
+// decoded text rather than the encoded original.
+func DecodeURIListBase64(text string) ([]byte, bool) {
+	decoded, ok := decodeBase64(text, true)
+	if !ok || !utf8.Valid(decoded) || !isURIText(decoded) {
+		return nil, false
+	}
+	return decoded, true
+}
+
 func decodeBase64(input string, whitespace bool) ([]byte, bool) {
 	if whitespace {
 		input = strings.Map(func(r rune) rune {

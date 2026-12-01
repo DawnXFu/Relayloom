@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,20 +55,6 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 		Name: "Unrelated DNS", DefaultResolverID: "r", Requirements: []resources.DNSRequirement{{ID: "q", Name: "requirement"}},
 		Resolvers: []resources.DNSResolver{{ID: "r", Name: "resolver", Address: "127.0.0.1:5300", Protocol: "udp", RequirementID: "q"}},
 	}}))
-	settings := requireGenerationResult(t, host.GetSettings(ctx))
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	handle, err := host.addKernelSelection(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = requireGenerationResult(t, host.UpdateSettings(ctx, SettingsUpdate{
-		RefreshMinutes: settings.RefreshMinutes, ExpectedRevision: settings.Revision,
-		SingBox: &KernelUpdate{FileHandle: handle, Approvals: []KernelApproval{{SHA256: strings.Repeat("1", 64), Version: "1.2.3"}}},
-	}))
-	_ = requireGenerationResult(t, host.VerifyKernel(ctx))
 	configs.generatePending(ctx)
 	for _, target := range cfg.Targets {
 		plan, err := workspace.ReadGenerationPlan(ctx, target.ID)

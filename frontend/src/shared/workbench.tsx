@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined } from '@ant-design/icons';
+import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, ExclamationCircleFilled } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { failureMessage, ServiceError } from './api';
 import { draftChanged, leaveDecision } from './presentation';
@@ -122,17 +122,80 @@ export function DetailModal<T>({ title, initial, save, close, okText = '保存',
   </Modal>;
 }
 
+export type ConfirmCard = {
+  /** Short action title, e.g. "删除来源". */
+  title: string;
+  /** The object the action applies to; rendered in a highlighted bar. */
+  subject?: ReactNode;
+  /** What happens and what is kept. */
+  description?: ReactNode;
+  /** Structured summary of affected objects (groups, configurations, ...). */
+  detail?: ReactNode;
+  confirmText?: string;
+  tone?: 'danger' | 'warning';
+  onConfirm: () => Promise<void>;
+};
+
+/**
+ * Centred confirmation card for destructive actions. Replaces the side drawer
+ * so the decision reads as a focused dialog. Esc closes unless a save is in
+ * flight, and the confirm button guards against double submits.
+ */
+export function ConfirmCardModal({ card, close }: { card?: ConfirmCard; close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>();
+  useEffect(() => { setError(undefined); }, [card]);
+  async function confirm() {
+    if (!card || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await card.onConfirm();
+      close();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const tone = card?.tone ?? 'danger';
+  return <Modal open={Boolean(card)} centered width={460} destroyOnHidden keyboard={!busy}
+    mask={{ closable: false }} onCancel={() => { if (!busy) close(); }}
+    title={<span className="confirm-title">
+      <ExclamationCircleFilled className={'confirm-icon ' + tone} />
+      {card?.title}
+    </span>}
+    footer={<Space>
+      <Button disabled={busy} onClick={close}>取消</Button>
+      <Button danger={tone === 'danger'} type="primary" loading={busy} onClick={() => void confirm()}>
+        {card?.confirmText ?? (tone === 'danger' ? '确认删除' : '确认')}
+      </Button>
+    </Space>}>
+    <div className="confirm-card">
+      {error != null && <Alert showIcon type="error" title={failureMessage(error)} />}
+      {card?.subject != null && <div className="confirm-subject">{card.subject}</div>}
+      {card?.description != null && <div className="confirm-desc">{card.description}</div>}
+      {card?.detail != null && <div className="confirm-detail">{card.detail}</div>}
+    </div>
+  </Modal>;
+}
+
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
-export function DataState({ error, loading, empty, text, children }: {
-  error?: unknown; loading?: boolean; empty?: boolean; text?: string; children: ReactNode;
+export function DataState({ error, loading, empty, text, subtext, action, children }: {
+  error?: unknown; loading?: boolean; empty?: boolean; text?: string; subtext?: string; action?: ReactNode; children: ReactNode;
 }) {
   if (error) return <Alert showIcon type="error" title={failureMessage(error)} />;
   if (loading) return <div className="feedback"><Spin aria-label="正在读取" /></div>;
-  if (empty) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text || '暂无数据'} />;
-  return children;
+  if (empty) return <div className="empty-state">
+    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
+    <div className="empty-state-title">{text || '暂无数据'}</div>
+    {subtext && <div className="empty-state-subtext">{subtext}</div>}
+    {action && <div className="empty-state-action">{action}</div>}
+  </div>;
+  return <>{children}</>;
 }
 
 export function useAction() {

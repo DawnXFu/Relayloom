@@ -51,6 +51,11 @@ func ValidEndpoints(endpoints []Endpoint) bool {
 	return true
 }
 
+// ValidTCPURL reports whether raw is an acceptable probe target: an HTTPS URL,
+// or HTTP only when it points at a loopback IP. Userinfo, queries and fragments
+// are rejected.
+func ValidTCPURL(raw string) bool { return validTCP(raw) }
+
 func validTCP(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || len(raw) > 2048 || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery {

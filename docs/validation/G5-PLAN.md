@@ -6,7 +6,7 @@
 
 | 产物 | 路径（本地忽略目录） | G4/G5 固定候选摘要（SHA-256） | 说明 |
 |---|---|---|---|
-| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `b364c21bcfa004142aedc6ebdea22f72cbc6ab2caacd205e2e67da59da5f2411` | 2026-11-29 第二次重打包（含 0029 修复与扩展，见 1.2） |
+| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `62a892545266f903a90a7f93d328b25cf1343916989f169c7e8ba5d4caa0f516` | 2026-12-01 重打包（含 0033 来源编辑整合、居中确认卡片、Clash 风格日志与自定义测速目标，见 1.4） |
 | 随包检测内核 | `build/candidate/relayloom-windows-x64/kernels/sing-box.exe` | `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419` | `sing-box v1.14.6`（GPL-3.0-or-later，随包附 `SING_BOX_LICENSE.txt`） |
 | 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `be19e900d3b4072f8c594b5d97fa30357acb5cde7efdd5b11fe2b401e00b7307` | 随包使用与内核配置说明 |
 | 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `d6f51276e2e563403a6023ed8e856461ca5c68a00ed22e544f27fd288402ef05` | 对应 [I18 许可清单](../implementation/I18-licenses.md) 及 sing-box GPLv3 声明 |
@@ -32,6 +32,29 @@
   4. **随包可核验 `sing-box`**：`scripts/package-windows.ps1` 随包打包 `kernels/sing-box.exe`（`fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`）与 `kernels/SING_BOX_LICENSE.txt`，`internal/desktop/runtime_settings_windows.go` 启动自动发现并固定摘要/版本放行。
   5. **名称展示、删除后状态与预置规则/模板**：修复 `GetGroupCandidates` 候选显示 UUID 问题并在主表补齐“状态”列与删除影响可读名称；新增 5 组 `Relayloom-Builtin` 预置规则包及分流/DNS 策略一键模板。
 - **验证与新候选摘要**：`go vet ./...` 与 `go test -tags production ./...`（19 个包共 128 项）、`npm --prefix frontend test`（6 项）及 `npm --prefix frontend run build` 全部通过；候选 EXE 新 SHA-256 为 `b364c21bcfa004142aedc6ebdea22f72cbc6ab2caacd205e2e67da59da5f2411`（PE 子系统 `2`，冒烟启动正常）。
+
+### 1.3 2026-11-30 第三次重打包记录（0032 设置、聚合日志与检测反馈）
+
+- **依据**：[0032](../decisions/0032-settings-refinement-grouped-logs-and-smooth-probe.md)。保留 0030/0031 及全部未提交工作区改动，增量实施。
+- **功能改动**：
+  - 设置模型：唯一延迟测试地址 `DetectionURL`（默认 `https://www.gstatic.com/generate_204`），自动刷新支持 `RefreshMinutes=0` 关闭（运行时 `AutoRefreshDisabled`，兼容旧表 `CHECK (refresh_minutes>=15)`），关闭主窗口行为 `tray`/`quit`，新增 `OpenDataDir` 与 `GetLicenseSummary`。
+  - 设置页：居中定宽单列四卡片（常规 / 订阅与测速 / 数据与备份 / 关于 Relayloom），行内副标题说明；移除多端点管理与弹窗；“日志 / 设置”归入左侧“系统”分组。
+  - 活动日志：`ActivityLogEntry` 新增 `GroupKey`、`StartedAt`、`DurationMs`、`Subject`、`Items`；检测、配置生成、来源刷新/导入按操作聚合为一行，明细可展开并严格脱敏；前端改为紧凑折叠列表。
+  - 检测反馈：纯 CSS 单环 `.probe-spinner` + 0ms 乐观态，移除单节点红色禁止符；单节点检测中闪电按钮柔和禁用，批量保留“停止检测 (x/y)”。
+- **验证**：`go vet ./...`、`go test -tags production ./...`（19 个包共 150 项）、`npm --prefix frontend test`（25 项）、`npm --prefix frontend run build`、`pwsh -NoProfile -File scripts/package-windows.ps1` 全部通过；打包脚本内 Wails 绑定 diff 检查通过。
+- **新候选摘要**：`build/candidate/relayloom-windows-x64/relayloom.exe` SHA-256 为 `30f88dc32d4b0051adb197a81c8149294c5f268abcf78c41cc89a4ed74640962`（2026-11-30，`-tags=production -ldflags "-H windowsgui"`）。`kernels/sing-box.exe` 仍为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`，零内核二进制入库约束未变。
+
+### 1.4 2026-12-01 第四次重打包记录（0033 来源编辑整合、居中确认与自定义测速目标）
+
+- **依据**：[0033](../decisions/0033-unified-source-editor-clash-logs-and-custom-probe-targets.md)。保留 0030～0032 及全部未提交工作区改动，增量实施。
+- **功能改动**：
+  - 来源编辑：顶栏只保留“检测全部 / 导入来源”，铅笔入口统一为“编辑来源”；后端新增 `readEditableSource` / `editableCollection` / `ListEditableDefinitions`，静态 `text` / `file` / `manual` 来源按可选 `sourceId` 支持批量导入、整体替换、排序、单条更新（URI 留空即仅改名）与删除；远程 `url` 订阅返回 `INVALID_INPUT`；所有写路径保留来源原有 `Manual` 标记。
+  - 检测反馈：SVG 双关键帧 spinner、加载/结果过渡与固定结果宽度；卡片头鼠标点击不再滞留焦点，`:focus-visible` 改为柔和内阴影。
+  - 危险操作：新增 `ConfirmCardModal`，来源、节点、代理组、规则资源、分流/DNS 策略与配置的删除/公共化迁移为居中确认卡片；Drawer 仅保留长列表浏览面板。
+  - 日志页：浅色双行流式列表、紧凑顶栏（排序/复制/清空）与单行过滤条（分类、级别、通栏搜索、`Aa`、`.*`），非法正则降级为普通文本匹配。
+  - 测速目标：新增 `DetectionTarget{ID,Name,URL}` 内置 Google / Cloudflare / Apple，`SettingsUpdate` 接受 `detectionTargets` / `activeDetectionTargetId`；旧 `TestURL` 无损迁移为 `custom-legacy`；`TestURL` 与 `DetectionURL` 始终同步。前端改为紧凑 `Select` + 管理弹窗（添加、移除、切换、恢复默认、直接保存）。
+- **验证**：`go vet ./...`、`go test -tags production ./...`（19 个包共 154 项）、`npm --prefix frontend test`（27 项）、`npm --prefix frontend run build`、`pwsh -NoProfile -File scripts/package-windows.ps1` 全部通过；打包脚本内 Wails 绑定 diff 检查通过（零 diff）。打包前需退出正在运行的候选程序，否则候选目录文件被占用会导致重打包失败。
+- **新候选摘要**：`build/candidate/relayloom-windows-x64/relayloom.exe` SHA-256 为 `62a892545266f903a90a7f93d328b25cf1343916989f169c7e8ba5d4caa0f516`（2026-12-01，`-tags=production -ldflags "-H windowsgui"`）。`kernels/sing-box.exe` 仍为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`，零内核二进制入库约束未变。
 
 ## 2. G5 分批执行与分工
 
@@ -75,6 +98,13 @@
 ### 批次 D · 真实订阅、主动检测与真实客户端流量验收（用户提供授权样本/对端 + 协同执行）
 - 使用用户授权的真实订阅/自建节点、检测端点与已放行内核，验证真实主动检测（TCP/UDP/延迟/IP/Geo、系统网络状态不变）、远程规则更新与离线缓存、两完整目标及纯节点目标的真实客户端导入、实际 TCP/UDP/DNS 出口与无意外直连、GUI 覆写记录。
 
+### 0031 增量（2026-11-30）
+
+- 桌面候选的检测入口改为对象就地触发：单节点/单来源/检测全部均在卡片上启动，显示进度并可取消；不再有全局任务面板或检测面板。验收时确认批量检测只暂存并校验内核一次、逐条刷新结果，取消后不残留运行中任务。
+- 延迟展示只对 TCP 通过显示数值；失败/无法确认显示原因短标签，禁止出现 `0 ms`。M-AC-18/19 的真机证据需覆盖这一区分。
+- 设置页不再提供内核路径；随包内核自动发现。M-AC-15 的干净 Windows 走查同时确认移除 `kernels/sing-box.exe` 或破坏哈希时提示“内置检测组件缺失或已损坏，请重新解压或安装 Relayloom”，且不退化版本/哈希/私有临时目录/Job Object 隔离。
+- 新增活动日志入口，M-AC-09/13/24 的走查同时核对日志可读、可筛选、可复制，且不含订阅 URL、令牌、节点凭据或本机绝对路径；清空日志不影响工作区对象或诊断。
+
 ---
 
 ## 3. 24 项 M-AC 验收追踪矩阵（含 0019 补充检查点）
@@ -83,8 +113,8 @@
 
 | AC | 关联专项 | 当前 G5 状态 | 已有 G4 开发证据（不替代 G5） | G5 尚需补齐的正式验收证据 | 执行方 |
 |---|---|---|---|---|---|
-| M-AC-01 | C-01 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I18](../implementation/I18.md) | 真实/授权多格式样本导入、非节点诊断、未知字段不静默丢弃、来源/入口独立 CRUD 实测 | Agent + 用户提供样本 |
-| M-AC-02 | C-01/03 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I18](../implementation/I18.md) | 真实 URL 手动/定时刷新、换地址保身份、异常响应保护旧快照（含 0019 A 成功 B 失败混合保护） | Agent + 用户提供样本 |
+| M-AC-01 | C-01 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I18](../implementation/I18.md) | 真实/授权多格式样本导入、非节点诊断、未知字段不静默丢弃、来源与唯一入口独立 CRUD、再次导入创建独立来源实测 | Agent + 用户提供样本 |
+| M-AC-02 | C-01/03 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I18](../implementation/I18.md) | 真实 URL 手动/定时刷新、换地址保身份、异常响应保护旧快照（含 0019 A 成功 B 失败混合保护）、来源级隔离 | Agent + 用户提供样本 |
 | M-AC-03 | C-04 | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I12-I13](../implementation/I12-I13.md) | 固定/手选/测速组在真实 Mihomo 与 sing-box 中的实际选择语义与去重顺序验证 | 协同（批次 D） |
 | M-AC-04 | C-02 | 部分验证（仅合成/静态） | [I07](../implementation/I07.md) · [I12-I13](../implementation/I12-I13.md) | 工作台关闭后真实客户端远程规则拉取、缓存与离线重启；许可核对 | 协同（批次 D） |
 | M-AC-05 | C-02/04 | 部分验证（仅合成/静态） | [I08](../implementation/I08.md) · [I12-I13](../implementation/I12-I13.md) | 域名/后缀/关键词/双栈 CIDR 真实 TCP/UDP 出口实测，确认无意外直连与兜底行为 | 协同（批次 D） |
@@ -96,9 +126,9 @@
 | M-AC-11 | C-03 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I10](../implementation/I10.md) | 重启与实际刷新后节点缺失标红、用户定义与绑定保留、不自动换出口或直连 | 协同（批次 C/D） |
 | M-AC-12 | C-05 | 部分验证（仅合成/静态） | [I02](../implementation/I02.md) · [I06](../implementation/I06.md) · [I17](../implementation/I17.md) | 固定候选取消/确认删除、所有权级联墓碑与完整重启恢复（含检测结果与访问状态） | Agent / 批次 C |
 | M-AC-13 | C-05 | 部分验证（仅合成/静态） | [I03](../implementation/I03.md) · [I15](../implementation/I15.md) | 真实客户端订阅缓存、默认关闭/启停/重置/撤销、退出后端口不可达与日志脱敏 | 协同（批次 C/D） |
-| M-AC-14 | C-06 | 部分验证（仅合成/静态） | [I18](../implementation/I18.md) | 端到端全链路实测（两订阅+自建→共享策略+DNS→两配置→三格式真实交付与异常恢复） | 协同（批次 D） |
+| M-AC-14 | C-06 | 部分验证（仅合成/静态） | [I18](../implementation/I18.md) | 端到端全链路实测（两机场多独立来源+自建→共享策略+DNS→两配置→三格式真实交付与异常恢复） | 协同（批次 D） |
 | M-AC-15 | C-01/04/06 | 未执行 | [I18](../implementation/I18.md)（仅构建/解包） | 干净 Windows 11 x64 安装/启动、WebView2/托盘/原生对话框人工走查；固定客户端版本导入与 GUI 覆写记录 | 用户真机（批次 C/D） |
-| M-AC-16 | C-01/03 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I05](../implementation/I05.md) | 真实多入口同名/等价关联、跨来源隔离、单入口失败不损另一入口 | 协同（批次 D） |
+| M-AC-16 | C-01/03 | 部分验证（仅合成/静态） | [I04](../implementation/I04.md) · [I05](../implementation/I05.md) | 真实来源内同名/等价关联、跨来源隔离、单来源失败不损其他来源、代理组组合多来源 | 协同（批次 D） |
 | M-AC-17 | C-01/04 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I11](../implementation/I11.md) | 多连接定义自动稳定选择、手动指定不兼容时阻断不降级，在真实客户端验证 | 协同（批次 D） |
 | M-AC-18 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 已放行 sing-box 真实外网代理检测：TCP/UDP 独立结果、延迟、IP/Geo、汇总与无法确认区分 | 协同（批次 B/D） |
 | M-AC-19 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 真实内核检测取消/超时/并发 `KERNEL_BUSY`、检测不改变产物、测试前后系统代理/DNS/TUN 不变 | 协同（批次 B/D） |

@@ -128,6 +128,7 @@ func deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string
 	// rows belong to their dependent payload and are removed by foreign keys.
 	payloads := []struct{ kind, table, key string }{
 		{"source_entry", "source_entry", "id"},
+		{"source", "manual_source", "source_id"},
 		{"source", "source_graph", "source_id"},
 		{"source", "proxy_source", "id"},
 		{"rule_node", "rule_resource", "id"},

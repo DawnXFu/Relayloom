@@ -52,7 +52,21 @@ func NewValidator(config KernelConfig) *Validator {
 
 // WithApprovedBinary runs an internal fixed-purpose operation on the verified
 // staged binary. The callback must finish and reap all children before return.
-func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
+func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(context.Context, string, string) error) []generation.Diagnostic {
+	return v.withApprovedBinary(ctx, v.config.Timeout, operation)
+}
+
+// WithApprovedBinaryTimeout is WithApprovedBinary with a longer usable window
+// for a whole batch of probes. Staging and version checks are unchanged; only
+// the deadline differs. Values outside (0, 15m] fall back to the default.
+func (v *Validator) WithApprovedBinaryTimeout(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) []generation.Diagnostic {
+	if timeout <= 0 || timeout > 15*time.Minute {
+		timeout = v.config.Timeout
+	}
+	return v.withApprovedBinary(ctx, timeout, operation)
+}
+
+func (v *Validator) withApprovedBinary(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
 	fail := func(code string) []generation.Diagnostic {
 		return []generation.Diagnostic{{Code: code, Field: "kernel"}}
 	}
@@ -76,7 +90,7 @@ func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(conte
 	if len(binary.Approved) == 0 {
 		return fail("KERNEL_UNAPPROVED")
 	}
-	ctx, cancel := context.WithTimeout(ctx, v.config.Timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	root := v.tempRoot
 	if root == "" {

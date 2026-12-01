@@ -61,23 +61,20 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 		fmt.Fprintf(w, "ss://aes-128-gcm:fixture@127.0.0.1:%d#%s\n", port, r.URL.Path[1:])
 	}))
 	defer feed.Close()
-	importSource := func(name, primary, secondary string) ImportedSourceChange {
+	importSource := func(name, path string) ImportedSourceChange {
 		t.Helper()
-		first := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: name, Kind: "url", URL: feed.URL + primary}))
-		created := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: first.Token}))
-		next := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{SourceID: created.SourceID, Kind: "url", URL: feed.URL + secondary}))
-		appended := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: next.Token}))
-		if appended.SourceID != created.SourceID || appended.EntryID == created.EntryID {
-			t.Fatal("append did not create a second entry in the same source")
-		}
-		return *created
+		first := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: name, Kind: "url", URL: feed.URL + path}))
+		return *requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: first.Token}))
 	}
-	alpha := importSource("Synthetic provider A", "/a-one", "/a-two")
-	bravo := importSource("Synthetic provider B", "/b-one", "/b-two")
+	alphaOne := importSource("Synthetic provider A one", "/a-one")
+	alphaTwo := importSource("Synthetic provider A two", "/a-two")
+	bravoOne := importSource("Synthetic provider B one", "/b-one")
+	bravoTwo := importSource("Synthetic provider B two", "/b-two")
 	manual := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
 		Name: "Synthetic self-hosted", URI: "ss://aes-128-gcm:fixture@127.0.0.1:12005#self-hosted",
 	}))
-	first, second, outboundA, outboundB := i18Configure(t, ctx, host, configs, alpha.SourceID, bravo.SourceID, manual.NodeID)
+	first, second, outboundA, outboundB := i18Configure(t, ctx, host, configs,
+		[]string{alphaOne.SourceID, alphaTwo.SourceID}, []string{bravoOne.SourceID, bravoTwo.SourceID}, manual.NodeID)
 
 	start := time.Now()
 	if err := configs.ServiceStartup(ctx, application.ServiceOptions{}); err != nil {
@@ -113,7 +110,7 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 	}
 	t.Logf("initial scheduler + six deliveries: %v", time.Since(start))
 	alphaPort.Store(0)
-	failed := requireGenerationResult(t, sources.RefreshEntry(ctx, EntryRequest{EntryID: alpha.EntryID}))
+	failed := requireGenerationResult(t, sources.RefreshEntry(ctx, EntryRequest{EntryID: alphaOne.EntryID}))
 	if failed.Result.State != "failed" || failed.Result.Code == "" || failed.Result.LastSuccess == "" {
 		t.Fatal("failed refresh did not preserve last-success state with a reason")
 	}
@@ -128,7 +125,7 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 	readers := i18ReadConcurrently(t, readerCtx, workspace, client, oldURI.url, oldURI.body)
 	refreshStart := time.Now()
 	alphaPort.Store(12011)
-	refreshed := requireGenerationResult(t, sources.RefreshEntry(ctx, EntryRequest{EntryID: alpha.EntryID}))
+	refreshed := requireGenerationResult(t, sources.RefreshEntry(ctx, EntryRequest{EntryID: alphaOne.EntryID}))
 	if refreshed.Result.State != "updated" || refreshed.Result.Changed != 1 {
 		t.Fatalf("expected one changed connection after recovery: %+v", refreshed.Result)
 	}
@@ -208,9 +205,9 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 		t.Fatal("subscription listener did not reopen")
 	}
 	sources = NewSourceService(host)
-	for _, source := range []ImportedSourceChange{alpha, bravo} {
-		if rows := requireGenerationResult(t, sources.ListEntries(ctx, SourceRequest{SourceID: source.SourceID})); len(*rows) != 2 {
-			t.Fatal("source entries were lost on reopen")
+	for _, source := range []ImportedSourceChange{alphaOne, alphaTwo, bravoOne, bravoTwo} {
+		if rows := requireGenerationResult(t, sources.ListEntries(ctx, SourceRequest{SourceID: source.SourceID})); len(*rows) != 1 {
+			t.Fatal("source entry was lost on reopen")
 		}
 	}
 	if node := requireGenerationResult(t, sources.GetNode(ctx, GroupRequest{ID: manual.NodeID})); len(node.Definitions) != 1 || !node.Definitions[0].Manual {
@@ -233,15 +230,22 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 	}
 }
 
-func i18Configure(t *testing.T, ctx context.Context, host *WorkspaceService, configs *ConfigService, alpha, bravo, manual string) (resources.Configuration, resources.Configuration, string, string) {
+func i18Configure(t *testing.T, ctx context.Context, host *WorkspaceService, configs *ConfigService, alpha, bravo []string, manual string) (resources.Configuration, resources.Configuration, string, string) {
 	t.Helper()
 	library, policies := NewResourcesService(host), NewPoliciesService(host)
 	self := resources.Ref{Kind: "node", ID: manual}
+	sourceRefs := func(ids []string) []resources.Ref {
+		refs := make([]resources.Ref, 0, len(ids))
+		for _, id := range ids {
+			refs = append(refs, resources.Ref{Kind: "source", ID: id})
+		}
+		return refs
+	}
 	b := requireGenerationResult(t, library.CreateGroup(ctx, GroupDraft{Name: "Public B", Mode: "select",
-		Members: []resources.Ref{{Kind: "source", ID: bravo}, self},
+		Members: append(sourceRefs(bravo), self),
 	}))
 	a := requireGenerationResult(t, library.CreateGroup(ctx, GroupDraft{Name: "Public A + B", Mode: "select",
-		Members: []resources.Ref{{Kind: "source", ID: alpha}, {Kind: "group", ID: b.ID}},
+		Members: append(sourceRefs(alpha), resources.Ref{Kind: "group", ID: b.ID}),
 	}))
 	rule := requireGenerationResult(t, library.SaveRuleNode(ctx, RuleNodeDraft{Name: "Example domain", SourceKind: "manual",
 		Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},

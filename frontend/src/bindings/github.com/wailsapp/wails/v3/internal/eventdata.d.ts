@@ -12,6 +12,7 @@ import type * as desktop$0 from "../../../../../relayloom/internal/desktop/model
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "activity.logged": desktop$0.ChangeEvent;
             "definition.changed": desktop$0.ChangeEvent;
             "delivery.changed": desktop$0.ChangeEvent;
             "diagnostics.changed": desktop$0.ChangeEvent;

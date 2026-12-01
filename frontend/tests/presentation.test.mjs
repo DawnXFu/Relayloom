@@ -1,6 +1,10 @@
 import { deepEqual, equal, notEqual } from 'node:assert/strict';
 import { test } from 'node:test';
-import { detectionCounts, diagnosticLabel, draftChanged, formatDiagnosticLocation, leaveDecision, subjectStatus, targetStatus } from '../src/shared/presentation.ts';
+import {
+  defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged,
+  formatDiagnosticLocation, formatDuration, formatLogTime, latencyDisplay, leaveDecision, logMatches,
+  logMatcher, refreshSummary, subjectStatus, targetStatus, validDetectionTargetName, validDetectionTargetUrl,
+} from '../src/shared/presentation.ts';
 
 test('a draft detects ordered changes and becomes clean when an edit is undone', () => {
   const saved = { name: '工作', members: ['first', 'second'] };
@@ -19,8 +23,8 @@ test('a guarded transition needs discard or a successful save', () => {
 
 test('diagnostic labels explain known errors and retain unknown codes', () => {
   equal(diagnosticLabel('SUBSCRIPTION_PORT_CONFLICT'), '订阅端口冲突');
-  equal(diagnosticLabel('KERNEL_BUSY'), '外部检测内核正忙');
-  equal(diagnosticLabel('KERNEL_UNAPPROVED'), '内核摘要或版本未放行');
+  equal(diagnosticLabel('KERNEL_BUSY'), '当前检测任务正忙，请稍候');
+  equal(diagnosticLabel('KERNEL_UNAPPROVED'), '内置检测组件校验未通过');
   equal(diagnosticLabel('NON_SUBSCRIPTION_PAGE').includes('网页内容'), true);
   equal(diagnosticLabel('NEW_DIAGNOSTIC'), 'NEW_DIAGNOSTIC');
 });
@@ -60,4 +64,84 @@ test('target rendering distinguishes current, stale, and missing artifacts', () 
   deepEqual(targetStatus('stale'), { text: '继续交付旧产物', color: 'warning' });
   equal(targetStatus('missing').text, '暂无有效产物');
   notEqual(targetStatus('missing').text, targetStatus(undefined).text);
+});
+
+test('passed probes use traffic-light latency steps', () => {
+  deepEqual(latencyDisplay({ tcpState: 'pass', latencyMs: 86.4 }), { text: '86 ms', tone: 'good', short: '86 ms' });
+  equal(latencyDisplay({ tcpState: 'pass', latencyMs: 200 }).tone, 'fair');
+  equal(latencyDisplay({ tcpState: 'pass', latencyMs: 500 }).tone, 'fair');
+  deepEqual(latencyDisplay({ tcpState: 'pass', latencyMs: 501 }), { text: '501 ms', tone: 'slow', short: '501 ms' });
+  equal(latencyDisplay({ tcpState: 'pass' }).text, '通过');
+});
+
+test('failed and unconfirmed probes never render a zero latency', () => {
+  for (const result of [
+    { tcpState: 'fail', latencyMs: 0, reason: 'TCP_PROBE_REJECTED' },
+    { tcpState: 'indeterminate', latencyMs: 0, reason: 'TCP_PROBE_INDETERMINATE' },
+    { tcpState: 'fail', latencyMs: 0, reason: 'DETECTION_TIMEOUT' },
+    { tcpState: 'fail', latencyMs: 0, reason: 'PROBE_CONNECTION_INCOMPATIBLE' },
+    { tcpState: 'fail', latencyMs: 0 },
+    { tcpState: 'indeterminate', latencyMs: 0 },
+  ]) {
+    const view = latencyDisplay(result);
+    equal(view.tone, 'bad');
+    equal(view.text.includes('0 ms'), false);
+    equal(view.short.includes('0 ms'), false);
+  }
+  equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'TCP_PROBE_REJECTED' }).text, '✕ 失败');
+  equal(latencyDisplay({ tcpState: 'indeterminate', latencyMs: 0, reason: 'TCP_PROBE_INDETERMINATE' }).text, '✕ 不可达');
+  equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'DETECTION_TIMEOUT' }).text, '✕ 超时');
+  equal(latencyDisplay({ tcpState: 'indeterminate', latencyMs: 0, reason: 'PROBE_CONNECTION_INCOMPATIBLE' }).text, '✕ 不支持');
+});
+
+test('refresh interval and single detection URL read naturally', () => {
+  equal(refreshSummary(0), '关闭自动刷新');
+  equal(refreshSummary(60), '每 1 小时自动刷新');
+  equal(refreshSummary(360), '每 6 小时自动刷新');
+  equal(refreshSummary(1440), '每 1 天自动刷新');
+  equal(refreshSummary(45), '每 45 分钟自动刷新');
+  equal(detectionUrlHost(undefined), '默认地址');
+  equal(detectionUrlHost('https://www.gstatic.com/generate_204'), 'www.gstatic.com');
+  equal(detectionUrlHost('not a url'), 'not a url');
+});
+
+test('log rows use compact duration and same-day clock', () => {
+  equal(formatDuration(undefined), '');
+  equal(formatDuration(820), '820 ms');
+  equal(formatDuration(2140), '2.1s');
+  const now = new Date('2026-11-30T22:00:00');
+  equal(formatLogTime('2026-11-30T08:05:09', now), '08:05:09');
+  equal(formatLogTime('2026-11-29T08:05:09', now), '11/29 08:05:09');
+  equal(formatLogTime('not-a-date', now), 'not-a-date');
+});
+
+test('untested probes and running detections stay neutral', () => {
+  deepEqual(latencyDisplay(undefined), { text: '未检测', tone: 'muted', short: '未检测' });
+  deepEqual(latencyDisplay({ tcpState: 'not_tested', latencyMs: 0 }), { text: '未检测', tone: 'muted', short: '未检测' });
+  deepEqual(latencyDisplay({ tcpState: 'pass', latencyMs: 12 }, true), { text: '检测中', tone: 'muted', short: '检测中' });
+});
+
+test('log filters match text, respect case, and survive an invalid regex', () => {
+  const entry = { title: '检测单个连接 WAP', subject: 'WAP', detail: '1376 ms（通过）', code: 'PROBE_START_FAILED', category: 'detection', level: 'info' };
+  equal(logMatches(entry, logMatcher('wap')), true);
+  equal(logMatches(entry, logMatcher('WAP', { caseSensitive: true })), true);
+  equal(logMatches(entry, logMatcher('wap', { caseSensitive: true })), false);
+  equal(logMatches(entry, logMatcher('1376', { regex: true })), true);
+  const invalid = logMatcher('([', { regex: true });
+  equal(invalid.invalid, true);
+  equal(invalid.matches('a ([ b'), true);
+  equal(logMatches(entry, logMatcher('')), true);
+});
+
+test('detection targets validate names and HTTPS addresses', () => {
+  const defaults = defaultDetectionTargets();
+  deepEqual(defaults.map((target) => target.name), ['Google', 'Cloudflare', 'Apple']);
+  equal(validDetectionTargetName('GitHub'), true);
+  equal(validDetectionTargetName('   '), false);
+  equal(validDetectionTargetName('x'.repeat(49)), false);
+  equal(validDetectionTargetUrl('https://github.com/robots.txt'), true);
+  equal(validDetectionTargetUrl('http://127.0.0.1:8080/health'), true);
+  equal(validDetectionTargetUrl('http://example.com/generate_204'), false);
+  equal(validDetectionTargetUrl('https://example.com/x?a=1'), false);
+  equal(validDetectionTargetUrl('not a url'), false);
 });

@@ -1,17 +1,14 @@
 package desktop
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"relayloom/internal/infrastructure/kernel"
+	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -23,7 +20,10 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 			names = append(names, method.Name)
 		}
 	}
-	expected := []string{"Backup", "GetSettings", "PickKernelFile", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings", "VerifyKernel"}
+	expected := []string{
+		"Backup", "ClearLogs", "CloseToTray", "GetLicenseSummary", "GetSettings", "ListLogs",
+		"OpenDataDir", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings",
+	}
 	if !slices.Equal(names, expected) {
 		t.Fatalf("unexpected exported service methods %v", names)
 	}
@@ -74,23 +74,6 @@ func TestWorkspaceSettingsRestoreConfirmation(t *testing.T) {
 		t.Fatalf("stale restore confirmation was not rejected: %+v", result)
 	}
 	token = preview()
-	var verification sync.WaitGroup
-	start := make(chan struct{})
-	for range 4 {
-		verification.Go(func() {
-			<-start
-			for range 5 {
-				result := service.VerifyKernel(ctx)
-				if result.OK && result.Data.State == "KERNEL_NOT_CONFIGURED" ||
-					result.Error != nil && result.Error.Code == kernel.BusyCode {
-					continue
-				}
-				t.Errorf("verification during restore returned %+v", result)
-			}
-		})
-	}
-	defer verification.Wait()
-	close(start)
 	if result := service.RestoreConfirm(ctx, RestoreConfirmation{token}); !result.OK || result.Data.ChangeSeq != "2" {
 		t.Fatalf("restore did not apply: %+v", result.Error)
 	}
@@ -130,52 +113,6 @@ func TestFileHandleUsesSelectedSnapshotOnce(t *testing.T) {
 	}
 }
 
-func TestKernelFileSelectionKeepClearAndCannotReplay(t *testing.T) {
-	ctx := t.Context()
-	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer workspace.Close()
-	host := NewWorkspaceService(workspace)
-	current := requireGenerationResult(t, host.GetSettings(ctx))
-	path := filepath.Join(t.TempDir(), "synthetic.exe")
-	if err := os.WriteFile(path, []byte("synthetic fixture not executed"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	handle, err := host.addKernelSelection(path)
-	if err != nil || !validUUID(handle) || strings.Contains(handle, "synthetic") {
-		t.Fatalf("selection is not opaque: %q %v", handle, err)
-	}
-	update := func(kernel KernelUpdate) Result[WorkspaceSettings] {
-		return host.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: current.RefreshMinutes, ExpectedRevision: current.Revision, SingBox: &kernel})
-	}
-	approval := KernelApproval{SHA256: strings.Repeat("a", 64), Version: "1.2.3"}
-	current = requireGenerationResult(t, update(KernelUpdate{FileHandle: handle, Approvals: []KernelApproval{approval}}))
-	if current.SingBox.Filename != "synthetic.exe" || current.SingBox.State != "configured" {
-		t.Fatal("selected file was not saved")
-	}
-	if raw, err := json.Marshal(current); err != nil || strings.Contains(string(raw), "path") || strings.Contains(string(raw), "mihomo") {
-		t.Fatalf("unexpected settings wire data: %s %v", raw, err)
-	}
-	if replay := update(KernelUpdate{FileHandle: handle}); replay.OK || replay.Error.Code != "INVALID_INPUT" {
-		t.Fatal("selection handle was replayed")
-	}
-	approval.Version = "1.2.4"
-	current = requireGenerationResult(t, update(KernelUpdate{KeepPath: true, Approvals: []KernelApproval{approval}}))
-	if current.SingBox.Filename != "synthetic.exe" || !slices.Equal(current.SingBox.Approvals, []KernelApproval{approval}) {
-		t.Fatal("approval edit discarded the saved file")
-	}
-	host.kernelFiles.entries["expired"] = fileHandle{path: path, purpose: kernelFilePurpose, expires: time.Now().Add(-time.Second)}
-	if expired := update(KernelUpdate{FileHandle: "expired"}); expired.OK {
-		t.Fatal("expired selection was accepted")
-	}
-	current = requireGenerationResult(t, update(KernelUpdate{}))
-	if current.SingBox.Filename != "" || current.SingBox.State != "KERNEL_NOT_CONFIGURED" || len(current.SingBox.Approvals) != 0 {
-		t.Fatal("clearing kernel configuration retained settings")
-	}
-}
-
 func TestBundledSingBoxDiscovery(t *testing.T) {
 	dir := t.TempDir()
 	if cfg := bundledSingBoxConfigFromDir(dir); cfg.Path != "" || len(cfg.Approved) != 0 {
@@ -203,13 +140,200 @@ func TestDefaultDetectionEndpointIsConfigured(t *testing.T) {
 	}
 	defer workspace.Close()
 	settings := requireGenerationResult(t, NewWorkspaceService(workspace).GetSettings(ctx))
-	for _, endpoint := range settings.DetectionEndpoints {
-		if endpoint.ID == "default" {
-			if endpoint.TCPURL != "https://www.gstatic.com/generate_204" || endpoint.Name != "默认连通性检测（gstatic 204）" {
-				t.Fatalf("unexpected default endpoint: %+v", endpoint)
-			}
-			return
-		}
+	if settings.DetectionURL != defaultTestURL || settings.CloseBehavior != "tray" {
+		t.Fatalf("unexpected default settings: %+v", settings)
 	}
-	t.Fatal("default detection endpoint missing")
+	endpoint := runtimeSettings{}.detectionEndpoint()
+	if endpoint.ID != "default" || endpoint.TCPURL != defaultTestURL || endpoint.Name != "Google" {
+		t.Fatalf("unexpected effective endpoint: %+v", endpoint)
+	}
+}
+
+func TestSettingsCanDisableAutoRefresh(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	service := NewWorkspaceService(workspace)
+	initial := requireGenerationResult(t, service.GetSettings(ctx))
+	if initial.RefreshMinutes != 1440 {
+		t.Fatalf("unexpected default refresh: %+v", initial)
+	}
+	disabled := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 0, ExpectedRevision: initial.Revision}))
+	if disabled.RefreshMinutes != 0 {
+		t.Fatalf("refresh was not disabled: %+v", disabled)
+	}
+	// The legacy SQLite CHECK must still see a valid value.
+	stored, err := workspace.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.RefreshMinutes < 15 {
+		t.Fatalf("stored refresh violates legacy constraint: %d", stored.RefreshMinutes)
+	}
+	runtime, err := loadRuntimeSettings(ctx, workspace)
+	if err != nil || !runtime.AutoRefreshDisabled {
+		t.Fatalf("runtime flag missing: %+v %v", runtime, err)
+	}
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 10, ExpectedRevision: disabled.Revision}); result.OK ||
+		result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("invalid interval accepted: %+v", result)
+	}
+	enabled := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 90, ExpectedRevision: disabled.Revision}))
+	if enabled.RefreshMinutes != 90 {
+		t.Fatalf("refresh was not restored: %+v", enabled)
+	}
+	runtime, _ = loadRuntimeSettings(ctx, workspace)
+	if runtime.AutoRefreshDisabled {
+		t.Fatal("auto refresh disable flag was not cleared")
+	}
+}
+
+func TestSettingsSingleDetectionURLAndCloseBehavior(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	service := NewWorkspaceService(workspace)
+	initial := requireGenerationResult(t, service.GetSettings(ctx))
+	invalid := "http://example.com/generate_204"
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: initial.Revision,
+		DetectionURL: &invalid}); result.OK || result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("non-HTTPS detection URL accepted: %+v", result)
+	}
+	custom := "https://cp.cloudflare.com/generate_204"
+	quit := "quit"
+	updated := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60,
+		ExpectedRevision: initial.Revision, DetectionURL: &custom, CloseBehavior: &quit}))
+	if updated.DetectionURL != custom || updated.CloseBehavior != "quit" {
+		t.Fatalf("settings were not applied: %+v", updated)
+	}
+	if service.CloseToTray(ctx) {
+		t.Fatal("quit behavior still requested tray")
+	}
+	empty := ""
+	tray := "tray"
+	restored := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60,
+		ExpectedRevision: updated.Revision, DetectionURL: &empty, CloseBehavior: &tray}))
+	if restored.DetectionURL != defaultTestURL || restored.CloseBehavior != "tray" {
+		t.Fatalf("defaults were not restored: %+v", restored)
+	}
+	if !service.CloseToTray(ctx) {
+		t.Fatal("tray behavior was not restored")
+	}
+}
+
+func TestDetectionTargetsDefaultsAndCustomList(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	service := NewWorkspaceService(workspace)
+	initial := requireGenerationResult(t, service.GetSettings(ctx))
+	if len(initial.DetectionTargets) != 3 || initial.ActiveDetectionTargetID != "google" ||
+		initial.DetectionURL != defaultTestURL || initial.DetectionTargets[0].Name != "Google" {
+		t.Fatalf("unexpected default targets: %+v", initial)
+	}
+	targets := []DetectionTarget{
+		{ID: "google", Name: "Google", URL: "https://www.gstatic.com/generate_204"},
+		{ID: "github", Name: "GitHub", URL: "https://github.com/robots.txt"},
+	}
+	github := "github"
+	updated := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: initial.RefreshMinutes, ExpectedRevision: initial.Revision,
+		DetectionTargets: &targets, ActiveDetectionTargetID: &github,
+	}))
+	if len(updated.DetectionTargets) != 2 || updated.ActiveDetectionTargetID != "github" ||
+		updated.DetectionURL != "https://github.com/robots.txt" {
+		t.Fatalf("custom targets were not applied: %+v", updated)
+	}
+	runtime, err := loadRuntimeSettings(ctx, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if endpoint := runtime.detectionEndpoint(); endpoint.Name != "GitHub" || endpoint.TCPURL != "https://github.com/robots.txt" {
+		t.Fatalf("probe endpoint ignored the active target: %+v", endpoint)
+	}
+
+	empty := []DetectionTarget{}
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: updated.Revision,
+		DetectionTargets: &empty}); result.OK || result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("empty target list was accepted: %+v", result)
+	}
+	invalid := []DetectionTarget{{ID: "bad", Name: "Bad", URL: "http://example.com/generate_204"}}
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: updated.Revision,
+		DetectionTargets: &invalid}); result.OK || result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("non-HTTPS target was accepted: %+v", result)
+	}
+	blank := []DetectionTarget{{ID: "blank", Name: "  ", URL: "https://example.com/generate_204"}}
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: updated.Revision,
+		DetectionTargets: &blank}); result.OK || result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("blank target name was accepted: %+v", result)
+	}
+	missing := "missing"
+	if result := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: updated.Revision,
+		DetectionTargets: &targets, ActiveDetectionTargetID: &missing}); result.OK || result.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("unknown active target was accepted: %+v", result)
+	}
+	if current := requireGenerationResult(t, service.GetSettings(ctx)); current.ActiveDetectionTargetID != "github" {
+		t.Fatalf("rejected updates changed the stored targets: %+v", current)
+	}
+}
+
+func TestLegacyTestURLMigratesIntoCustomTarget(t *testing.T) {
+	legacy := "https://example.com/generate_204"
+	runtime := runtimeSettings{TestURL: legacy}
+	if targets := runtime.targets(); len(targets) != 4 || targets[3].ID != legacyTestTargetID || targets[3].Name != "自定义" {
+		t.Fatalf("legacy URL was not appended as a target: %+v", targets)
+	}
+	if runtime.activeTargetID() != legacyTestTargetID || runtime.testURL() != legacy {
+		t.Fatalf("legacy URL did not become active: %+v", runtime)
+	}
+	if endpoint := runtime.detectionEndpoint(); endpoint.Name != "自定义" || endpoint.TCPURL != legacy || endpoint.ID != "default" {
+		t.Fatalf("legacy endpoint is wrong: %+v", endpoint)
+	}
+
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	service := NewWorkspaceService(workspace)
+	initial := requireGenerationResult(t, service.GetSettings(ctx))
+	updated := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: initial.RefreshMinutes, ExpectedRevision: initial.Revision, DetectionURL: &legacy,
+	}))
+	if updated.DetectionURL != legacy || updated.ActiveDetectionTargetID != legacyTestTargetID {
+		t.Fatalf("single-URL update did not map onto a target: %+v", updated)
+	}
+	if len(updated.DetectionTargets) != 4 || updated.DetectionTargets[3].URL != legacy {
+		t.Fatalf("single-URL update lost the custom target: %+v", updated.DetectionTargets)
+	}
+	restored := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: initial.RefreshMinutes, ExpectedRevision: updated.Revision, DetectionURL: new(string),
+	}))
+	if restored.DetectionURL != defaultTestURL || restored.ActiveDetectionTargetID != "google" {
+		t.Fatalf("empty URL did not restore the default target: %+v", restored)
+	}
+}
+
+func TestLegacyWorkspaceDefaultEndpointBecomesTestURL(t *testing.T) {
+	runtime := runtimeSettings{
+		Endpoints:         []detection.Endpoint{{ID: "custom", Name: "Custom", TCPURL: "https://example.com/generate_204"}},
+		DefaultEndpointID: "custom",
+	}
+	if got := runtime.testURL(); got != "https://example.com/generate_204" {
+		t.Fatalf("legacy default endpoint not used: %q", got)
+	}
+	runtime.DefaultEndpointID = "default"
+	if got := runtime.testURL(); got != defaultTestURL {
+		t.Fatalf("default endpoint should fall back to built-in URL: %q", got)
+	}
 }

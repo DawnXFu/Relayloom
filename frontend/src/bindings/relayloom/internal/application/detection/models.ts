@@ -11,6 +11,7 @@ export interface Request {
 export interface Task {
     "id": string;
     "kind": string;
+    "scope"?: string;
     "subjectId"?: string;
     "state": string;
     "progress": number;

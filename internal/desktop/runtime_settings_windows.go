@@ -2,17 +2,14 @@ package desktop
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/google/uuid"
 
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/kernel"
@@ -22,7 +19,36 @@ import (
 const (
 	bundledSingBoxVersion = "1.14.6"
 	bundledSingBoxSHA256  = "fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419"
+
+	// defaultTestURL is the built-in latency-test target used when nothing else
+	// is configured.
+	defaultTestURL        = "https://www.gstatic.com/generate_204"
+	defaultCloseBehavior  = "tray"
+	defaultEndpointID     = "default"
+	defaultEndpointPrefix = "延迟测试 · "
+	// legacyTestTargetID carries a TestURL saved before selectable targets
+	// existed so it survives the migration instead of being dropped.
+	legacyTestTargetID = "custom-legacy"
 )
+
+// DetectionTarget is one selectable latency-test address.
+type DetectionTarget struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+func defaultDetectionTargets() []DetectionTarget {
+	return []DetectionTarget{
+		{ID: "google", Name: "Google", URL: "https://www.gstatic.com/generate_204"},
+		{ID: "cloudflare", Name: "Cloudflare", URL: "https://cp.cloudflare.com/generate_204"},
+		{ID: "apple", Name: "Apple", URL: "https://www.apple.com/library/test/success.html"},
+	}
+}
+
+func cloneDetectionTargets(values []DetectionTarget) []DetectionTarget {
+	return append([]DetectionTarget(nil), values...)
+}
 
 func bundledSingBoxConfigFromDir(dir string) kernel.BinaryConfig {
 	candidate := filepath.Join(dir, "kernels", "sing-box.exe")
@@ -44,110 +70,36 @@ func bundledSingBoxBinary() kernel.BinaryConfig {
 }
 
 func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
-	return WorkspaceSettings{RefreshMinutes: s.RefreshMinutes, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
-		SingBox: kernelBinaryStatus(r.effectiveSingBox()), DetectionEndpoints: r.endpointList(), DefaultDetectionEndpointID: r.defaultEndpoint()}
-}
-
-func (s *WorkspaceService) applyRuntimeUpdate(update SettingsUpdate, r *runtimeSettings) bool {
-	if update.DetectionEndpoints != nil {
-		if !detection.ValidEndpoints(*update.DetectionEndpoints) {
-			return false
-		}
-		r.Endpoints = slices.Clone(*update.DetectionEndpoints)
+	refresh := s.RefreshMinutes
+	if r.AutoRefreshDisabled {
+		refresh = 0
 	}
-	if update.DefaultDetectionEndpointID != nil {
-		r.DefaultEndpointID = *update.DefaultDetectionEndpointID
+	behavior := r.CloseBehavior
+	if behavior != "quit" {
+		behavior = defaultCloseBehavior
 	}
-	if !slices.ContainsFunc(r.endpointList(), func(e detection.Endpoint) bool { return e.ID == r.defaultEndpoint() }) {
-		return false
+	return WorkspaceSettings{
+		RefreshMinutes: refresh, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
+		DetectionURL: r.testURL(), CloseBehavior: behavior,
+		DetectionTargets: r.targets(), ActiveDetectionTargetID: r.activeTargetID(),
 	}
-	if update.SingBox != nil {
-		binary, ok := s.readKernelUpdate(*update.SingBox, r.effectiveSingBox().Path)
-		if !ok {
-			return false
-		}
-		r.SingBox = binary
-	}
-	return true
 }
 
 type runtimeSettings struct {
-	SingBox           kernel.BinaryConfig
-	Endpoints         []detection.Endpoint
-	DefaultEndpointID string
-}
-
-type KernelApproval struct {
-	SHA256  string `json:"sha256"`
-	Version string `json:"version"`
-}
-
-type KernelUpdate struct {
-	FileHandle string           `json:"fileHandle,omitempty"`
-	KeepPath   bool             `json:"keepPath,omitempty"`
-	Approvals  []KernelApproval `json:"approvals"`
-}
-
-type KernelStatus struct {
-	State     string           `json:"state"`
-	Filename  string           `json:"filename,omitempty"`
-	Approvals []KernelApproval `json:"approvals"`
-}
-
-// PickKernelFile returns a one-time handle to a local executable selection.
-func (s *WorkspaceService) PickKernelFile(ctx context.Context) Result[PickedImportFile] {
-	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
-		AddFilter("sing-box", "*.exe").PromptForSingleSelection()
-	if err != nil {
-		return problem[PickedImportFile]("FILE_DIALOG_FAILED", "无法选择检测内核文件。")
-	}
-	if path == "" {
-		return success(PickedImportFile{Cancelled: true})
-	}
-	handle, err := s.addKernelSelection(path)
-	if err != nil {
-		return problem[PickedImportFile]("FILE_INPUT_INVALID", "请选择本机的 .exe 文件。")
-	}
-	return success(PickedImportFile{Handle: handle})
-}
-
-const kernelFilePurpose = "detection-kernel"
-
-func (s *WorkspaceService) addKernelSelection(path string) (string, error) {
-	if !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", errInvalidKernelFile
-	}
-	file, err := openSelectedFile(path)
-	if err != nil {
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-	return s.kernelFiles.add(fileHandle{path: path, purpose: kernelFilePurpose})
-}
-
-var errInvalidKernelFile = errors.New("invalid kernel executable selection")
-
-func (s *WorkspaceService) VerifyKernel(ctx context.Context) Result[KernelStatus] {
-	s.mu.Lock()
-	runtime, err := loadRuntimeSettings(ctx, s.workspace)
-	status, validator := kernelBinaryStatus(runtime.effectiveSingBox()), runtime.validator()
-	s.mu.Unlock()
-	if err != nil {
-		return problem[KernelStatus]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
-	}
-	release, ok := kernel.DetectionGate.TryLock()
-	if !ok {
-		return problem[KernelStatus](kernel.BusyCode, kernel.BusyMessage)
-	}
-	defer release()
-	issues := validator.WithApprovedBinary(ctx, func(context.Context, string, string) error { return nil })
-	status.State = "verified"
-	if len(issues) > 0 {
-		status.State = issues[0].Code
-	}
-	return success(status)
+	// SingBox is decoded from older workspaces only. A user-selected external
+	// kernel is deliberately ignored: detection always uses the bundled,
+	// digest-pinned component discovered at startup.
+	SingBox kernel.BinaryConfig
+	// Endpoints and DefaultEndpointID are decoded from older workspaces only.
+	// They are no longer editable; testURL falls back to the old default
+	// endpoint's TCP URL when no single TestURL has been saved.
+	Endpoints           []detection.Endpoint
+	DefaultEndpointID   string
+	TestURL             string            `json:"testUrl,omitempty"`
+	TestTargets         []DetectionTarget `json:"testTargets,omitempty"`
+	ActiveTestTargetID  string            `json:"activeTestTargetId,omitempty"`
+	AutoRefreshDisabled bool              `json:"autoRefreshDisabled,omitempty"`
+	CloseBehavior       string            `json:"closeBehavior,omitempty"`
 }
 
 func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runtimeSettings, error) {
@@ -161,81 +113,161 @@ func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runt
 	return value, err
 }
 
-func (r runtimeSettings) effectiveSingBox() kernel.BinaryConfig {
-	if r.SingBox.Path != "" {
-		return r.SingBox
-	}
-	return bundledSingBoxBinary()
-}
-
 func (r runtimeSettings) validator() *kernel.Validator {
-	return kernel.NewValidator(kernel.KernelConfig{SingBox: r.effectiveSingBox()})
+	return kernel.NewValidator(kernel.KernelConfig{SingBox: bundledSingBoxBinary()})
 }
 
-func (r runtimeSettings) endpointList() []detection.Endpoint {
-	return append([]detection.Endpoint{{
-		ID:     "default",
-		Name:   "默认连通性检测（gstatic 204）",
-		TCPURL: "https://www.gstatic.com/generate_204",
-	}}, r.Endpoints...)
+// legacyURL is the address an older workspace saved before selectable targets
+// existed.
+func (r runtimeSettings) legacyURL() string {
+	if raw := strings.TrimSpace(r.TestURL); raw != "" {
+		return raw
+	}
+	if r.DefaultEndpointID != "" && r.DefaultEndpointID != defaultEndpointID {
+		for _, endpoint := range r.Endpoints {
+			if endpoint.ID == r.DefaultEndpointID && detection.ValidTCPURL(endpoint.TCPURL) {
+				return endpoint.TCPURL
+			}
+		}
+	}
+	return defaultTestURL
 }
 
-func (r runtimeSettings) defaultEndpoint() string {
-	if r.DefaultEndpointID == "" {
-		return "default"
+// targets returns the effective list. A workspace that only saved the legacy
+// single URL keeps it as an extra "自定义" entry so nothing is lost.
+func (r runtimeSettings) targets() []DetectionTarget {
+	if len(r.TestTargets) > 0 {
+		return cloneDetectionTargets(r.TestTargets)
 	}
-	return r.DefaultEndpointID
+	list := defaultDetectionTargets()
+	raw := r.legacyURL()
+	for _, target := range list {
+		if target.URL == raw {
+			return list
+		}
+	}
+	return append(list, DetectionTarget{ID: legacyTestTargetID, Name: "自定义", URL: raw})
 }
 
-func kernelBinaryStatus(binary kernel.BinaryConfig) KernelStatus {
-	status := KernelStatus{State: "KERNEL_NOT_CONFIGURED", Approvals: []KernelApproval{}}
-	if binary.Path == "" {
-		return status
-	}
-	status.Filename = filepath.Base(binary.Path)
-	status.State = "KERNEL_UNAPPROVED"
-	for digest, versions := range binary.Approved {
-		for _, version := range versions {
-			status.Approvals = append(status.Approvals, KernelApproval{SHA256: digest, Version: version})
+func (r runtimeSettings) activeTargetID() string {
+	targets := r.targets()
+	for _, target := range targets {
+		if target.ID == r.ActiveTestTargetID {
+			return target.ID
 		}
 	}
-	slices.SortFunc(status.Approvals, func(a, b KernelApproval) int { return strings.Compare(a.SHA256+"/"+a.Version, b.SHA256+"/"+b.Version) })
-	if len(status.Approvals) > 0 {
-		status.State = "configured"
+	raw := r.legacyURL()
+	for _, target := range targets {
+		if target.URL == raw {
+			return target.ID
+		}
 	}
-	return status
+	return targets[0].ID
 }
 
-func (s *WorkspaceService) readKernelUpdate(update KernelUpdate, savedPath string) (kernel.BinaryConfig, bool) {
-	config := kernel.BinaryConfig{Approved: map[string][]string{}}
-	if len(update.Approvals) > 32 || update.KeepPath && (update.FileHandle != "" || savedPath == "") {
-		return config, false
-	}
-	if !update.KeepPath && update.FileHandle == "" {
-		return config, len(update.Approvals) == 0
-	}
-	for _, approved := range update.Approvals {
-		raw, err := hex.DecodeString(approved.SHA256)
-		version := strings.TrimPrefix(approved.Version, "v")
-		if err != nil || len(raw) != 32 || version == "" || len(version) > 96 || strings.ContainsFunc(version, func(c rune) bool { return unicode.IsControl(c) || unicode.IsSpace(c) }) {
-			return config, false
-		}
-		digest := hex.EncodeToString(raw)
-		if !slices.Contains(config.Approved[digest], version) {
-			config.Approved[digest] = append(config.Approved[digest], version)
+func (r runtimeSettings) activeTarget() DetectionTarget {
+	targets := r.targets()
+	id := r.activeTargetID()
+	for _, target := range targets {
+		if target.ID == id {
+			return target
 		}
 	}
-	for _, versions := range config.Approved {
-		slices.Sort(versions)
+	return targets[0]
+}
+
+// testURL resolves the active target, including the legacy migration path.
+func (r runtimeSettings) testURL() string {
+	return r.activeTarget().URL
+}
+
+// detectionEndpoint builds the one effective endpoint for a probe task. The ID
+// stays "default" so persisted results and task inputs remain compatible.
+func (r runtimeSettings) detectionEndpoint() detection.Endpoint {
+	target := r.activeTarget()
+	return detection.Endpoint{ID: defaultEndpointID, Name: target.Name, TCPURL: target.URL}
+}
+
+// setLegacyTestURL keeps the single-URL update path compatible with the target
+// list: the URL becomes the active target, or a "自定义" entry when unknown.
+func (r *runtimeSettings) setLegacyTestURL(raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = defaultTestURL
 	}
-	if update.KeepPath {
-		config.Path = savedPath
-	} else {
-		selection, err := s.kernelFiles.consume(update.FileHandle, kernelFilePurpose)
-		if err != nil || localSelectedPath(selection.path) != nil {
-			return config, false
+	r.TestURL = raw
+	if len(r.TestTargets) == 0 {
+		return
+	}
+	for _, target := range r.TestTargets {
+		if target.URL == raw {
+			r.ActiveTestTargetID = target.ID
+			return
 		}
-		config.Path = selection.path
 	}
-	return config, true
+	for i, target := range r.TestTargets {
+		if target.ID == legacyTestTargetID {
+			r.TestTargets[i].URL = raw
+			r.TestTargets[i].Name = "自定义"
+			r.ActiveTestTargetID = legacyTestTargetID
+			return
+		}
+	}
+	r.TestTargets = append(r.TestTargets, DetectionTarget{ID: legacyTestTargetID, Name: "自定义", URL: raw})
+	r.ActiveTestTargetID = legacyTestTargetID
+}
+
+func hasDetectionTarget(targets []DetectionTarget, id string) bool {
+	for _, target := range targets {
+		if target.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeDetectionTargets validates and canonicalizes the editable list so
+// the stored form never contains blank names, non-HTTPS URLs or duplicate IDs.
+func normalizeDetectionTargets(input []DetectionTarget) ([]DetectionTarget, string) {
+	if len(input) < 1 || len(input) > 32 {
+		return nil, "延迟测试地址需保留 1 到 32 项。"
+	}
+	list := make([]DetectionTarget, 0, len(input))
+	seen := make(map[string]bool, len(input))
+	for _, item := range input {
+		name := strings.TrimSpace(item.Name)
+		if name == "" || utf8.RuneCountInString(name) > 48 {
+			return nil, "每一项都需要名称，且不超过 48 个字符。"
+		}
+		raw := strings.TrimSpace(item.URL)
+		if !detection.ValidTCPURL(raw) {
+			return nil, "延迟测试地址必须是 HTTPS 链接（本机回环可使用 HTTP），且不能包含查询参数。"
+		}
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			id = "target-" + uuid.NewString()
+		}
+		if seen[id] {
+			return nil, "测试地址标识重复，请删除重复项后重试。"
+		}
+		seen[id] = true
+		list = append(list, DetectionTarget{ID: id, Name: name, URL: raw})
+	}
+	return list, ""
+}
+
+// setTargets stores a validated list and its active target, mirroring the
+// chosen URL into TestURL so older read paths stay correct.
+func (r *runtimeSettings) setTargets(targets []DetectionTarget, activeID string) {
+	r.TestTargets = cloneDetectionTargets(targets)
+	r.ActiveTestTargetID = activeID
+	for _, target := range r.TestTargets {
+		if target.ID == activeID {
+			r.TestURL = target.URL
+			return
+		}
+	}
+	if len(r.TestTargets) > 0 {
+		r.TestURL = r.TestTargets[0].URL
+	}
 }

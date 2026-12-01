@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"relayloom/internal/adapters/targetsingbox"
+	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/resources"
@@ -26,41 +27,92 @@ import (
 
 const connectTimeout = 10 * time.Second
 
-type Runner struct{ Validator *kernel.Validator }
+type Runner struct {
+	Validator *kernel.Validator
+	// Timeout optionally widens the kernel staging window for a long batch.
+	// Zero keeps the validator's default (30s).
+	Timeout time.Duration
+}
 
 func (r Runner) Probe(ctx context.Context, connection source.Connection, endpoint detection.Endpoint) detection.Result {
-	result := detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
-	issue := func(code string) {
-		result.Reason = code
+	return r.ProbeBatch(ctx, []detectionapp.ProbeTarget{{Connection: connection, Endpoint: endpoint}}, nil)[0]
+}
+
+// ProbeBatch stages and verifies the kernel once, then runs each probe in its
+// own isolated kernel process. Results are returned in input order; entries
+// abandoned because the context ended carry the not-tested default.
+func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarget, each func(int, detection.Result)) []detection.Result {
+	results := make([]detection.Result, len(targets))
+	for i := range results {
+		results[i] = detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
+	}
+	issue := func(index int, code string) {
+		endpoint := targets[index].Endpoint
+		results[index].Reason = code
 		if endpoint.TCPURL != "" || endpoint.UDPAddress == "" {
-			result.TCPState = detection.Indeterminate
+			results[index].TCPState = detection.Indeterminate
 		}
 		if endpoint.UDPAddress != "" {
-			result.UDPState = detection.Indeterminate
+			results[index].UDPState = detection.Indeterminate
 		}
+	}
+	if len(targets) == 0 {
+		return results
 	}
 	if r.Validator == nil {
-		issue("KERNEL_NOT_CONFIGURED")
-		return result
+		for i := range targets {
+			issue(i, "KERNEL_NOT_CONFIGURED")
+			if each != nil {
+				each(i, results[i])
+			}
+		}
+		return results
 	}
-	diagnostics := r.Validator.WithApprovedBinary(ctx, func(ctx context.Context, home, executable string) error {
-		if endpoint.TCPURL == "" && endpoint.UDPAddress == "" {
-			issue("PROBE_ENDPOINT_NOT_CONFIGURED")
-			return nil
-		}
-		if !targetsingbox.Compatible(connection) {
-			issue("PROBE_CONNECTION_INCOMPATIBLE")
-			return nil
-		}
-		if err := runKernelProbe(ctx, home, executable, connection, endpoint, &result); err != nil {
-			issue("PROBE_START_FAILED")
+	run := func(ctx context.Context, home, executable string) error {
+		for i, target := range targets {
+			if ctx.Err() != nil {
+				break
+			}
+			if target.Endpoint.TCPURL == "" && target.Endpoint.UDPAddress == "" {
+				issue(i, "PROBE_ENDPOINT_NOT_CONFIGURED")
+				if each != nil {
+					each(i, results[i])
+				}
+				continue
+			}
+			if !targetsingbox.Compatible(target.Connection) {
+				issue(i, "PROBE_CONNECTION_INCOMPATIBLE")
+				if each != nil {
+					each(i, results[i])
+				}
+				continue
+			}
+			if err := runKernelProbe(ctx, home, executable, target.Connection, target.Endpoint, &results[i]); err != nil {
+				issue(i, "PROBE_START_FAILED")
+			}
+			if each != nil {
+				each(i, results[i])
+			}
 		}
 		return nil
-	})
-	if len(diagnostics) > 0 {
-		issue(diagnostics[0].Code)
 	}
-	return result
+	var diagnostics []generation.Diagnostic
+	if r.Timeout > 0 {
+		diagnostics = r.Validator.WithApprovedBinaryTimeout(ctx, r.Timeout, run)
+	} else {
+		diagnostics = r.Validator.WithApprovedBinary(ctx, run)
+	}
+	if len(diagnostics) > 0 {
+		for i := range targets {
+			if results[i].Reason == "" {
+				issue(i, diagnostics[0].Code)
+				if each != nil {
+					each(i, results[i])
+				}
+			}
+		}
+	}
+	return results
 }
 
 func runKernelProbe(ctx context.Context, home, executable string, connection source.Connection, endpoint detection.Endpoint, out *detection.Result) error {
@@ -89,6 +141,9 @@ func runKernelProbe(ctx context.Context, home, executable string, connection sou
 	if err := os.WriteFile(path, config, 0600); err != nil {
 		return err
 	}
+	// A batch reuses the private staging directory; never leave one probe's
+	// connection parameters behind for the next probe.
+	defer os.Remove(path)
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	job, err := kernel.StartIsolated(kernel.Command(run, home, executable, "run", "-c", path), 1)

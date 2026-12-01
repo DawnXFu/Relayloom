@@ -1,0 +1,319 @@
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Alert, Button, Input, Modal, Segmented, Tooltip } from 'antd';
+import {
+  DeleteOutlined, HolderOutlined, PlusOutlined, VerticalAlignTopOutlined,
+} from '@ant-design/icons';
+import { failureMessage, ServiceError } from './api';
+import { IconAction, Pill } from './CardList';
+import { useDraftGuard, useWorkbench } from './workbench';
+
+/** A row shown in a candidate pane. Mirrors PickOption's shape without its generic value. */
+export type PaneOption = {
+  key: string;
+  label: string;
+  description?: string;
+  kind?: string;
+  disabled?: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// SplitEditorModal
+// ---------------------------------------------------------------------------
+
+export type SplitJson<T> = {
+  /** Format the current visual state as the canonical, human-readable JSON document. */
+  serialize: () => string;
+  /** Parse + validate raw text. Throws a user-facing Error when invalid. */
+  parse: (text: string) => T;
+  /** Apply a validated document back into visual state. */
+  apply: (value: T) => void;
+  hint?: ReactNode;
+  notice?: ReactNode;
+};
+
+function messageOf(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function localMessage(error: unknown) {
+  return error instanceof ServiceError ? failureMessage(error) : messageOf(error);
+}
+
+export function SplitEditorModal<T>({
+  title, onClose, onSave, dirty, saving, error, headerBar, left, right, json,
+}: {
+  title: string;
+  onClose: () => void;
+  onSave: (override?: T) => Promise<boolean | void>;
+  dirty: boolean;
+  saving?: boolean;
+  error?: unknown;
+  headerBar?: ReactNode;
+  left: ReactNode;
+  right: ReactNode;
+  json?: SplitJson<T>;
+}) {
+  const wb = useWorkbench();
+  const [mode, setMode] = useState<'visual' | 'json'>('visual');
+  const [text, setText] = useState('');
+  const [parseError, setParseError] = useState<string>();
+  const [localError, setLocalError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  const initialJson = json ? json.serialize() : '';
+  const jsonDirty = Boolean(json) && mode === 'json' && text !== initialJson;
+  const pending = dirty || jsonDirty;
+
+  function enterJson() {
+    if (!json) return;
+    setText(json.serialize());
+    setParseError(undefined);
+    setMode('json');
+  }
+  function leaveJson() {
+    if (!json) return;
+    try {
+      json.apply(json.parse(text));
+      setParseError(undefined);
+      setMode('visual');
+    } catch (err) {
+      setParseError(messageOf(err));
+    }
+  }
+  async function commit(override?: T): Promise<boolean> {
+    if (busy) return false;
+    setLocalError(undefined);
+    setBusy(true);
+    try {
+      const result = await onSave(override);
+      return result !== false;
+    } catch (err) {
+      setLocalError(err);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function save(): Promise<boolean> {
+    if (json && mode === 'json') {
+      let parsed: T;
+      try {
+        parsed = json.parse(text);
+      } catch (err) {
+        setParseError(messageOf(err));
+        return false;
+      }
+      setParseError(undefined);
+      json.apply(parsed);
+      if (!(await commit(parsed))) return false;
+    } else if (!(await commit())) {
+      return false;
+    }
+    onClose();
+    return true;
+  }
+  useDraftGuard(pending, save, onClose);
+
+  const busyNow = busy || saving;
+  return <Modal open centered width="min(1060px, 92vw)" mask={{ closable: false }} destroyOnHidden
+    title={<div className="split-editor-heading">
+      <span>{title}</span>
+      {json && <Button type="primary" onClick={() => (mode === 'visual' ? enterJson() : leaveJson())}>
+        {mode === 'visual' ? '高级' : '可视化'}
+      </Button>}
+    </div>}
+    onCancel={() => { if (!busyNow) wb.guard(onClose); }}
+    okText="保存" cancelText="取消" confirmLoading={busyNow}
+    onOk={() => void save()}
+    styles={{ body: { padding: 16, paddingTop: 12 } }}>
+    <div className="split-editor-body">
+      {headerBar && <div className="split-editor-headerbar">{headerBar}</div>}
+      {(error ?? localError) != null && <Alert showIcon type="error"
+        title={localError != null ? localMessage(localError) : failureMessage(error)} />}
+      {mode === 'json' && json
+        ? <div className="split-editor-json">
+          {json.notice}
+          <div className="split-json-toolbar">
+            <span className="split-json-hint">{json.hint}</span>
+            <Button size="small" onClick={() => {
+              try {
+                setText(JSON.stringify(JSON.parse(text), null, 2));
+                setParseError(undefined);
+              } catch (err) {
+                setParseError(messageOf(err));
+              }
+            }}>格式化 JSON</Button>
+          </div>
+          {parseError && <Alert showIcon type="error" title={parseError} closable onClose={() => setParseError(undefined)} />}
+          <Input.TextArea className="split-json-text" value={text} spellCheck={false}
+            style={{ fontFamily: "Consolas, 'Cascadia Code', monospace", resize: 'none', flex: 1 }}
+            onChange={(event) => { setText(event.target.value); setParseError(undefined); }} />
+        </div>
+        : <div className="split-editor-panes">
+          <div className="split-pane left">{left}</div>
+          <div className="split-pane right">{right}</div>
+        </div>}
+    </div>
+  </Modal>;
+}
+
+// ---------------------------------------------------------------------------
+// SortableCardList
+// ---------------------------------------------------------------------------
+
+export function SortableCardList<T>({
+  items, keyOf, renderCard, onReorder, onDelete, onSelect, showMoveTop, highlightKeys, highlightKey,
+  filterText, searchPlaceholder = '过滤条件', emptyText = '暂无内容', pinnedFooter, extraActions,
+}: {
+  items: T[];
+  keyOf: (item: T, index: number) => string | number;
+  renderCard: (item: T, index: number) => ReactNode;
+  onReorder?: (from: number, to: number) => void;
+  onDelete?: (item: T, index: number) => void;
+  onSelect?: (item: T, index: number) => void;
+  showMoveTop?: boolean;
+  highlightKeys?: Array<string | number>;
+  highlightKey?: string | number | null;
+  filterText?: (item: T) => string;
+  searchPlaceholder?: string;
+  emptyText?: ReactNode;
+  pinnedFooter?: ReactNode;
+  extraActions?: (item: T, index: number) => ReactNode;
+}) {
+  const [search, setSearch] = useState('');
+  const [dragFrom, setDragFrom] = useState<number>();
+  const [drop, setDrop] = useState<{ index: number; after: boolean }>();
+  const query = search.trim().toLocaleLowerCase();
+  const filterActive = Boolean(query);
+  const matched = items.map((item, index) => ({ item, index }))
+    .filter(({ item }) => !filterActive || (filterText?.(item) ?? '').toLocaleLowerCase().includes(query));
+  const dragEnabled = Boolean(onReorder) && !filterActive;
+  const highlights = new Set<string | number>(highlightKeys ?? []);
+  if (highlightKey != null) highlights.add(highlightKey);
+
+  function dropTarget(from: number, index: number, after: boolean) {
+    const insert = after ? index + 1 : index;
+    let to = from < insert ? insert - 1 : insert;
+    to = Math.max(0, Math.min(items.length - 1, to));
+    return to;
+  }
+  function endDrag() {
+    setDragFrom(undefined);
+    setDrop(undefined);
+  }
+
+  return <div className="sortable-list">
+    <div className="sortable-filter">
+      <Input.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} allowClear
+        value={search} onChange={(event) => setSearch(event.target.value)} />
+      <span className="muted">{filterActive ? `共 ${items.length} 条，匹配 ${matched.length} 条` : `共 ${items.length} 条`}</span>
+    </div>
+    {filterActive && onReorder && <div className="sortable-hint">清空过滤条件后可拖拽排序</div>}
+    <div className="sortable-scroll">
+      {!items.length ? <div className="sortable-empty">{emptyText}</div>
+        : !matched.length ? <div className="sortable-empty">没有匹配的条目</div>
+        : matched.map(({ item, index }) => {
+          const key = keyOf(item, index);
+          const classes = ['sortable-card'];
+          if (onSelect) classes.push('clickable');
+          if (highlights.has(key)) classes.push('highlight');
+          if (drop && drop.index === index && dragFrom !== index) classes.push(drop.after ? 'drop-after' : 'drop-before');
+          return <div key={key} className={classes.join(' ')} draggable={dragEnabled}
+            onClick={() => onSelect?.(item, index)}
+            onDragStart={(event) => {
+              if (!dragEnabled) return;
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('text/plain', String(index));
+              setDragFrom(index);
+            }}
+            onDragOver={(event) => {
+              if (!dragEnabled || dragFrom == null) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              const rect = event.currentTarget.getBoundingClientRect();
+              setDrop({ index, after: event.clientY > rect.top + rect.height / 2 });
+            }}
+            onDrop={(event) => {
+              if (!dragEnabled || dragFrom == null || !drop) return;
+              event.preventDefault();
+              const to = dropTarget(dragFrom, drop.index, drop.after);
+              if (to !== dragFrom) onReorder?.(dragFrom, to);
+              endDrag();
+            }}
+            onDragEnd={endDrag}>
+            {onReorder && <Tooltip title={dragEnabled ? '拖拽排序' : '清空过滤条件后可拖拽排序'}>
+              <span className={'drag-handle' + (dragEnabled ? '' : ' disabled')}><HolderOutlined /></span>
+            </Tooltip>}
+            <div className="sortable-card-main">{renderCard(item, index)}</div>
+            <div className="sortable-card-actions" onClick={(event) => event.stopPropagation()}>
+              {extraActions?.(item, index)}
+              {showMoveTop && onReorder && index > 0 && <IconAction title="置顶" icon={<VerticalAlignTopOutlined />} onClick={() => onReorder(index, 0)} />}
+              {onDelete && <IconAction title="删除" danger icon={<DeleteOutlined />} onClick={() => onDelete(item, index)} />}
+            </div>
+          </div>;
+        })}
+    </div>
+    {pinnedFooter && <div className="sortable-footer">{pinnedFooter}</div>}
+  </div>;
+}
+
+// ---------------------------------------------------------------------------
+// CandidatePane
+// ---------------------------------------------------------------------------
+
+export function CandidatePane({
+  options, selectedKeys, onAdd, categories, searchPlaceholder = '搜索资源', emptyText = '没有匹配的资源',
+}: {
+  options: PaneOption[];
+  selectedKeys: string[];
+  onAdd: (option: PaneOption, position: 'prepend' | 'append') => void;
+  categories?: { value: string; label: string }[];
+  searchPlaceholder?: string;
+  emptyText?: string;
+}) {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('all');
+  const selected = new Set(selectedKeys);
+  const query = search.trim().toLocaleLowerCase();
+  const shown = options.filter((option) => (category === 'all' || option.kind === category) &&
+    (!query || (option.label + ' ' + (option.description ?? '')).toLocaleLowerCase().includes(query)));
+  return <div className="candidate-pane">
+    <Input.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} allowClear
+      value={search} onChange={(event) => setSearch(event.target.value)} />
+    {categories?.length ? <Segmented value={category} options={[{ value: 'all', label: '全部' }, ...categories]}
+      onChange={(value) => setCategory(String(value))} /> : null}
+    <div className="candidate-scroll">
+      {!shown.length ? <div className="sortable-empty">{emptyText}</div>
+        : shown.map((option) => {
+          const added = selected.has(option.key);
+          return <div className={'candidate-card' + (added ? ' added' : '')} key={option.key}
+            role="button" tabIndex={0}
+            onClick={() => { if (!added && !option.disabled) onAdd(option, 'append'); }}
+            onKeyDown={(event) => {
+              if ((event.key === 'Enter' || event.key === ' ') && !added && !option.disabled) {
+                event.preventDefault();
+                onAdd(option, 'append');
+              }
+            }}>
+            <div className="candidate-main">
+              <div className="candidate-label">{option.label}</div>
+              {option.description && <div className="candidate-desc">{option.description}</div>}
+            </div>
+            {added ? <Pill tone="success">已添加</Pill>
+              : option.disabled ? <Pill tone="muted">不可引用</Pill>
+              : <div className="candidate-quick" onClick={(event) => event.stopPropagation()}>
+                <Tooltip title="添加到最前"><Button size="small" type="text" aria-label="添加到最前" icon={<VerticalAlignTopOutlined />}
+                  onClick={() => onAdd(option, 'prepend')} /></Tooltip>
+                <Tooltip title="添加"><Button size="small" type="text" aria-label="添加" icon={<PlusOutlined />}
+                  onClick={() => onAdd(option, 'append')} /></Tooltip>
+              </div>}
+          </div>;
+        })}
+    </div>
+  </div>;
+}
+
+export const proxyCategories = [
+  { value: 'source', label: '订阅来源' }, { value: 'node', label: '单个节点' },
+  { value: 'group', label: '代理组' }, { value: 'builtin', label: '内置出口' },
+];

@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { Button, Descriptions, List, Select, Space, Tag, Typography } from 'antd';
+import { Button, Descriptions, List, Select, Space, Tag, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { DiagnosticsService, TasksService } from '../../bindings/relayloom/internal/desktop';
 import type { Diagnostic } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
+import { StatusPill } from '../../shared/CardList';
 import { useConfigurations, useResourceNames } from '../../shared/catalog';
 import { diagnosticLabel, formatDiagnosticLocation } from '../../shared/presentation';
 import { formats } from '../configurations/TargetDelivery';
-import { DataState, ScopeTags, useAction, useWorkbench } from '../../shared/workbench';
+import { DataState, ScopeTags, useWorkbench } from '../../shared/workbench';
 
 export function useDiagnostics(subjectId?: string) {
   return useQuery({ queryKey: ['diagnostics', subjectId], queryFn: async () => (await read(DiagnosticsService.List({ subjectId }))) ?? [] });
@@ -68,26 +69,19 @@ export function DiagnosticDetails({ item }: { item: Diagnostic }) {
   </div>;
 }
 
-const taskStatuses: Record<string, string> = {
-  queued: '排队中', running: '检测中', succeeded: '已完成', failed: '失败', cancelled: '已取消', interrupted: '已中断',
-};
-
-export function TasksPanel() {
-  const tasks = useTasks();
-  const action = useAction();
-  return <div className="editor-grid">
-    {action.notice}
-    <Space><Button loading={action.busy} onClick={() => action.run(async () => { await read(TasksService.StartDetection({ scope: 'all', requestId: crypto.randomUUID() })); })}>检测全部节点</Button></Space>
-    <DataState loading={tasks.isPending} error={tasks.error} empty={!tasks.data?.length} text="暂无检测任务">
-      <List dataSource={tasks.data} rowKey="id" renderItem={(item) => <List.Item actions={[
-        ['queued', 'running'].includes(item.state)
-          ? <Button key="cancel" size="small" onClick={() => action.run(async () => { await read(TasksService.Cancel({ id: item.id })); })}>取消</Button>
-          : ['failed', 'cancelled', 'interrupted'].includes(item.state)
-            ? <Button key="retry" size="small" onClick={() => action.run(async () => { await read(TasksService.RetryEligibleTask({ id: item.id, requestId: crypto.randomUUID() })); })}>重试</Button> : null,
-      ]}>
-        <List.Item.Meta title={<Space><Typography.Text>连接检测</Typography.Text><Tag>{taskStatuses[item.state] ?? item.state}</Tag><span>{item.progress}/{item.total}</span></Space>}
-          description={item.reason && diagnosticLabel(item.reason)} />
-      </List.Item>} />
-    </DataState>
-  </div>;
+/**
+ * A subject's card status. Only non-normal states open the diagnostic drawer,
+ * so healthy cards stay non-interactive.
+ */
+export function SubjectStatusPill({ text, color, subjectId, name }: {
+  text: string; color?: string; subjectId: string; name: string;
+}) {
+  const wb = useWorkbench();
+  if (color === 'success') return <StatusPill text={text} color={color} />;
+  return <Tooltip title="点击查看诊断与影响">
+    <span className="status-clickable" onClick={(event) => {
+      event.stopPropagation();
+      wb.drawer('诊断 · ' + name, <Diagnostics subjectId={subjectId} />);
+    }}><StatusPill text={text} color={color} /></span>
+  </Tooltip>;
 }

@@ -161,6 +161,8 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 		if errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES) {
 			s.subscriptionIssue = "SUBSCRIPTION_PORT_CONFLICT"
 		}
+		s.workspace.recordActivity("warning", "system", "本机订阅无法启动",
+			"端口 "+strconv.Itoa(port)+" 不可用。"+activityDetail(s.subscriptionIssue), s.subscriptionIssue, "")
 		emitDelivery(seq, "")
 		return
 	}
@@ -173,10 +175,12 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 			defer s.workspace.mu.Unlock()
 			if s.subscriptionServer == server {
 				s.subscriptionServer, s.subscriptionIssue = nil, "DELIVERY_UNAVAILABLE"
+				s.workspace.recordActivity("warning", "system", "本机订阅已停止", activityDetail("DELIVERY_UNAVAILABLE"), "DELIVERY_UNAVAILABLE", "")
 				emitDelivery(seq, "")
 			}
 		}
 	}()
+	s.workspace.recordActivity("info", "system", "本机订阅已启动", "正在 127.0.0.1:"+strconv.Itoa(port)+" 提供本机订阅。", "", "")
 	emitDelivery(seq, "")
 }
 

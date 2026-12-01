@@ -202,8 +202,9 @@ Configuration generation works without any external kernel. This portable
 package bundles the G5-approved sing-box v1.14.6 binary under
 kernels\sing-box.exe (GPL-3.0-or-later; license in kernels\SING_BOX_LICENSE.txt)
 for optional in-app active connectivity probing, with pinned SHA-256
-verification. You can also override it with your own verified sing-box.exe
-in Settings.
+verification. It is discovered automatically; there is no kernel path to
+configure. Keep kernels\sing-box.exe next to relayloom.exe. If the component
+is missing or damaged, re-extract or reinstall this package.
 
 SHA256SUMS.txt lists the hashes of the portable files. Public release
 requires G6 approval.

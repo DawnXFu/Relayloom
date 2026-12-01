@@ -6,6 +6,14 @@
 
 G4 回归复核通过。Go production tests 119 项（含子用例），Go vet 通过，前端单测 5 项及 TypeScript 类型检查通过。Windows x64 便携包和未签名 MSIX 候选已就绪。 [候选与交接](../implementation/I18.md)
 
+2026-11-30：用户批准 [0030](../decisions/0030-single-entry-source-and-ui-redesign.md)，来源与入口改为 1:1，自建节点集中到专用手动来源并新增批量编辑接口，`SourceSummary` 补齐卡片摘要；后端与文档已实施，前端 Stage 2/3 按卡片式界面推进。G5 验收按更新后的 [MVP v2.2](../requirements/MVP-v2.2.md) 与 [G5 验收计划](../validation/G5-PLAN.md) 执行。
+
+2026-11-30：用户批准并实施 [0031](../decisions/0031-activity-logs-inline-detection-and-zero-config-kernel.md)。新增左侧“日志”活动流水（最近 500 条、脱敏、分类/级别筛选、清空仅清视图）；移除顶栏“任务/诊断”入口；检测改为来源/节点就地启动、显示进度并可取消，批量检测复用一次内核暂存并逐条推进；修正未取得延迟时显示 `0 ms` 的问题；设置页移除内核路径与核验，随包 `kernels/sing-box.exe` 自动发现，SHA-256、版本、私有临时目录与 Job Object 隔离保持不变。Go production tests 145 项通过，Go vet 通过，前端单测 23 项、TypeScript 检查与生产构建通过。Windows 便携候选已按新二进制重打包，`relayloom.exe` SHA-256 为 `d275681cde8c041d61ed68421f51d137bf6de2ca1b23a3c18a43a360ff8625d1`（2026-11-30）。G5 真机与真实订阅/内核验收仍待执行。
+
+2026-11-30：用户批准并实施 [0032](../decisions/0032-settings-refinement-grouped-logs-and-smooth-probe.md)。设置模型精简为唯一延迟测试地址（`DetectionURL`，默认 gstatic 204）、可关闭的定时刷新（`RefreshMinutes=0`，经运行时 `AutoRefreshDisabled` 兼容旧表 `CHECK`）、可配置的关闭窗口行为（托盘/退出），并新增打开数据目录与查看开源许可。设置页改为居中定宽单列四卡片，左侧“日志/设置”归入“系统”分组。活动日志按操作聚合：检测、配置生成与来源刷新各占一行，支持对象名、耗时与可展开逐项明细；前端日志页改为紧凑折叠列表。检测点击改为 0ms 乐观态与纯 CSS 单环旋转，移除单节点红色禁止符。Go production tests 150 项、Go vet、前端单测 25 项、TypeScript 检查与生产构建通过；Windows 便携候选已按新二进制重打包（摘要见 [G5 验收计划](../validation/G5-PLAN.md) 1.3）。
+
+2026-12-01：用户在产品走查后批准并实施 [0033](../decisions/0033-unified-source-editor-clash-logs-and-custom-probe-targets.md)。代理来源统一为“编辑来源”入口：静态 `text` / `file` / `manual` 来源可按 `sourceId` 批量导入、仅改名、排序与删除，且保持 `Manual=false`；远程 `url` 订阅拒绝原地编辑，只允许改名称与订阅地址。检测指示器改为 16×16 SVG 双关键帧并消除卡片残留焦点框；全站删除/危险操作迁移到居中确认卡片，Drawer 仅保留长列表浏览；日志页改为 Clash Verge 风格浅色双行列表与单行过滤条（含大小写/正则开关与非法正则降级）；延迟测试支持 1..32 项自定义目标，旧 `TestURL` 无损迁移为 `custom-legacy` 目标。Go production tests 154 项、Go vet、前端单测 27 项、TypeScript 检查与生产构建通过；Windows 便携候选已重打包（摘要见 [G5 验收计划](../validation/G5-PLAN.md) 1.4），打包前需先退出正在运行的候选程序。
+
 ## 下一步
 
 按 [G5 验收计划与矩阵](../validation/G5-PLAN.md) 对固定候选逐项执行 24 项 M-AC、C-01～07 真实场景验证、干净 Windows 安装与真机走查以及真实客户端验收。外部内核接入真实对端前须先完成版本安全放行。G6 发布另行授权。

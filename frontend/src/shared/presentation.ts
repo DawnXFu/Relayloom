@@ -2,6 +2,113 @@ export function draftChanged<T>(initial: T, current: T) {
   return JSON.stringify(initial) !== JSON.stringify(current);
 }
 
+/** Human wording for the automatic subscription refresh interval. */
+export function refreshSummary(minutes: number) {
+  if (minutes <= 0) return '关闭自动刷新';
+  if (minutes % 1440 === 0) return `每 ${minutes / 1440} 天自动刷新`;
+  if (minutes % 60 === 0) return `每 ${minutes / 60} 小时自动刷新`;
+  return `每 ${minutes} 分钟自动刷新`;
+}
+
+/** Host shown in the single latency-test URL row. */
+export function detectionUrlHost(url: string | undefined) {
+  if (!url) return '默认地址';
+  try { return new URL(url).hostname || url; } catch { return url; }
+}
+
+/** Compact duration for log rows: "820 ms" or "2.1s". */
+export function formatDuration(ms?: number) {
+  if (ms == null || ms <= 0) return '';
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** HH:mm:ss for today's log rows, MM/DD HH:mm:ss for older entries. */
+export function formatLogTime(value: string, now: Date = new Date()) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, '0');
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return sameDay ? clock : `${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${clock}`;
+}
+
+/** Fields a log row can be searched by; keep in sync with the log page body. */
+export type LogSearchFields = {
+  title?: string;
+  subject?: string;
+  detail?: string;
+  code?: string;
+  category?: string;
+  level?: string;
+};
+
+export type LogMatcher = { matches: (value: string) => boolean; invalid: boolean };
+
+/**
+ * Builds a log filter term. A malformed regular expression degrades to a
+ * literal substring match and reports `invalid` so the UI can warn gently
+ * instead of crashing on every keystroke.
+ */
+export function logMatcher(term: string, options: { caseSensitive?: boolean; regex?: boolean } = {}): LogMatcher {
+  const raw = term.trim();
+  const caseSensitive = Boolean(options.caseSensitive);
+  const literal = (needle: string) => {
+    const expected = caseSensitive ? needle : needle.toLocaleLowerCase();
+    return (value: string) => (caseSensitive ? value : value.toLocaleLowerCase()).includes(expected);
+  };
+  if (!raw) return { matches: () => true, invalid: false };
+  if (!options.regex) return { matches: literal(raw), invalid: false };
+  try {
+    const pattern = new RegExp(raw, caseSensitive ? '' : 'i');
+    return { matches: (value) => { pattern.lastIndex = 0; return pattern.test(value); }, invalid: false };
+  } catch {
+    return { matches: literal(raw), invalid: true };
+  }
+}
+
+/** Matches one log entry against a compiled filter term across its key fields. */
+export function logMatches(entry: LogSearchFields, matcher: LogMatcher) {
+  const haystack = [entry.title, entry.subject, entry.detail, entry.code, entry.category, entry.level]
+    .filter(Boolean).join(' ');
+  return matcher.matches(haystack);
+}
+
+export type DetectionTargetLike = { id?: string | null; name: string; url: string };
+
+/** Built-in latency-test targets; mirrors the Go defaults used for new workspaces. */
+export function defaultDetectionTargets(): DetectionTargetLike[] {
+  return [
+    { id: 'google', name: 'Google', url: 'https://www.gstatic.com/generate_204' },
+    { id: 'cloudflare', name: 'Cloudflare', url: 'https://cp.cloudflare.com/generate_204' },
+    { id: 'apple', name: 'Apple', url: 'https://www.apple.com/library/test/success.html' },
+  ];
+}
+
+export function validDetectionTargetName(name: string) {
+  const trimmed = name.trim();
+  return trimmed.length > 0 && [...trimmed].length <= 48;
+}
+
+/**
+ * Client-side mirror of detection.ValidTCPURL: HTTPS anywhere, plain HTTP only
+ * for loopback, and no credentials, query or fragment.
+ */
+export function validDetectionTargetUrl(raw: string) {
+  const text = raw.trim();
+  if (!text || text.length > 2048) return false;
+  try {
+    const url = new URL(text);
+    if (!url.hostname || url.username || url.password || url.search || url.hash) return false;
+    if (url.protocol === 'https:') return true;
+    if (url.protocol !== 'http:') return false;
+    return url.hostname === 'localhost' || url.hostname === '[::1]' ||
+      url.hostname === '127.0.0.1' || url.hostname.endsWith('.localhost');
+  } catch {
+    return false;
+  }
+}
+
 export function leaveDecision(choice: 'save' | 'discard' | 'stay', saved: boolean) {
   return choice === 'discard' || (choice === 'save' && saved);
 }
@@ -27,10 +134,10 @@ export function detectionCounts(summary?: { allPass: number; partialPass: number
 }
 
 const diagnosticLabels: Record<string, string> = {
-  KERNEL_BUSY: '外部检测内核正忙',
-  KERNEL_NOT_CONFIGURED: '尚未配置内核',
-  KERNEL_UNAPPROVED: '内核摘要或版本未放行',
-  KERNEL_VALIDATION_FAILED: '内核校验失败',
+  KERNEL_BUSY: '当前检测任务正忙，请稍候',
+  KERNEL_NOT_CONFIGURED: '内置检测组件缺失或已损坏',
+  KERNEL_UNAPPROVED: '内置检测组件校验未通过',
+  KERNEL_VALIDATION_FAILED: '内置检测组件校验失败',
   SUBSCRIPTION_PORT_CONFLICT: '订阅端口冲突',
   GENERATION_STALE: '正在交付上次有效产物',
   BINDING_MISSING: '有出口尚未绑定',
@@ -61,8 +168,8 @@ const diagnosticLabels: Record<string, string> = {
   INPUT_LIMIT: '输入内容超过 8 MiB 上限',
   RECORD_LIMIT: '单次导入节点数超过 10,000 条上限',
   PROBE_ENDPOINT_NOT_CONFIGURED: '未配置检测端点',
-  PROBE_CONNECTION_INCOMPATIBLE: '当前检测内核不支持该节点连接参数',
-  PROBE_START_FAILED: '启动检测内核失败',
+  PROBE_CONNECTION_INCOMPATIBLE: '暂不支持检测该节点连接参数',
+  PROBE_START_FAILED: '启动连通性检测失败',
   TCP_PROBE_INDETERMINATE: 'TCP 连通性无法确认',
   TCP_PROBE_REJECTED: 'TCP 检测目标返回非 2xx 状态码',
   UDP_PROBE_INDETERMINATE: 'UDP 转发无法确认',
@@ -96,6 +203,48 @@ export function formatDiagnosticLocation(fieldPath: string | undefined, subject:
     case 'subscriptionPort': return '本机订阅端口';
     default: return fieldPath;
   }
+}
+
+export type LatencyTone = 'good' | 'fair' | 'slow' | 'bad' | 'muted';
+
+export type ProbeResultLike = {
+  tcpState?: string;
+  udpState?: string;
+  latencyMs?: number;
+  reason?: string;
+  checkedAt?: string;
+  endpointId?: string;
+  exitIp?: string;
+  geo?: string;
+};
+
+export type LatencyView = { text: string; tone: LatencyTone; short: string };
+
+/**
+ * Turns a structured probe result into the card readout. A failed or
+ * unconfirmed probe never falls back to "0 ms": latency is only meaningful
+ * when TCP actually passed.
+ */
+export function latencyDisplay(result?: ProbeResultLike, loading = false): LatencyView {
+  if (loading) return { text: '检测中', tone: 'muted', short: '检测中' };
+  if (!result || !result.tcpState || result.tcpState === 'not_tested') {
+    return { text: '未检测', tone: 'muted', short: '未检测' };
+  }
+  if (result.tcpState === 'pass') {
+    if (result.latencyMs == null) return { text: '通过', tone: 'good', short: '通过' };
+    const ms = Math.max(0, Math.round(result.latencyMs));
+    const tone: LatencyTone = ms < 200 ? 'good' : ms <= 500 ? 'fair' : 'slow';
+    return { text: `${ms} ms`, tone, short: `${ms} ms` };
+  }
+  const reason = result.reason ?? '';
+  let short = '✕ 错误';
+  if (reason.includes('TIMEOUT') || reason.includes('DEADLINE')) short = '✕ 超时';
+  else if (reason === 'PROBE_START_FAILED' || reason === 'TCP_PROBE_REJECTED') short = '✕ 失败';
+  else if (reason.startsWith('UNSUPPORTED') || reason === 'PROBE_CONNECTION_INCOMPATIBLE' || reason === 'TARGET_INCOMPATIBLE') short = '✕ 不支持';
+  else if (result.tcpState === 'indeterminate' || reason === 'TCP_PROBE_INDETERMINATE' ||
+    reason === 'UDP_PROBE_INDETERMINATE' || reason === 'DETECTION_INDETERMINATE') short = '✕ 不可达';
+  else if (result.tcpState === 'fail') short = '✕ 失败';
+  return { text: short, tone: 'bad', short };
 }
 
 export type DiagnosticEntry = { code: string; severity: string; subject: string };

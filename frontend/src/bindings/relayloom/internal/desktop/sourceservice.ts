@@ -9,6 +9,10 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function BatchImportManualDefinitions(draft: $models.BatchManualDraft): $CancellablePromise<$models.Result<$models.ManualImportResult>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.BatchImportManualDefinitions", draft);
+}
+
 export function CommitImport(confirm: $models.ImportConfirmation): $CancellablePromise<$models.Result<$models.ImportedSourceChange>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.CommitImport", confirm);
 }
@@ -33,8 +37,16 @@ export function List(page: $models.PageRequest): $CancellablePromise<$models.Res
     return $Call.ByName("relayloom/internal/desktop.SourceService.List", page);
 }
 
+export function ListEditableDefinitions(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.ManualDefinitionPage>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ListEditableDefinitions", request);
+}
+
 export function ListEntries(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.SourceEntrySummary[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.ListEntries", request);
+}
+
+export function ListManualDefinitions(): $CancellablePromise<$models.Result<$models.ManualDefinitionPage>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ListManualDefinitions");
 }
 
 export function ListNodes(request: $models.SourceRequest): $CancellablePromise<$models.Result<$models.SourceNodeSummary[] | null>> {
@@ -75,6 +87,14 @@ export function RefreshSource(request: $models.SourceRequest): $CancellablePromi
 
 export function RemoveEntry(confirmation: $models.EntryRemovalConfirmation): $CancellablePromise<$models.Result<$models.ImportedSourceChange>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.RemoveEntry", confirmation);
+}
+
+export function ReorderManualDefinitions(draft: $models.ManualReorderDraft): $CancellablePromise<$models.Result<$models.ManualImportResult>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ReorderManualDefinitions", draft);
+}
+
+export function ReplaceManualDefinitions(draft: $models.ManualReplaceDraft): $CancellablePromise<$models.Result<$models.ManualImportResult>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ReplaceManualDefinitions", draft);
 }
 
 export function Update(request: $models.SourceUpdate): $CancellablePromise<$models.Result<$models.SourceSummary>> {

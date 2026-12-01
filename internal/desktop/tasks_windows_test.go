@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"relayloom/internal/adapters/probe"
 	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/resources"
@@ -48,8 +49,8 @@ func TestDetectionAutoImportAndRefreshDelta(t *testing.T) {
 	preview := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Refresh", Kind: "url", URL: server.URL}))
 	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))
 	list := requireGenerationResult(t, tasks.List(ctx, DetectionTaskList{State: "queued"}))
-	if len(*list) != 1 || (*list)[0].Total != 2 {
-		t.Fatalf("auto import expected both definitions: %v", list)
+	if len(*list) != 1 || (*list)[0].Total != 2 || (*list)[0].Scope != "source" {
+		t.Fatalf("auto import expected both definitions with source scope: %v", list)
 	}
 	var probeMu sync.Mutex
 	var ports []uint16
@@ -189,6 +190,58 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 	}
 }
 
+func TestDetectionBatchTimeout(t *testing.T) {
+	cases := []struct {
+		configured, expected time.Duration
+		total                int
+	}{
+		{30 * time.Second, 30 * time.Second, 1},
+		{30 * time.Second, 45 * time.Second, 3},
+		{30 * time.Second, 10 * time.Minute, 100},
+		{50 * time.Millisecond, 50 * time.Millisecond, 100},
+		{time.Minute, time.Minute, 100},
+	}
+	for _, item := range cases {
+		service := &TasksService{taskTimeout: item.configured}
+		if got := service.batchTimeout(item.total); got != item.expected {
+			t.Fatalf("batchTimeout(%d) with %v = %v, want %v", item.total, item.configured, got, item.expected)
+		}
+	}
+}
+
+func TestDetectionMissingKernelPersistsEveryResult(t *testing.T) {
+	ctx := t.Context()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	tasks, sources := NewTasksService(host), NewSourceService(host)
+	defer tasks.ServiceShutdown()
+	created := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{Name: "No kernel", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021"}))
+	queue := requireGenerationResult(t, tasks.List(ctx, DetectionTaskList{State: "queued"}))
+	if len(*queue) != 1 {
+		t.Fatalf("expected one queued detection, got %d", len(*queue))
+	}
+	task := (*queue)[0]
+	tasks.runner = probe.Runner{}
+	tasks.runNext(ctx)
+	finished := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID}))
+	if finished.State != "failed" || finished.Reason != "KERNEL_NOT_CONFIGURED" || finished.Progress != finished.Total {
+		t.Fatalf("missing kernel was not recorded on the task: %+v", finished)
+	}
+	results := requireGenerationResult(t, tasks.ListDetectionResults(ctx, DetectionScope{Scope: "definition", SubjectID: created.ID}))
+	if len(*results) != finished.Total {
+		t.Fatalf("got %d stored results for %d planned probes", len(*results), finished.Total)
+	}
+	for _, result := range *results {
+		if result.Reason != "KERNEL_NOT_CONFIGURED" || result.TCPState != detection.Indeterminate {
+			t.Fatalf("probe result lost its missing-kernel outcome: %+v", result)
+		}
+	}
+}
+
 func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 	ctx := t.Context()
 	root := filepath.Join(t.TempDir(), "workspace")
@@ -299,9 +352,6 @@ func TestDetectionReservationRejectsBusyAndRunsSerially(t *testing.T) {
 		}
 	}
 	first := waitProbe()
-	if verified := host.VerifyKernel(ctx); verified.OK || verified.Error.Code != kernel.BusyCode {
-		t.Fatal("verification ran during detection")
-	}
 	mustBeBusy(tasks.RetryEligibleTask(ctx, RetryDetectionRequest{ID: task.ID, RequestID: "during-detection"}))
 	preview = requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Busy import", Kind: "text", Text: body}))
 	_ = requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))

@@ -27,21 +27,23 @@ type WorkspaceStatus struct {
 }
 
 type WorkspaceSettings struct {
-	RefreshMinutes             int                  `json:"refreshMinutes"`
-	SubscriptionPort           int                  `json:"subscriptionPort"`
-	Revision                   string               `json:"revision"`
-	SingBox                    KernelStatus         `json:"singBox"`
-	DetectionEndpoints         []detection.Endpoint `json:"detectionEndpoints"`
-	DefaultDetectionEndpointID string               `json:"defaultDetectionEndpointId"`
+	RefreshMinutes          int               `json:"refreshMinutes"`
+	SubscriptionPort        int               `json:"subscriptionPort"`
+	Revision                string            `json:"revision"`
+	DetectionURL            string            `json:"detectionUrl"`
+	DetectionTargets        []DetectionTarget `json:"detectionTargets"`
+	ActiveDetectionTargetID string            `json:"activeDetectionTargetId"`
+	CloseBehavior           string            `json:"closeBehavior"`
 }
 
 type SettingsUpdate struct {
-	RefreshMinutes             int                   `json:"refreshMinutes"`
-	SubscriptionPort           *int                  `json:"subscriptionPort,omitempty"`
-	ExpectedRevision           string                `json:"expectedRevision"`
-	SingBox                    *KernelUpdate         `json:"singBox,omitempty"`
-	DetectionEndpoints         *[]detection.Endpoint `json:"detectionEndpoints,omitempty"`
-	DefaultDetectionEndpointID *string               `json:"defaultDetectionEndpointId,omitempty"`
+	RefreshMinutes          int                `json:"refreshMinutes"`
+	SubscriptionPort        *int               `json:"subscriptionPort,omitempty"`
+	ExpectedRevision        string             `json:"expectedRevision"`
+	DetectionURL            *string            `json:"detectionUrl,omitempty"`
+	DetectionTargets        *[]DetectionTarget `json:"detectionTargets,omitempty"`
+	ActiveDetectionTargetID *string            `json:"activeDetectionTargetId,omitempty"`
+	CloseBehavior           *string            `json:"closeBehavior,omitempty"`
 }
 
 type FileAction struct {
@@ -67,7 +69,8 @@ type pendingRestore struct {
 
 type WorkspaceService struct {
 	workspace          *sqlite.Workspace
-	kernelFiles        FileHandles
+	dataDir            string
+	activity           activityBuffer
 	mu                 sync.Mutex
 	pending            *pendingRestore
 	generation         uint64
@@ -77,7 +80,13 @@ type WorkspaceService struct {
 }
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace}
+	return NewWorkspaceServiceWithDir(workspace, "")
+}
+
+// NewWorkspaceServiceWithDir records the application data directory so the
+// settings page can offer "open data folder" and read bundled licensing text.
+func NewWorkspaceServiceWithDir(workspace *sqlite.Workspace, dataDir string) *WorkspaceService {
+	return &WorkspaceService{workspace: workspace, dataDir: dataDir}
 }
 
 func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSettings] {
@@ -99,12 +108,45 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if err != nil || revision < 0 || strconv.FormatInt(revision, 10) != update.ExpectedRevision {
 		return problem[WorkspaceSettings]("INVALID_INPUT", "设置版本无效，请重新读取。")
 	}
-	if update.RefreshMinutes < 15 || update.RefreshMinutes > 1<<31-1 {
-		result := problem[WorkspaceSettings]("INVALID_INPUT", "刷新间隔必须为至少 15 分钟的整数。")
+	if update.RefreshMinutes != 0 && (update.RefreshMinutes < 15 || update.RefreshMinutes > 1<<31-1) {
+		result := problem[WorkspaceSettings]("INVALID_INPUT", "刷新间隔可设为 0（关闭）或不少于 15 分钟的整数。")
 		result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
 			Path: "refreshMinutes", Code: "OUT_OF_RANGE", Message: result.Error.Message,
 		})
 		return result
+	}
+	if update.DetectionURL != nil {
+		raw := strings.TrimSpace(*update.DetectionURL)
+		if raw != "" && !detection.ValidTCPURL(raw) {
+			result := problem[WorkspaceSettings]("INVALID_INPUT", "延迟测试地址必须是 HTTPS 链接（本机回环可使用 HTTP），且不能包含查询参数。")
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+				Path: "detectionUrl", Code: "INVALID_URL", Message: result.Error.Message,
+			})
+			return result
+		}
+	}
+	var targets []DetectionTarget
+	if update.DetectionTargets != nil {
+		message := ""
+		targets, message = normalizeDetectionTargets(*update.DetectionTargets)
+		if message != "" {
+			result := problem[WorkspaceSettings]("INVALID_INPUT", message)
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+				Path: "detectionTargets", Code: "INVALID_TARGET", Message: message,
+			})
+			return result
+		}
+	}
+	if update.CloseBehavior != nil {
+		switch *update.CloseBehavior {
+		case "", "tray", "quit":
+		default:
+			result := problem[WorkspaceSettings]("INVALID_INPUT", "关闭主窗口时的行为无效。")
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+				Path: "closeBehavior", Code: "OUT_OF_RANGE", Message: result.Error.Message,
+			})
+			return result
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,19 +170,69 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if err != nil {
 		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
 	}
-	var runtimePayload []byte
-	if update.SingBox != nil || update.DetectionEndpoints != nil || update.DefaultDetectionEndpointID != nil {
-		if !s.applyRuntimeUpdate(update, &runtime) {
-			return problem[WorkspaceSettings]("INVALID_INPUT", "请检查所选内核文件、批准摘要及检测端点。")
+	disabled := update.RefreshMinutes == 0
+	targetsChanged := update.DetectionTargets != nil || update.ActiveDetectionTargetID != nil
+	if update.DetectionTargets != nil {
+		active := ""
+		if update.ActiveDetectionTargetID != nil {
+			active = strings.TrimSpace(*update.ActiveDetectionTargetID)
 		}
+		if active == "" {
+			active = targets[0].ID
+		}
+		if !hasDetectionTarget(targets, active) {
+			result := problem[WorkspaceSettings]("INVALID_INPUT", "当前测速目标已不在列表中，请重新选择。")
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+				Path: "activeDetectionTargetId", Code: "NOT_FOUND", Message: result.Error.Message,
+			})
+			return result
+		}
+		runtime.setTargets(targets, active)
+	} else if update.ActiveDetectionTargetID != nil {
+		active := strings.TrimSpace(*update.ActiveDetectionTargetID)
+		current := runtime.targets()
+		if active == "" {
+			active = current[0].ID
+		}
+		if !hasDetectionTarget(current, active) {
+			result := problem[WorkspaceSettings]("INVALID_INPUT", "当前测速目标已不在列表中，请重新选择。")
+			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+				Path: "activeDetectionTargetId", Code: "NOT_FOUND", Message: result.Error.Message,
+			})
+			return result
+		}
+		runtime.setTargets(current, active)
+	} else if update.DetectionURL != nil {
+		runtime.setLegacyTestURL(*update.DetectionURL)
+	}
+	if update.CloseBehavior != nil {
+		runtime.CloseBehavior = *update.CloseBehavior
+		if runtime.CloseBehavior == "" {
+			runtime.CloseBehavior = defaultCloseBehavior
+		}
+	}
+	wasDisabled := runtime.AutoRefreshDisabled
+	runtime.AutoRefreshDisabled = disabled
+	var runtimePayload []byte
+	if update.DetectionURL != nil || targetsChanged || update.CloseBehavior != nil || wasDisabled != disabled {
 		runtimePayload, err = json.Marshal(runtime)
 		defer clear(runtimePayload)
 		if err != nil {
 			return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存运行配置。")
 		}
 	}
+	// The legacy workspace table enforces CHECK (refresh_minutes>=15). Turning
+	// automatic refresh off is recorded in the encrypted runtime payload while
+	// the column keeps a valid value.
+	storedRefresh := update.RefreshMinutes
+	if disabled {
+		storedRefresh = current.RefreshMinutes
+		if storedRefresh < 15 {
+			storedRefresh = sqlite.DefaultRefreshMinutes
+		}
+	}
 	nextRevision, err := s.workspace.UpdateSettings(ctx, sqlite.Settings{
-		RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: revision, Runtime: runtimePayload,
+		RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: revision, Runtime: runtimePayload,
 	})
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
 		current, _ := s.workspace.Settings(ctx)
@@ -154,7 +246,7 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		s.rebindDelivery(port, seq)
 	}
 	emitWorkspaceChange(seq)
-	return success(settingsView(sqlite.Settings{RefreshMinutes: update.RefreshMinutes, SubscriptionPort: port, Revision: nextRevision}, runtime))
+	return success(settingsView(sqlite.Settings{RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: nextRevision}, runtime))
 }
 
 func settingsConflict(revision int64) Result[WorkspaceSettings] {
@@ -186,6 +278,7 @@ func (s *WorkspaceService) Backup(ctx context.Context) Result[FileAction] {
 	if err := s.writeBackup(ctx, path); err != nil {
 		return problem[FileAction]("BACKUP_FAILED", "无法创建备份，请选择可写位置和新文件名。")
 	}
+	s.recordActivity("info", "system", "工作区备份已创建", "备份文件已写入所选位置。", "", "")
 	return success(FileAction{})
 }
 
@@ -282,6 +375,7 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	if s.rebindDelivery != nil {
 		s.rebindDelivery(restored.SubscriptionPort, seq)
 	}
+	s.recordActivity("info", "system", "工作区已恢复", "已从备份恢复工作区并重新加载设置。", "", "")
 	emitWorkspaceChange(seq)
 	return success(WorkspaceStatus{State: "ready", ChangeSeq: seq})
 }

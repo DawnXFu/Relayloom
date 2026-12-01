@@ -184,7 +184,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 			if nodeName == "" {
 				nodeName = "未命名节点"
 			}
-			if srcName := sourceNames[identity.Owner]; srcName != "" && srcName != nodeName {
+			if srcName := sourceNames[identity.Owner]; srcName != "" && srcName != nodeName && !manualSources[identity.Owner] {
 				name = srcName + " / " + nodeName
 			} else {
 				name = nodeName

@@ -261,11 +261,11 @@ func diagnosticMessage(code string) (string, string, string) {
 	case kernel.BusyCode:
 		return kernel.BusyMessage, "此次检测已跳过。", "稍后重试检测即可。"
 	case "KERNEL_NOT_CONFIGURED":
-		return "尚未配置本机内核。", "无法执行内核校验或连通性检测。", "在设置中指定并批准一个 sing-box 内核。"
+		return "内置检测组件缺失或已损坏。", "无法执行连通性检测。", "请重新解压或安装 Relayloom。"
 	case "KERNEL_UNAPPROVED":
-		return "内核版本或摘要不在批准列表内。", "当前内核无法启用。", "换用受支持的内核版本，或重新完成批准流程。"
+		return "内置检测组件校验未通过。", "当前组件无法启用。", "请重新解压或安装 Relayloom，勿替换内置组件。"
 	case "KERNEL_VALIDATION_FAILED":
-		return "内核自检未通过。", "依赖内核的生成与检测不可用。", "检查内核文件是否完整，必要时重新获取。"
+		return "内置检测组件自检未通过。", "依赖该组件的检测不可用。", "请重新解压或安装 Relayloom。"
 	case "SUBSCRIPTION_PORT_CONFLICT":
 		return "本机订阅端口已被占用。", "当前订阅不可访问。", "在设置中更换订阅端口或释放占用该端口的程序。"
 	case "DELIVERY_UNAVAILABLE":
@@ -371,7 +371,7 @@ func diagnosticMessage(code string) (string, string, string) {
 	case "PROBE_ENDPOINT_NOT_CONFIGURED":
 		return "尚未配置检测端点。", "无法执行连通性检测。", "在设置中启用默认端点或添加自定义端点。"
 	case "PROBE_START_FAILED":
-		return "无法启动探测。", "本次检测未执行。", "稍后重试或检查内核与网络状态。"
+		return "无法启动探测。", "本次检测未执行。", "稍后重试；若持续失败，请重新解压或安装 Relayloom。"
 	case "PROBE_CONNECTION_INCOMPATIBLE":
 		return "节点与探测方式不兼容。", "该节点无法完成检测。", "检查节点协议参数。"
 	case "TASK_INTERRUPTED":

@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Badge, Button, Tooltip } from 'antd';
+import type { ReactNode } from 'react';
+import { Button, Tooltip } from 'antd';
 import {
-  ApartmentOutlined, BellOutlined, CloudOutlined, DatabaseOutlined, DeploymentUnitOutlined,
-  FileSearchOutlined, MenuFoldOutlined, MenuUnfoldOutlined, ProfileOutlined, SettingOutlined, UnorderedListOutlined,
+  ApartmentOutlined, CloudOutlined, DatabaseOutlined, DeploymentUnitOutlined,
+  FileSearchOutlined, FileTextOutlined, ProfileOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
 import {
-  DefinitionChanged, DeliveryChanged, DiagnosticsChanged, SourceRefreshChanged,
+  ActivityLogged, DefinitionChanged, DeliveryChanged, DiagnosticsChanged, SourceRefreshChanged,
   TargetGenerationChanged, TaskChanged, WorkspaceChanged,
 } from './bindings/events';
 import { NodeConfigurations } from './features/configurations/NodeConfigurations';
-import { Diagnostics, TasksPanel, useDiagnostics, useTasks } from './features/diagnostics/Diagnostics';
+import { ActivityLogsPage } from './features/logs/ActivityLogsPage';
 import { GroupsPage } from './features/resources/GroupsPage';
 import { RulesPage } from './features/resources/RulesPage';
 import { RoutingPage, DNSPage } from './features/policies/PolicyEditors';
@@ -26,23 +27,40 @@ const navigation = [
   { id: 'rules', title: '规则资源', group: '资源库', icon: FileSearchOutlined, page: RulesPage },
   { id: 'routing', title: '分流策略', group: '策略库', icon: DeploymentUnitOutlined, page: RoutingPage },
   { id: 'dns', title: 'DNS 策略', group: '策略库', icon: DatabaseOutlined, page: DNSPage },
-  { id: 'settings', title: '设置', icon: SettingOutlined, page: WorkspaceSettingsPanel },
+  { id: 'logs', title: '日志', group: '系统', icon: FileTextOutlined, page: ActivityLogsPage },
+  { id: 'settings', title: '设置', group: '系统', icon: SettingOutlined, page: WorkspaceSettingsPanel },
 ] as const;
 
-export function AppShell() {
-  const wb = useWorkbench();
-  const query = useQueryClient();
-  const diagnostics = useDiagnostics();
-  const tasks = useTasks();
-  const [page, setPage] = useState(() => navigation.find((item) => item.id === localStorage.getItem('relayloom.page')) ?? navigation[0]);
-  const [collapsed, setCollapsed] = useState(() => matchMedia('(max-width: 1100px)').matches ||
-    localStorage.getItem('relayloom.sidebar') === 'collapsed');
+/** Rounded accent square with three staggered white bars; matches the Windows titlebar mark. */
+export function RelayloomLogo({ size = 26 }: { size?: number }) {
+  return <svg className="brand-logo" width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Relayloom">
+    <rect x="1" y="1" width="30" height="30" rx="8" fill="#216FAE" />
+    <rect x="7" y="8.6" width="18" height="3.3" rx="1.65" fill="#FFFFFF" />
+    <rect x="7" y="14.35" width="13" height="3.3" rx="1.65" fill="#FFFFFF" opacity="0.9" />
+    <rect x="7" y="20.1" width="15.5" height="3.3" rx="1.65" fill="#FFFFFF" opacity="0.8" />
+  </svg>;
+}
+
+/** Width-only automatic collapse; no manual lock or persisted preference. */
+function useAutoCollapsed(): boolean {
+  const [collapsed, setCollapsed] = useState(() => matchMedia('(max-width: 960px)').matches);
   useEffect(() => {
-    const media = matchMedia('(max-width: 1100px)');
-    const listener = () => setCollapsed(media.matches || localStorage.getItem('relayloom.sidebar') === 'collapsed');
+    const media = matchMedia('(max-width: 960px)');
+    const listener = () => setCollapsed(media.matches);
     media.addEventListener('change', listener);
+    setCollapsed(media.matches);
     return () => media.removeEventListener('change', listener);
   }, []);
+  return collapsed;
+}
+
+type NavItem = (typeof navigation)[number];
+
+export function AppShell(): ReactNode {
+  const wb = useWorkbench();
+  const query = useQueryClient();
+  const collapsed = useAutoCollapsed();
+  const [page, setPage] = useState<NavItem>(() => navigation.find((item) => item.id === localStorage.getItem('relayloom.page')) ?? navigation[0]);
   useEffect(() => {
     const invalidate = (...keys: string[]) => () => {
       for (const key of keys) void query.invalidateQueries({ queryKey: [key] });
@@ -55,18 +73,15 @@ export function AppShell() {
       Events.On(DeliveryChanged, invalidate('subscription', 'diagnostics')),
       Events.On(TaskChanged, invalidate('tasks', 'detection', 'diagnostics')),
       Events.On(DiagnosticsChanged, invalidate('diagnostics')),
+      Events.On(ActivityLogged, invalidate('logs')),
     ];
     return () => remove.forEach((unsubscribe) => unsubscribe());
   }, [query]);
-  const activeTasks = tasks.data?.filter((item) => item.state === 'running' || item.state === 'queued').length ?? 0;
   const Page = page.page;
   return <div className={'app-shell' + (collapsed ? ' collapsed' : '')}>
     <aside className="sidebar">
-      <div className="brand">
-        <Tooltip title={collapsed ? '展开侧栏' : '折叠侧栏'}><Button type="text" size="small"
-          aria-label={collapsed ? '展开侧栏' : '折叠侧栏'} icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
-          onClick={() => setCollapsed((value) => { localStorage.setItem('relayloom.sidebar', value ? 'expanded' : 'collapsed'); return !value; })} /></Tooltip>
-        <span className="brand-mark" aria-hidden>≡</span>
+      <div className="brand" title="Relayloom">
+        <RelayloomLogo />
         {!collapsed && <strong>Relayloom</strong>}
       </div>
       <nav aria-label="工作台导航">
@@ -93,10 +108,6 @@ export function AppShell() {
           {wb.location ? <><Button type="link" size="small" onClick={() => wb.guard(() => wb.location?.close())}>{page.title}</Button>
             <span aria-hidden>/</span><span className="truncate">{wb.location.title}</span></> : <strong>{page.title}</strong>}
         </nav>
-        <div className="top-actions">
-          <Badge count={activeTasks} size="small"><Button size="small" type="text" icon={<UnorderedListOutlined />} aria-label="检测任务" onClick={() => wb.drawer('检测任务', <TasksPanel />)}>任务</Button></Badge>
-          <Badge count={diagnostics.data?.length ?? 0} size="small"><Button size="small" type="text" icon={<BellOutlined />} aria-label="工作区诊断" onClick={() => wb.drawer('工作区诊断', <Diagnostics />)}>诊断</Button></Badge>
-        </div>
       </div>
       <main><Page /></main>
     </div>

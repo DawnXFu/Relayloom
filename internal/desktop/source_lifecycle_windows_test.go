@@ -23,9 +23,11 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	first := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Regular source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8100#first"}))
 	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: first.Token}))
-	second := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{SourceID: imported.SourceID, Kind: "text",
+	// A second source stays independent (0030). It exists to prove that
+	// deleting the referenced source does not touch unrelated sources.
+	second := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Second source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8101#second"}))
-	_ = requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: second.Token}))
+	secondImport := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: second.Token}))
 	leaf := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Leaf", Mode: "select", Members: []resources.Ref{
 		{Kind: "source", ID: imported.SourceID},
 	}}))
@@ -43,15 +45,23 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 		t.Fatal("expected initial valid artifact")
 	}
 	page := requireGenerationResult(t, sources.List(ctx, PageRequest{}))
-	if len(page.Items) != 1 || page.Items[0].ID != imported.SourceID {
-		t.Fatal("expected one source row for two entries")
+	if len(page.Items) != 2 {
+		t.Fatal("expected two independent sources")
 	}
-	current := page.Items[0]
+	var current SourceSummary
+	for _, item := range page.Items {
+		if item.ID == imported.SourceID {
+			current = item
+		}
+	}
+	if current.ID != imported.SourceID {
+		t.Fatal("imported source missing from the list")
+	}
 	request := SourceImpactRequest{ID: current.ID, ExpectedRevision: current.Revision}
 	checkImpact := func() *SourceDeleteImpact {
 		t.Helper()
 		impact := requireGenerationResult(t, sources.PreviewDelete(ctx, request))
-		if impact.EntryCount != 2 || impact.NodeCount != 2 ||
+		if impact.EntryCount != 1 || impact.NodeCount != 1 ||
 			len(impact.GroupIDs) != 2 || !slices.Contains(impact.GroupIDs, leaf.ID) || !slices.Contains(impact.GroupIDs, parent.ID) ||
 			!slices.Equal(impact.ConfigurationIDs, []string{cfg.ID}) {
 			t.Fatalf("incomplete source deletion impact: %+v", impact)
@@ -79,7 +89,7 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 		t.Fatal(err)
 	}
 	owned := graph.OwnershipCascade(current.ID)
-	if len(owned) != 7 {
+	if len(owned) != 4 {
 		t.Fatalf("unexpected ownership subtree: %v", owned)
 	}
 	request.ExpectedRevision = renamed.Revision
@@ -97,8 +107,8 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 			t.Fatalf("owned object was not tombstoned: %s", row.ID)
 		}
 	}
-	if listed := requireGenerationResult(t, sources.List(ctx, PageRequest{})); len(listed.Items) != 0 {
-		t.Fatal("deleted source remains visible")
+	if listed := requireGenerationResult(t, sources.List(ctx, PageRequest{})); len(listed.Items) != 1 || listed.Items[0].ID != secondImport.SourceID {
+		t.Fatal("deleted source remains visible or an independent source was removed")
 	}
 	if payload, err := w.ReadSourceGraph(ctx, current.ID); err != nil || len(payload) != 0 {
 		t.Fatal("deleted source graph payload remains")

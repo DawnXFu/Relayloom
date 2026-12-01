@@ -103,6 +103,11 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 	if err != nil {
 		return problem[EntryRemovalPreview]("NOT_FOUND", "找不到入口。")
 	}
+	if !manual {
+		if input, err := s.savedEntry(ctx, entryID); err == nil && input.Manual {
+			return problem[EntryRemovalPreview]("INVALID_INPUT", "自建节点请通过节点编辑操作修改。")
+		}
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problem[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")

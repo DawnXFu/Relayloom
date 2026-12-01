@@ -1,6 +1,7 @@
 # 0016 · 多入口代理来源、逻辑节点与跨格式兼容
 
 日期：2026-11-27。状态：PP-06、PP-07 核心产品需求已获用户确认；G1 未关闭，PRD v2.2/MVP 未整体冻结，不授权开发。
+> **2026-11-30 更新**：PP-06.1 的“可向已有来源追加入口”与 PP-06.2 的多入口部分已被 [0030](0030-single-entry-source-and-ui-redesign.md) 替代为来源与入口 1:1；多来源组合改由代理组承担。其余条款继续有效。阅读 PP-06 时以 0030 为准。
 前置：[0014](0014-resource-policy-config-separation.md)、[0015](0015-failure-protection-and-research-pause.md)。证据：[G1 调研综合](../research/G1-SYNTHESIS.md)。
 
 ## PP-06 已确认
