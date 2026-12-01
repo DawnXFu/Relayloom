@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Input, Select, Space } from 'antd';
+import { Alert, Button, Input, Select } from 'antd';
 import { CopyOutlined, DeleteOutlined, EditOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { ResourcesService } from '../../bindings/relayloom/internal/desktop';
@@ -14,7 +14,7 @@ import type { PaneOption } from '../../shared/SplitEditor';
 import { refKey, refKind, useGroups, useProxyChoices, useResourceNames } from '../../shared/catalog';
 import { PageHeader } from '../../shared/PageHeader';
 import { draftChanged, subjectStatus } from '../../shared/presentation';
-import { ConfirmCardModal, DataState, DetailModal, Field, ScopeTags, useAction, useWorkbench } from '../../shared/workbench';
+import { ConfirmCardModal, DataState, DetailModal, Field, ScopeTags, useAction } from '../../shared/workbench';
 import type { ConfirmCard } from '../../shared/workbench';
 import { SubjectStatusPill, useDiagnostics } from '../diagnostics/Diagnostics';
 
@@ -27,7 +27,6 @@ export function GroupsPage({ owner }: { owner?: string }) {
   const names = useResourceNames();
   const options = useProxyChoices(owner);
   const query = useQueryClient();
-  const wb = useWorkbench();
   const action = useAction();
   const [edit, setEdit] = useState<Group | 'new'>();
   const [copy, setCopy] = useState<Group>();

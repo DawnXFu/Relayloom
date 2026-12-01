@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Descriptions, List, Select, Space, Tag, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { DiagnosticsService, TasksService } from '../../bindings/relayloom/internal/desktop';
+import { DiagnosticsService } from '../../bindings/relayloom/internal/desktop';
 import type { Diagnostic } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { StatusPill } from '../../shared/CardList';
@@ -12,10 +12,6 @@ import { DataState, ScopeTags, useWorkbench } from '../../shared/workbench';
 
 export function useDiagnostics(subjectId?: string) {
   return useQuery({ queryKey: ['diagnostics', subjectId], queryFn: async () => (await read(DiagnosticsService.List({ subjectId }))) ?? [] });
-}
-
-export function useTasks() {
-  return useQuery({ queryKey: ['tasks'], queryFn: async () => (await read(TasksService.List({ limit: 75 }))) ?? [] });
 }
 
 export function Diagnostics({ subjectId }: { subjectId?: string }) {
