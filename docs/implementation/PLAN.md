@@ -1,6 +1,10 @@
 # 工程开发计划
 
-G4 已于 2026-11-29 正式闭合。I01～I18 开发基线为 `daf20be`，G5 与 G6 待各自授权。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md)
+G4 已于 2026-11-29 正式闭合。I01～I18 开发基线为 `daf20be`，G5 正在验收，G6 待授权。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md) · [G5 验收计划](../validation/G5-PLAN.md)
+
+## G5 候选代码整理
+
+- [x] 来源编辑（SRC-01～06，M-AC-01/02/12/16）。分离节点查询、URI 列表解析、快照存储和编辑操作。批量导入、替换与排序共用版本冲突处理、原子快照提交及提交后通知。`go test -mod=readonly -tags production ./internal/desktop ./cmd/relayloom` 通过。
 
 ## G4 执行台账
 
