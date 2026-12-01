@@ -36,14 +36,14 @@ func (g RuleGraph) ValidateRouting(policy RoutingPolicy, prior *RoutingPolicy) s
 		if row.Final && prior != nil && !known[row.ID].Final {
 			return "FINAL_CLASSIFICATION_REQUIRED"
 		}
-		if code := g.ValidatePolicyRuleSets(policy.ID, row.RuleSetIDs, known[row.ID].RuleSetIDs, false); code != "" {
+		if code := g.ValidatePolicyRuleSets(row.RuleSetIDs, known[row.ID].RuleSetIDs, false); code != "" {
 			return code
 		}
 	}
 	return ""
 }
 
-func (g RuleGraph) ValidatePolicyRuleSets(owner string, selected, existing []string, dns bool) string {
+func (g RuleGraph) ValidatePolicyRuleSets(selected, existing []string, dns bool) string {
 	seen := make(map[string]bool)
 	for _, id := range selected {
 		if seen[id] {
@@ -54,15 +54,12 @@ func (g RuleGraph) ValidatePolicyRuleSets(owner string, selected, existing []str
 		if !found || identity.Kind != "rule_set" || (identity.Missing && !slices.Contains(existing, id)) {
 			return "INVALID_REFERENCE"
 		}
-		if identity.Owner != "" && identity.Owner != owner {
-			return "OWNERSHIP_VIOLATION"
-		}
-		if dns && !identity.Missing && !slices.Contains(existing, id) {
+		if dns && !identity.Missing {
 			scope := g.Expand(id)
 			if scope.Limited {
 				return ExpansionLimit
 			}
-			if !scope.DNSApplicable {
+			if scope.Missing || !scope.Set.DNSApplicable() {
 				return "DNS_RULE_INAPPLICABLE"
 			}
 		}

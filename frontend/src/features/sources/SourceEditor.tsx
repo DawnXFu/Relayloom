@@ -6,6 +6,7 @@ import { SourceService } from '../../bindings/relayloom/internal/desktop';
 import type { DefinitionSummary, ManualImportIssue, ManualImportResult, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { parseManualUrisJson, reorderItems, serializeManualUrisJson } from '../../shared/editorJson';
+import { t } from '../../shared/i18nCore';
 import { SortableCardList, SplitEditorModal } from '../../shared/SplitEditor';
 import { IconAction, Pill } from '../../shared/CardList';
 import { DetailModal, Field } from '../../shared/workbench';
@@ -17,14 +18,14 @@ export function ManualEditor({ existing, sourceId, close }: {
   existing: DefinitionSummary; sourceId: string; close: () => void;
 }) {
   const client = useQueryClient();
-  return <DetailModal title="编辑节点" initial={{ name: existing.name, uri: '' }} close={close} save={async (value) => {
+  return <DetailModal title={t('src.action.editNode')} initial={{ name: existing.name, uri: '' }} close={close} save={async (value) => {
     await read(SourceService.UpdateManualDefinition({
       ...value, definitionId: existing.id, expectedRevision: existing.revision, sourceId,
     }));
     await client.invalidateQueries();
   }}>{(value, update) => <>
-    <Field label="节点名称"><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
-    <Field label="新连接链接"><Input.Password value={value.uri} placeholder="留空表示仅修改名称，保留原连接参数"
+    <Field label={t('src.field.nodeName')}><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
+    <Field label={t('src.field.newUri')}><Input.Password value={value.uri} placeholder={t('src.field.newUri.placeholder')}
       onChange={(e) => update({ ...value, uri: e.target.value })} /></Field>
   </>}</DetailModal>;
 }
@@ -38,7 +39,7 @@ export function SourceEditor({ source, close }: { source: SourceSummary; close: 
 
 function SourceAddressEditor({ source, close }: { source: SourceSummary; close: () => void }) {
   const client = useQueryClient();
-  return <DetailModal title="编辑来源" initial={{ name: source.name, url: '' }} close={close}
+  return <DetailModal title={t('src.action.editSource')} initial={{ name: source.name, url: '' }} close={close}
     save={async ({ name, url }) => {
       // Renaming bumps the workspace revision, so the address update reuses it.
       let revision = source.entryRevision ?? '';
@@ -53,12 +54,12 @@ function SourceAddressEditor({ source, close }: { source: SourceSummary; close: 
       }
       await client.invalidateQueries();
     }}>{(value, update) => <>
-      <Field label="来源名称"><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
-      <Field label="订阅地址">
-        <Input.Password value={value.url} placeholder="留空表示不修改现有地址"
+      <Field label={t('src.field.sourceName')}><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
+      <Field label={t('src.field.subscriptionUrl')}>
+        <Input.Password value={value.url} placeholder={t('src.field.subscriptionUrl.placeholder')}
           onChange={(e) => update({ ...value, url: e.target.value })} />
       </Field>
-      <span className="muted">更换地址后，来源会在下一次刷新时拉取新内容。</span>
+      <span className="muted">{t('src.editor.addressHint')}</span>
     </>}</DetailModal>;
 }
 
@@ -151,13 +152,13 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
   }
 
   return <><SplitEditorModal<{ uris: string[] }>
-    title={'编辑来源 · ' + source.name}
+    title={t('src.editor.title', { name: source.name })}
     dirty={name.trim() !== source.name}
     error={error ?? list.error}
     onClose={close}
-    headerBar={<Field label="来源名称"><Input value={name} onChange={(event) => setName(event.target.value)} /></Field>}
+    headerBar={<Field label={t('src.field.sourceName')}><Input value={name} onChange={(event) => setName(event.target.value)} /></Field>}
     onSave={async (override) => {
-      if (!name.trim()) throw new Error('请填写来源名称。');
+      if (!name.trim()) throw new Error(t('src.editor.nameRequired'));
       let current = revision;
       if (override) {
         const result = await read(SourceService.ReplaceManualDefinitions({
@@ -165,7 +166,10 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
         }));
         if ((result.issues ?? []).length) {
           setIssues(result.issues ?? []);
-          throw new Error('部分节点链接未能通过解析：' + (result.issues ?? []).map((issue) => `第 ${issue.line} 行 ${issue.message}`).join('；'));
+          const detail = (result.issues ?? [])
+            .map((issue) => t('src.editor.lineMessage', { line: issue.line, message: issue.message }))
+            .join(t('src.editor.issueSeparator'));
+          throw new Error(t('src.editor.parseFailed', { issues: detail }));
         }
         apply(result);
         current = result.revision;
@@ -177,26 +181,26 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
       return true;
     }}
     left={<div className="rule-form">
-      <p className="muted">粘贴 anytls / hysteria2 / vless 等节点链接，每行一条；也支持整段 Base64 编码的订阅内容。</p>
+      <p className="muted">{t('src.editor.pasteHint')}</p>
       <Input.TextArea rows={8} value={text} spellCheck={false}
-        placeholder="多条 URI 请使用换行分隔（支持 Base64 编码）"
+        placeholder={t('src.editor.pastePlaceholder')}
         style={{ minHeight: 160 }} onChange={(event) => setText(event.target.value)} />
-      <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('prepend')}>↑ 添加前置代理节点</Button>
-      <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('append')}>↓ 添加后置代理节点</Button>
-      <p className="muted">新增节点会立即保存；右侧可拖拽排序，顺序决定订阅中的节点顺序。</p>
+      <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('prepend')}>{t('src.editor.prepend')}</Button>
+      <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('append')}>{t('src.editor.append')}</Button>
+      <p className="muted">{t('src.editor.orderHint')}</p>
     </div>}
     right={<>
-      <div className="section-toolbar"><strong>已保存节点</strong><span className="muted">{items.length} 个</span></div>
-      {issues.length > 0 && <Alert type="warning" showIcon title="部分行未能导入"
-        description={<ul>{issues.map((issue, index) => <li key={issue.line + '-' + issue.code + '-' + index}>第 {issue.line} 行：{issue.message}</li>)}</ul>}
+      <div className="section-toolbar"><strong>{t('src.editor.savedNodes')}</strong><span className="muted">{t('src.editor.savedCount', { count: items.length })}</span></div>
+      {issues.length > 0 && <Alert type="warning" showIcon title={t('src.import.partialTitle')}
+        description={<ul>{issues.map((issue, index) => <li key={issue.line + '-' + issue.code + '-' + index}>{t('src.import.lineIssue', { line: issue.line, message: issue.message })}</li>)}</ul>}
         closable onClose={() => setIssues([])} />}
       <SortableCardList items={items} keyOf={(item) => item.id}
         filterText={(item) => item.name + ' ' + item.protocol}
-        searchPlaceholder="过滤节点" emptyText="还没有节点，从左侧粘贴节点链接。"
+        searchPlaceholder={t('src.list.filterPlaceholder')} emptyText={t('src.list.empty')}
         highlightKeys={highlight}
         onReorder={(from, to) => void reorder(from, to)}
         onDelete={(item) => void previewDelete(item)}
-        extraActions={(item) => <IconAction title="编辑节点" icon={<EditOutlined />} onClick={() => setEditing(item)} />}
+        extraActions={(item) => <IconAction title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => setEditing(item)} />}
         renderCard={(item) => <>
           <div className="sortable-card-line"><span className="sortable-card-title">{item.name}</span></div>
           <div className="sortable-card-pills">
@@ -214,8 +218,8 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
         // Keep pasted URIs when toggling back to visual; JSON save still replaces atomically.
         if (value.uris.length) setText(value.uris.join('\n'));
       },
-      hint: '结构：{ "uris": ["anytls://..."] } 或纯 JSON 数组；保存会用此列表整体替换现有节点。',
-      notice: <Alert type="warning" showIcon title="已保存节点的凭证在读取时会被遮蔽，JSON 中只显示占位符；替换时请粘贴完整的节点链接列表。" />,
+      hint: t('src.editor.jsonHint'),
+      notice: <Alert type="warning" showIcon title={t('src.editor.jsonNotice')} />,
     }}
   />
   <ConfirmCardModal card={confirm} close={() => setConfirm(undefined)} />

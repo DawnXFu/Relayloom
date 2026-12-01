@@ -56,7 +56,7 @@ func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configurati
 	defer s.workspace.mu.Unlock()
 	items, err := s.workspace.workspace.Configurations(ctx)
 	if err != nil {
-		return problem[[]resources.Configuration]("CONFIG_READ_FAILED", "无法读取配置。")
+		return problemKey[[]resources.Configuration]("CONFIG_READ_FAILED", "err.configurations.configReadFailed", nil)
 	}
 	if items == nil {
 		items = []resources.Configuration{}
@@ -69,7 +69,7 @@ func (s *ConfigService) getConfiguration(ctx context.Context, request GroupReque
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ID)
 	if err != nil || config == nil {
-		return problem[resources.Configuration]("NOT_FOUND", "找不到配置。")
+		return problemKey[resources.Configuration]("NOT_FOUND", "err.configurations.notFound", nil)
 	}
 	return success(*config)
 }
@@ -89,15 +89,15 @@ func (s *ConfigService) GetEffectiveScope(ctx context.Context, request GroupRequ
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ID)
 	if err != nil || config == nil {
-		return problem[resources.Scope]("NOT_FOUND", "找不到配置。")
+		return problemKey[resources.Scope]("NOT_FOUND", "err.configurations.notFound2", nil)
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Scope]("RESOURCE_READ_FAILED", "无法读取配置范围。")
+		return problemKey[resources.Scope]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil)
 	}
 	scope := graph.ConfigurationScope(*config)
 	if scope.Limited {
-		return problem[resources.Scope](resources.ExpansionLimit, "代理资源展开超出工作量上限。")
+		return problemKey[resources.Scope](resources.ExpansionLimit, "err.configurations.expansionLimit", nil)
 	}
 	return success(scope)
 }
@@ -105,7 +105,7 @@ func (s *ConfigService) GetEffectiveScope(ctx context.Context, request GroupRequ
 func (s *ConfigService) ListBindingCandidates(ctx context.Context, request GroupRequest) Result[[]resources.Ref] {
 	scope := s.GetEffectiveScope(ctx, request)
 	if !scope.OK {
-		return problem[[]resources.Ref](scope.Error.Code, "无法读取可用出口。")
+		return problemKey[[]resources.Ref](scope.Error.Code, "err.configurations.resourceReadFailed2", nil)
 	}
 	return success(bindingCandidates(*scope.Data))
 }
@@ -120,19 +120,19 @@ func (s *ConfigService) PreviewBindingCandidates(ctx context.Context, request Sc
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ConfigID)
 	if err != nil || config == nil {
-		return problem[[]resources.Ref]("NOT_FOUND", "找不到配置。")
+		return problemKey[[]resources.Ref]("NOT_FOUND", "err.configurations.notFound3", nil)
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[[]resources.Ref]("RESOURCE_READ_FAILED", "无法读取可用出口。")
+		return problemKey[[]resources.Ref]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed2", nil)
 	}
 	if code := graph.ValidateScope(config.ID, request.Scope, config.Scope); code != "" {
-		return problem[[]resources.Ref](code, "请检查草稿中的范围引用。")
+		return problemKey[[]resources.Ref](code, "err.configurations.code", nil)
 	}
 	config.Scope = request.Scope
 	scope := graph.ConfigurationScope(*config)
 	if scope.Limited {
-		return problem[[]resources.Ref](resources.ExpansionLimit, "代理资源展开超出工作量上限。")
+		return problemKey[[]resources.Ref](resources.ExpansionLimit, "err.configurations.expansionLimit", nil)
 	}
 	return success(bindingCandidates(scope))
 }
@@ -152,7 +152,7 @@ func bindingCandidates(scope resources.Scope) []resources.Ref {
 
 func (s *ConfigService) Create(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {
 	if draft.Definition.ID != "" || draft.ExpectedRevision != "" {
-		return problem[resources.Configuration]("INVALID_INPUT", "新配置无需提供标识或版本。")
+		return problemKey[resources.Configuration]("INVALID_INPUT", "err.configurations.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -164,18 +164,18 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	defer s.workspace.mu.Unlock()
 	old, err := s.configuration(ctx, request.ID)
 	if err != nil || old == nil {
-		return problem[resources.Configuration]("NOT_FOUND", "找不到配置。")
+		return problemKey[resources.Configuration]("NOT_FOUND", "err.configurations.notFound4", nil)
 	}
 	if old.Revision != request.ExpectedRevision {
-		return problem[resources.Configuration]("REVISION_CONFLICT", "配置已更新。")
+		return problemKey[resources.Configuration]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Configuration]("RESOURCE_READ_FAILED", "无法读取配置资源。")
+		return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed3", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[resources.Configuration]("INTERNAL_ERROR", "无法分配配置标识。")
+		return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError", nil)
 	}
 	copy := *old
 	copy.ID, copy.Name = id.String(), request.Name
@@ -187,7 +187,7 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 		}
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.Configuration]("INTERNAL_ERROR", "无法分配代理组标识。")
+			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError2", nil)
 		}
 		group.ID, group.Owner = id.String(), copy.ID
 		ids[key] = group.ID
@@ -196,7 +196,7 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	for i := range copy.Targets {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.Configuration]("INTERNAL_ERROR", "无法分配目标标识。")
+			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError3", nil)
 		}
 		ids[copy.Targets[i].ID] = id.String()
 		copy.Targets[i].ID = id.String()
@@ -233,14 +233,14 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	}
 	// Copy the existing draft, including references that already need repair.
 	if code := graph.ValidateConfiguration(copy, &copy); code != "" {
-		return problem[resources.Configuration](code, "无法复制配置。")
+		return problemKey[resources.Configuration](code, "err.configurations.code2", nil)
 	}
 	return s.persist(ctx, copy, nil, groups)
 }
 
 func (s *ConfigService) Update(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {
 	if !validUUID(draft.Definition.ID) {
-		return problem[resources.Configuration]("INVALID_INPUT", "配置标识无效。")
+		return problemKey[resources.Configuration]("INVALID_INPUT", "err.configurations.invalidInput2", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -252,14 +252,14 @@ func (s *ConfigService) PreviewImpact(ctx context.Context, draft ConfigDraft) Re
 	defer s.workspace.mu.Unlock()
 	old, err := s.configuration(ctx, draft.Definition.ID)
 	if err != nil || old == nil {
-		return problem[ConfigImpact]("NOT_FOUND", "找不到配置。")
+		return problemKey[ConfigImpact]("NOT_FOUND", "err.configurations.notFound5", nil)
 	}
 	if old.Revision != draft.ExpectedRevision {
-		return problem[ConfigImpact]("REVISION_CONFLICT", "配置已更新。")
+		return problemKey[ConfigImpact]("REVISION_CONFLICT", "err.configurations.revisionConflict2", nil)
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[ConfigImpact]("RESOURCE_READ_FAILED", "无法计算配置影响。")
+		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed4", nil)
 	}
 	impact := configImpact(graph, *old, draft.Definition)
 	return s.prepare(ctx, draft, impact, false)
@@ -270,14 +270,14 @@ func (s *ConfigService) PreviewDelete(ctx context.Context, request RuleImpactReq
 	defer s.workspace.mu.Unlock()
 	old, err := s.configuration(ctx, request.ID)
 	if err != nil || old == nil {
-		return problem[ConfigImpact]("NOT_FOUND", "找不到配置。")
+		return problemKey[ConfigImpact]("NOT_FOUND", "err.configurations.notFound6", nil)
 	}
 	if old.Revision != request.ExpectedRevision {
-		return problem[ConfigImpact]("REVISION_CONFLICT", "配置已更新。")
+		return problemKey[ConfigImpact]("REVISION_CONFLICT", "err.configurations.revisionConflict3", nil)
 	}
 	deletion, err := s.workspace.deletionImpact(ctx, old.ID)
 	if err != nil {
-		return problem[ConfigImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed5", nil)
 	}
 	impact := ConfigImpact{Dependents: dependencyIDs(deletion.Dependents), RemovedTargets: []string{}, MissingBindings: []string{}}
 	for _, item := range deletion.Owned {
@@ -291,11 +291,11 @@ func (s *ConfigService) PreviewDelete(ctx context.Context, request RuleImpactReq
 func (s *ConfigService) prepare(ctx context.Context, draft ConfigDraft, impact ConfigImpact, remove bool) Result[ConfigImpact] {
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[ConfigImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[ConfigImpact]("WORKSPACE_UNAVAILABLE", "err.configurations.workspaceUnavailable", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[ConfigImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
+		return problemKey[ConfigImpact]("INTERNAL_ERROR", "err.configurations.internalError4", nil)
 	}
 	impact.Token = id.String()
 	s.pending = &pendingConfig{draft: draft, token: impact.Token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute), delete: remove}
@@ -307,7 +307,7 @@ func (s *ConfigService) ConfirmImpact(ctx context.Context, request GroupConfirma
 	defer s.workspace.mu.Unlock()
 	pending := s.confirm(ctx, request.Token, false)
 	if pending == nil {
-		return problem[resources.Configuration]("STALE_CONFIRMATION", "请重新预览影响。")
+		return problemKey[resources.Configuration]("STALE_CONFIRMATION", "err.configurations.staleConfirmation", nil)
 	}
 	return s.save(ctx, pending.draft, true)
 }
@@ -317,12 +317,12 @@ func (s *ConfigService) Delete(ctx context.Context, request GroupConfirmation) R
 	defer s.workspace.mu.Unlock()
 	pending := s.confirm(ctx, request.Token, true)
 	if pending == nil {
-		return problem[string]("STALE_CONFIRMATION", "请重新预览影响。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.configurations.staleConfirmation2", nil)
 	}
 	id := pending.draft.Definition.ID
 	seq, err := s.workspace.workspace.DeleteConfiguration(ctx, id, pending.seq)
 	if err != nil {
-		return problem[string]("CONFIG_SAVE_FAILED", "无法删除配置。")
+		return problemKey[string]("CONFIG_SAVE_FAILED", "err.configurations.configSaveFailed", nil)
 	}
 	emitResourceDefinition("configuration", id, seq)
 	return success(seq)
@@ -347,30 +347,30 @@ func (s *ConfigService) save(ctx context.Context, draft ConfigDraft, confirmed b
 	if config.ID == "" {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.Configuration]("INTERNAL_ERROR", "无法分配配置标识。")
+			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError5", nil)
 		}
 		config.ID = id.String()
 	} else {
 		var err error
 		old, err = s.configuration(ctx, config.ID)
 		if err != nil || old == nil {
-			return problem[resources.Configuration]("NOT_FOUND", "找不到配置。")
+			return problemKey[resources.Configuration]("NOT_FOUND", "err.configurations.notFound7", nil)
 		}
 		if old.Revision != draft.ExpectedRevision {
-			return problem[resources.Configuration]("REVISION_CONFLICT", "配置已更新。")
+			return problemKey[resources.Configuration]("REVISION_CONFLICT", "err.configurations.revisionConflict4", nil)
 		}
 	}
 	for index := range config.Targets {
 		target := &config.Targets[index]
 		if target.ID != "" {
 			if old == nil || !slices.Contains(old.Targets, *target) {
-				return problem[resources.Configuration]("INVALID_TARGET", "目标标识或格式无效。")
+				return problemKey[resources.Configuration]("INVALID_TARGET", "err.configurations.invalidTarget", nil)
 			}
 			continue
 		}
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.Configuration]("INTERNAL_ERROR", "无法分配目标标识。")
+			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError6", nil)
 		}
 		target.ID = id.String()
 	}
@@ -383,16 +383,16 @@ func (s *ConfigService) save(ctx context.Context, draft ConfigDraft, confirmed b
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Configuration]("RESOURCE_READ_FAILED", "无法读取配置范围。")
+		return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed6", nil)
 	}
 	if old != nil && !confirmed {
 		impact := configImpact(graph, *old, config)
 		if len(impact.RemovedTargets) != 0 || len(impact.MissingBindings) != 0 {
-			return problem[resources.Configuration]("CONFIRMATION_REQUIRED", "请先预览并确认配置影响。")
+			return problemKey[resources.Configuration]("CONFIRMATION_REQUIRED", "err.configurations.confirmationRequired", nil)
 		}
 	}
 	if code := graph.ValidateConfiguration(config, old); code != "" {
-		return problem[resources.Configuration](code, "请检查配置范围、策略和出口绑定。")
+		return problemKey[resources.Configuration](code, "err.configurations.code3", nil)
 	}
 	return s.persist(ctx, config, old, nil)
 }
@@ -400,7 +400,7 @@ func (s *ConfigService) save(ctx context.Context, draft ConfigDraft, confirmed b
 func (s *ConfigService) persist(ctx context.Context, config resources.Configuration, old *resources.Configuration, groups []resources.Group) Result[resources.Configuration] {
 	saved, err := s.workspace.workspace.SaveConfiguration(ctx, config, old, groups)
 	if err != nil {
-		return problem[resources.Configuration]("CONFIG_SAVE_FAILED", "无法保存配置。")
+		return problemKey[resources.Configuration]("CONFIG_SAVE_FAILED", "err.configurations.configSaveFailed2", nil)
 	}
 	emitResourceDefinition("configuration", saved.ID, saved.Revision)
 	return success(saved)

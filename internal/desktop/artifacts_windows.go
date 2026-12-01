@@ -12,6 +12,7 @@ import (
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 type ArtifactStatus struct {
@@ -28,12 +29,12 @@ func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequ
 	defer s.workspace.mu.Unlock()
 	state, err := s.workspace.workspace.GenerationState(ctx, request.ID)
 	if err != nil {
-		return problem[ArtifactStatus]("ARTIFACT_READ_FAILED", "无法读取生成状态。")
+		return problemKey[ArtifactStatus]("ARTIFACT_READ_FAILED", "err.artifacts.artifactReadFailed", nil)
 	}
 	defer clear(state.Artifact)
 	plan, err := s.workspace.workspace.ReadGenerationPlan(ctx, request.ID)
 	if err != nil {
-		return problem[ArtifactStatus]("ARTIFACT_READ_FAILED", "无法读取目标调度状态。")
+		return problemKey[ArtifactStatus]("ARTIFACT_READ_FAILED", "err.artifacts.artifactReadFailed2", nil)
 	}
 	status := ArtifactStatus{State: "missing", Digest: state.Digest, LastSuccess: state.LastSuccess, Diagnostics: state.Diagnostics}
 	status.DesiredEpoch, status.AppliedEpoch = strconv.FormatInt(plan.DesiredEpoch, 10), strconv.FormatInt(plan.AppliedEpoch, 10)
@@ -208,9 +209,18 @@ func targetFormatLabel(format string) string {
 	case "singbox":
 		return "sing-box JSON"
 	case "uri_base64":
-		return "节点订阅"
+		return locales.T("delivery.formatNodes", nil)
 	}
 	return format
+}
+
+// targetFormatLabelKey carries the dictionary key for the labels that
+// translate; product names such as "Mihomo YAML" stay as they are.
+func targetFormatLabelKey(format string) string {
+	if format == "uri_base64" {
+		return "delivery.formatNodes"
+	}
+	return ""
 }
 
 func (s *ConfigService) generate(ctx context.Context, job generationJob) {
@@ -252,25 +262,35 @@ func (s *ConfigService) generate(ctx context.Context, job generationJob) {
 		return
 	}
 	code := ""
-	item := ActivityLogDetail{Label: targetFormatLabel(target.Format)}
+	item := ActivityLogDetail{Label: targetFormatLabel(target.Format), LabelKey: targetFormatLabelKey(target.Format)}
+	valueKey := "activity.generation.updated"
 	if len(issues) == 0 && len(data) > 0 {
-		item.Value, item.Status = "已更新", "ok"
+		item.Status = "ok"
 	} else {
 		item.Status = "warn"
 		if state.Digest != "" {
-			item.Value = "保留旧产物"
+			valueKey = "activity.generation.kept"
 		} else {
-			item.Value = "暂无可用产物"
+			valueKey = "activity.generation.none"
 		}
 		if len(issues) > 0 {
 			code = issues[0].Code
-			item.Value += "：" + activityDetail(code)
 		}
 	}
+	if code != "" {
+		item.ValueKey = "activity.generation.withReason"
+		item.Params = map[string]string{"status": locales.T(valueKey, nil), "reason": activityDetail(code)}
+		item.Value = locales.T(item.ValueKey, item.Params)
+	} else {
+		item.ValueKey, item.Value = valueKey, locales.T(valueKey, nil)
+	}
 	s.workspace.upsertActivity(ActivityLogEntry{
-		GroupKey: "generation:" + job.configID + ":" + strconv.FormatInt(job.plan.ObservedSeq, 10),
-		Time:     time.Now().UTC().Format(time.RFC3339Nano),
-		Category: "generation", Title: "配置生成", Code: code,
+		GroupKey:  "generation:" + job.configID + ":" + strconv.FormatInt(job.plan.ObservedSeq, 10),
+		Time:      time.Now().UTC().Format(time.RFC3339Nano),
+		Category:  "generation",
+		Title:     locales.T("activity.generation.title", nil),
+		TitleKey:  "activity.generation.title",
+		Code:      code,
 		SubjectID: job.configID, Subject: job.configName,
 		Items: []ActivityLogDetail{item},
 	})

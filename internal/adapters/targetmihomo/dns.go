@@ -62,7 +62,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 		host := provider.Address.Hostname()
 		mayUseDirect := out.Any(provider.Outbound, func(ref resources.Ref, _ source.Connection) bool { return ref == targetconfig.Direct })
 		if mayUseDirect && !targetconfig.IPLiteral(host) && usesRemoteDNSMatch(host, s.DNSMatches) {
-			report("REMOTE_RULE_BOOTSTRAP_CYCLE", provider.Node.ID, "rules")
+			report("REMOTE_RULE_BOOTSTRAP_CYCLE", provider.Set.ID, "rules")
 		}
 	}
 	return resolvers
@@ -77,14 +77,16 @@ func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, provi
 	add := func(k, value string) {
 		policy.Content = append(policy.Content, textNode(k), textNode(value))
 	}
-	addMatcher := func(tag, endpoint string) {
-		key := "rule-set:" + tag
+	addPolicyKey := func(key, endpoint string) {
 		if !seenPatterns[key] {
 			add(key, endpoint)
 			seenPatterns[key] = true
 			clear(exact)
 			clear(suffix)
 		}
+	}
+	addMatcher := func(tag, endpoint string) {
+		addPolicyKey("rule-set:"+tag, endpoint)
 	}
 	keyword := 0
 	for _, match := range matches {
@@ -133,6 +135,13 @@ func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, provi
 				addMatcher(tag, endpoint)
 			}
 		}
+		for _, node := range match.Geo {
+			if node.Geo == nil || node.Geo.Kind != "geosite" {
+				report("TARGET_DNS_INCOMPATIBLE", node.ID, "dnsPolicyId")
+				continue
+			}
+			addPolicyKey("geosite:"+node.Geo.Code, endpoint)
+		}
 	}
 	return &policy
 }
@@ -172,7 +181,7 @@ func usesRemoteDNSMatch(host string, matches []generation.DNSMatch) bool {
 				}
 			}
 		}
-		if len(match.Remote) > 0 {
+		if len(match.Remote) > 0 || len(match.Geo) > 0 {
 			return true
 		}
 	}

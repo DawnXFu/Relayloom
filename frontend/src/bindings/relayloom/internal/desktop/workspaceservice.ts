@@ -50,6 +50,14 @@ export function ListLogs(query: $models.ActivityLogQuery): $CancellablePromise<$
 }
 
 /**
+ * ListTombstoneLabels exposes deletion labels so the interface can describe a
+ * missing reference by its original name instead of a raw identifier.
+ */
+export function ListTombstoneLabels(): $CancellablePromise<$models.Result<$models.TombstoneLabelList>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.ListTombstoneLabels");
+}
+
+/**
  * OpenDataDir reveals the application data directory in Explorer.
  */
 export function OpenDataDir(): $CancellablePromise<$models.Result<boolean>> {

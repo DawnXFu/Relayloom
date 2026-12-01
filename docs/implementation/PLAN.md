@@ -7,6 +7,7 @@ G4 已于 2026-11-29 正式闭合。I01～I18 开发基线为 `daf20be`，G5 正
 - [x] 来源编辑（SRC-01～06，M-AC-01/02/12/16）。分离节点查询、URI 列表解析、快照存储和编辑操作。批量导入、替换与排序共用版本冲突处理、原子快照提交及提交后通知。`go test -mod=readonly -tags production ./internal/desktop ./cmd/relayloom` 通过。
 - [x] 检测执行（DET-01～04，M-AC-18/19）。将任务队列、执行、结果查询和活动日志各自归位。检测内核按批暂存，每项仅报告一次，批次级故障保留为任务原因。`go test -mod=readonly -tags production ./internal/adapters/probe ./internal/desktop ./cmd/relayloom` 通过。
 - [x] 桌面前端（SRC-01/03、RS-01～06、POL-01/02、DNS-01/02、DET-01，M-AC-01/04/05/18/21/23）。拆分来源、规则和策略页面的编辑器。节点删除共用影响预览，分流与 DNS 共用可引用规则集的筛选，来源检测的待处理状态与任务请求集中管理。前端 27 项单测、TypeScript 未使用项检查与生产构建通过。全量 Go 生产回归 154 项，Go vet 通过。
+- [x] 单层规则集、纯规则包及 Windows 单实例（RS-01～06、M-04/M-05、M-AC-04/05/21/23/24）。完成三包校验、同名导入、启动唤醒及中英文界面回归。Go 生产测试 199 项、前端单测 47 项和便携打包通过。 [0037 验证](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md#6-实施与验证2026-12-01)
 
 ## G4 执行台账
 

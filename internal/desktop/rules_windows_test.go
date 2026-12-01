@@ -19,39 +19,31 @@ func TestRuleLibraryPreservesRemoteDefinitionAndMissingReferences(t *testing.T) 
 	host := NewWorkspaceService(workspace)
 	service, policies, configs := NewResourcesService(host), NewPoliciesService(host), NewConfigService(host)
 	remote := resources.RemoteRule{URL: "https://rules.example/domains.list", Format: "mihomo_text", MatchKind: "domain"}
-	node := service.SaveRuleNode(ctx, RuleNodeDraft{Name: "Original", SourceKind: "remote", Remote: &remote})
-	if !node.OK {
-		t.Fatalf("save remote: %+v", node.Error)
+	set := service.SaveRuleSet(ctx, RuleSetDraft{Name: "Original", SourceKind: "remote", Remote: &remote})
+	if !set.OK {
+		t.Fatalf("save remote: %+v", set.Error)
 	}
-	clone := service.CopyRuleNode(ctx, RuleCopyRequest{ID: node.Data.ID, Name: "Independent", ExpectedRevision: node.Data.Revision})
-	if !clone.OK || clone.Data.ID == node.Data.ID {
+	clone := service.CopyRuleSet(ctx, RuleCopyRequest{ID: set.Data.ID, Name: "Independent", ExpectedRevision: set.Data.Revision})
+	if !clone.OK || clone.Data.ID == set.Data.ID {
 		t.Fatalf("copy remote: %+v", clone.Error)
 	}
-	ref := resources.Ref{Kind: "rule_node", ID: node.Data.ID}
-	set := service.SaveRuleSet(ctx, RuleSetDraft{Name: "Shared", Members: []resources.Ref{ref}})
-	if !set.OK {
-		t.Fatalf("save set: %+v", set.Error)
-	}
-	outer := requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{Name: "Nested shared set",
-		Members: []resources.Ref{{Kind: "rule_set", ID: set.Data.ID}},
-	}))
 	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Routing", Classifications: []resources.Classification{
-		{Name: "Conditional", RuleSetIDs: []string{outer.ID}}, {Name: "Final", Final: true},
+		{Name: "Conditional", RuleSetIDs: []string{set.Data.ID}}, {Name: "Final", Final: true},
 	}}))
 	dns := requireGenerationResult(t, policies.CreateDNS(ctx, DNSDraft{Policy: resources.DNSPolicy{
 		Name: "DNS", DefaultResolverID: "resolver",
 		Requirements: []resources.DNSRequirement{{ID: "direct", Name: "Direct"}},
 		Resolvers:    []resources.DNSResolver{{ID: "resolver", Name: "DNS resolver", Protocol: "udp", Address: "127.0.0.1:53", RequirementID: "direct"}},
-		Matches:      []resources.DNSMatch{{RuleSetID: outer.ID, ResolverID: "resolver"}},
+		Matches:      []resources.DNSMatch{{RuleSetID: set.Data.ID, ResolverID: "resolver"}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Config", RoutingPolicyID: routing.ID, DNSPolicyID: dns.ID,
 	}}))
-	impact := service.PreviewDeleteRule(ctx, RuleImpactRequest{ID: node.Data.ID, ExpectedRevision: node.Data.Revision})
+	impact := service.PreviewDeleteRule(ctx, RuleImpactRequest{ID: set.Data.ID, ExpectedRevision: set.Data.Revision})
 	if !impact.OK {
 		t.Fatal(impact.Error)
 	}
-	want := []string{set.Data.ID, outer.ID, routing.ID, dns.ID, cfg.ID}
+	want := []string{routing.ID, dns.ID, cfg.ID}
 	slices.Sort(want)
 	if !slices.Equal(impact.Data.Dependents, want) {
 		t.Fatalf("incomplete cross-layer reverse references: got %v, want %v", impact.Data.Dependents, want)
@@ -60,123 +52,109 @@ func TestRuleLibraryPreservesRemoteDefinitionAndMissingReferences(t *testing.T) 
 		t.Fatalf("remove: %+v", removed.Error)
 	}
 	graph, err := workspace.RuleGraph(ctx)
-	if err != nil || graph.Nodes[clone.Data.ID].Remote == nil || *graph.Nodes[clone.Data.ID].Remote != remote {
+	if err != nil || graph.Sets[clone.Data.ID].Remote == nil || *graph.Sets[clone.Data.ID].Remote != remote {
 		t.Fatal("copy lost client-managed remote definition")
 	}
-	if missing := graph.Expand(set.Data.ID).Missing; len(missing) != 1 || missing[0] != ref {
+	if !graph.Expand(set.Data.ID).Missing {
 		t.Fatal("incoming rule reference disappeared")
 	}
 	diagnostics := requireGenerationResult(t, NewDiagnosticsService(host, configs).List(ctx, DiagnosticQuery{}))
-	for _, id := range []string{set.Data.ID, outer.ID, routing.ID, dns.ID, cfg.ID} {
+	for _, id := range []string{routing.ID, dns.ID, cfg.ID} {
 		if !slices.ContainsFunc(*diagnostics, func(d Diagnostic) bool { return d.Subject == id && d.Code == "MISSING_REFERENCE" }) {
 			t.Fatalf("surviving dependent %s has no explicit missing-reference diagnostic", id)
 		}
 	}
 }
 
-func TestAuditedPresetRuleNodeSavesAndRejectsUnaudited(t *testing.T) {
+func TestBatchDeleteRulesRequiresPreviewAndKeepsDependentsMissing(t *testing.T) {
 	ctx := t.Context()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer workspace.Close()
-	service := NewResourcesService(NewWorkspaceService(workspace))
-	saved := requireGenerationResult(t, service.SaveRuleNode(ctx, RuleNodeDraft{
-		Name:       "LAN",
-		SourceKind: "preset",
-		Atoms: []resources.RuleAtom{
-			{Kind: "suffix", Value: "local"},
-			{Kind: "suffix", Value: "localhost"},
-			{Kind: "cidr", Value: "10.0.0.0/8"},
-			{Kind: "cidr", Value: "100.64.0.0/10"},
-			{Kind: "cidr", Value: "127.0.0.0/8"},
-			{Kind: "cidr", Value: "169.254.0.0/16"},
-			{Kind: "cidr", Value: "172.16.0.0/12"},
-			{Kind: "cidr", Value: "192.168.0.0/16"},
-			{Kind: "cidr", Value: "::1/128"},
-			{Kind: "cidr", Value: "fc00::/7"},
-			{Kind: "cidr", Value: "fe80::/10"},
-		},
+	host := NewWorkspaceService(workspace)
+	service, policies, configs := NewResourcesService(host), NewPoliciesService(host), NewConfigService(host)
+	set := requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{
+		Name: "Batch set", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "batch.example"}},
 	}))
-	loaded := requireGenerationResult(t, service.GetRuleNode(ctx, RuleImpactRequest{ID: saved.ID, ExpectedRevision: saved.Revision}))
-	if len(loaded.Atoms) != 11 {
-		t.Fatalf("expected 11 preset atoms, got %d", len(loaded.Atoms))
+	untouched := requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{
+		Name: "Untouched set", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "keep.example"}},
+	}))
+	second := requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{
+		Name: "Second set", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "second.example"}},
+	}))
+	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Batch policy", Classifications: []resources.Classification{
+		{Name: "Conditional", RuleSetIDs: []string{set.ID, second.ID}}, {Name: "Final", Final: true},
+	}}))
+	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
+		Name: "Batch config", RoutingPolicyID: routing.ID,
+	}}))
+
+	staleRevision := service.PreviewBatchDeleteRules(ctx, []RuleImpactRequest{{ID: set.ID, ExpectedRevision: "no-such-revision"}})
+	if staleRevision.OK || staleRevision.Error.Code != "REVISION_CONFLICT" {
+		t.Fatalf("expected revision conflict, got %+v", staleRevision)
 	}
-	rejected := service.SaveRuleNode(ctx, RuleNodeDraft{
-		Name:       "Unaudited",
-		SourceKind: "preset",
-		Atoms:      []resources.RuleAtom{{Kind: "domain", Value: "unaudited.example"}},
+	preview := service.PreviewBatchDeleteRules(ctx, []RuleImpactRequest{
+		{ID: set.ID, ExpectedRevision: set.Revision},
+		{ID: second.ID, ExpectedRevision: second.Revision},
+		{ID: second.ID, ExpectedRevision: second.Revision},
 	})
-	if rejected.OK || rejected.Error.Code != "PRESET_LICENSE_REQUIRED" {
-		t.Fatalf("expected PRESET_LICENSE_REQUIRED for unaudited preset, got %+v", rejected)
+	if !preview.OK || preview.Data.Token == "" {
+		t.Fatalf("preview: %+v", preview.Error)
 	}
-}
-
-func TestPresetRuleNodeConvertsInPlaceAndSeedingIsIdempotent(t *testing.T) {
-	ctx := t.Context()
-	dir := filepath.Join(t.TempDir(), "workspace")
-	workspace, err := sqlite.OpenWorkspace(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
+	for _, id := range []string{set.ID, second.ID} {
+		if slices.Contains(preview.Data.Dependents, id) {
+			t.Fatal("selected resource appeared in its own dependents list")
+		}
 	}
-	defer workspace.Close()
-	service := NewResourcesService(NewWorkspaceService(workspace))
-	pack := resources.BuiltinPresetPacks()[0]
-	node := requireGenerationResult(t, service.SaveRuleNode(ctx, RuleNodeDraft{Name: pack.Name, SourceKind: "preset", Atoms: pack.Atoms}))
-	set := requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{Name: pack.Name, Members: []resources.Ref{{Kind: "rule_node", ID: node.ID}}}))
+	for _, id := range []string{routing.ID, cfg.ID} {
+		if !slices.Contains(preview.Data.Dependents, id) {
+			t.Fatalf("dependents omitted %s: %v", id, preview.Data.Dependents)
+		}
+	}
 
-	edited := append(slices.Clone(pack.Atoms), resources.RuleAtom{Kind: "domain", Value: "edited.example"})
-	updated := requireGenerationResult(t, service.SaveRuleNode(ctx, RuleNodeDraft{
-		ID: node.ID, ExpectedRevision: node.Revision, Name: node.Name, SourceKind: "preset", Atoms: edited,
+	requireGenerationResult(t, service.SaveRuleSet(ctx, RuleSetDraft{
+		Name: "Concurrent edit", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "later.example"}},
 	}))
-	if updated.ID != node.ID || updated.SourceKind != "manual" {
-		t.Fatalf("edited preset did not convert in place: %+v", updated)
+	if confirmed := service.BatchDeleteRules(ctx, GroupConfirmation{Token: preview.Data.Token}); confirmed.OK || confirmed.Error.Code != "STALE_CONFIRMATION" {
+		t.Fatalf("stale preview was accepted: %+v", confirmed)
 	}
+
+	preview = service.PreviewBatchDeleteRules(ctx, []RuleImpactRequest{
+		{ID: set.ID, ExpectedRevision: set.Revision},
+		{ID: second.ID, ExpectedRevision: second.Revision},
+	})
+	if !preview.OK {
+		t.Fatalf("re-preview: %+v", preview.Error)
+	}
+	if confirmed := service.BatchDeleteRules(ctx, GroupConfirmation{Token: preview.Data.Token}); !confirmed.OK {
+		t.Fatalf("confirm: %+v", confirmed.Error)
+	}
+	if again := service.BatchDeleteRules(ctx, GroupConfirmation{Token: preview.Data.Token}); again.OK {
+		t.Fatal("confirmation token was reusable")
+	}
+
 	graph, err := workspace.RuleGraph(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if graph.Nodes[node.ID].License != "" || len(graph.Sets[set.ID].Members) != 1 || graph.Sets[set.ID].Members[0].ID != node.ID {
-		t.Fatal("conversion dropped license or broke the existing rule set reference")
+	if !graph.Identities[set.ID].Missing || !graph.Identities[second.ID].Missing {
+		t.Fatal("selected rules were not deleted")
 	}
-	restored := requireGenerationResult(t, service.SaveRuleNode(ctx, RuleNodeDraft{
-		ID: node.ID, ExpectedRevision: updated.Revision, Name: node.Name, SourceKind: "preset", Atoms: pack.Atoms,
-	}))
-	if restored.SourceKind != "preset" {
-		t.Fatalf("restored node is not preset: %+v", restored)
+	if graph.Identities[untouched.ID].Missing {
+		t.Fatal("unselected rule was deleted")
 	}
-
-	if err := SeedDefaultPresetsIfNeeded(ctx, service, dir); err != nil {
-		t.Fatal(err)
+	if _, exists := graph.Sets[set.ID]; exists {
+		t.Fatal("deleted set payload survived")
 	}
-	library := requireGenerationResult(t, service.ListRules(ctx))
-	if len(library.Nodes) != len(resources.BuiltinPresetPacks()) || len(library.Sets) != len(resources.BuiltinPresetPacks()) {
-		t.Fatalf("unexpected seeded library: %d nodes, %d sets", len(library.Nodes), len(library.Sets))
+	if graph.Identities[routing.ID].Missing {
+		t.Fatal("deleting rules cascaded into a dependent policy")
 	}
-	if err := SeedDefaultPresetsIfNeeded(ctx, service, dir); err != nil {
-		t.Fatal(err)
-	}
-	if again := requireGenerationResult(t, service.ListRules(ctx)); len(again.Nodes) != len(library.Nodes) {
-		t.Fatalf("seeding was not idempotent: %d nodes", len(again.Nodes))
-	}
-	graph, err = workspace.RuleGraph(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings, err := workspace.Settings(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workspace.DeleteRule(ctx, node.ID, settings.Revision); err != nil {
-		t.Fatal(err)
-	}
-	if err := SeedDefaultPresetsIfNeeded(ctx, service, dir); err != nil {
-		t.Fatal(err)
-	}
-	if graph, err = workspace.RuleGraph(ctx); err != nil {
-		t.Fatal(err)
-	} else if _, exists := graph.Nodes[node.ID]; exists {
-		t.Fatal("seeding resurrected a deleted preset")
+	diagnostics := requireGenerationResult(t, NewDiagnosticsService(host, configs).List(ctx, DiagnosticQuery{}))
+	for _, id := range []string{routing.ID, cfg.ID} {
+		if !slices.ContainsFunc(*diagnostics, func(d Diagnostic) bool { return d.Subject == id && d.Code == "MISSING_REFERENCE" }) {
+			t.Fatalf("dependent %s has no explicit missing-reference diagnostic", id)
+		}
 	}
 }

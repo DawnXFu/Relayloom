@@ -8,7 +8,7 @@ import (
 	"relayloom/internal/infrastructure/sqlite"
 )
 
-func TestRoutingPreservesFinalIdentityAndCopiesOwnedSets(t *testing.T) {
+func TestRoutingPreservesFinalIdentityAndSharesRuleSets(t *testing.T) {
 	ctx := t.Context()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
@@ -22,13 +22,13 @@ func TestRoutingPreservesFinalIdentityAndCopiesOwnedSets(t *testing.T) {
 		t.Fatalf("create: %+v", created.Error)
 	}
 	old := created.Data
-	private := rules.SaveRuleSet(ctx, RuleSetDraft{Owner: old.ID, Name: "Private"})
-	if !private.OK {
-		t.Fatalf("save private rule set: %+v", private.Error)
+	shared := rules.SaveRuleSet(ctx, RuleSetDraft{Name: "Shared", SourceKind: "manual"})
+	if !shared.OK {
+		t.Fatalf("save shared rule set: %+v", shared.Error)
 	}
 	updated := policies.UpdateRouting(ctx, RoutingDraft{
 		ID: old.ID, Name: old.Name, ExpectedRevision: old.Revision,
-		Classifications: []resources.Classification{{Name: "Conditional", RuleSetIDs: []string{private.Data.ID}}, {ID: old.Classifications[0].ID, Name: "Renamed", Final: true}},
+		Classifications: []resources.Classification{{Name: "Conditional", RuleSetIDs: []string{shared.Data.ID}}, {ID: old.Classifications[0].ID, Name: "Renamed", Final: true}},
 	})
 	if !updated.OK || updated.Data.Classifications[1].ID != old.Classifications[0].ID {
 		t.Fatal("final identity changed")
@@ -40,17 +40,21 @@ func TestRoutingPreservesFinalIdentityAndCopiesOwnedSets(t *testing.T) {
 	if !copy.OK {
 		t.Fatalf("copy: %+v", copy.Error)
 	}
-	newRef := copy.Data.Classifications[0].RuleSetIDs[0]
-	graph, err := workspace.RuleGraph(ctx)
-	if err != nil || newRef == private.Data.ID || graph.Sets[newRef].Owner != copy.Data.ID {
-		t.Fatal("owned rule set did not follow copy")
+	if newRef := copy.Data.Classifications[0].RuleSetIDs[0]; newRef != shared.Data.ID {
+		t.Fatal("copy cloned a shared rule set instead of referencing it")
 	}
 	impact := policies.PreviewDeleteRouting(ctx, RuleImpactRequest{ID: old.ID, ExpectedRevision: updated.Data.Revision})
 	if !impact.OK || !policies.DeleteRouting(ctx, GroupConfirmation{Token: impact.Data.Token}).OK {
 		t.Fatal("delete policy failed")
 	}
-	graph, err = workspace.RuleGraph(ctx)
-	if err != nil || !graph.Identities[private.Data.ID].Missing || graph.Identities[newRef].Missing {
-		t.Fatal("policy deletion did not follow ownership")
+	graph, err := workspace.RuleGraph(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if graph.Identities[shared.Data.ID].Missing {
+		t.Fatal("deleting a policy removed a reusable rule set")
+	}
+	if _, exists := graph.Sets[shared.Data.ID]; !exists {
+		t.Fatal("shared rule set payload disappeared with the policy")
 	}
 }

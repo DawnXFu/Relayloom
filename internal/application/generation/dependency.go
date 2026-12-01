@@ -37,10 +37,12 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		full.Groups[i].Name, full.Groups[i].Revision, full.Groups[i].Owner = "", "", ""
 	}
 	for i := range full.Routes {
-		full.Routes[i].Remote = hashRemoteRules(full.Routes[i].Remote)
+		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote)
+		full.Routes[i].Geo = hashRuleSets(full.Routes[i].Geo)
 	}
 	for i := range full.DNSMatches {
-		full.DNSMatches[i].Remote = hashRemoteRules(full.DNSMatches[i].Remote)
+		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote)
+		full.DNSMatches[i].Geo = hashRuleSets(full.DNSMatches[i].Geo)
 	}
 	for i := range full.Resolvers {
 		full.Resolvers[i].Name = ""
@@ -59,7 +61,7 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 	return hex.EncodeToString(digest[:]), nil
 }
 
-func hashRemoteRules(nodes []resources.RuleNode) []resources.RuleNode {
+func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
 		nodes[i].Name, nodes[i].Revision = "", ""

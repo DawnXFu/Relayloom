@@ -129,7 +129,7 @@ func (s *SourceService) sourceGraph(ctx context.Context, sourceID, replacing str
 
 func (s *SourceService) RefreshEntry(ctx context.Context, request EntryRequest) Result[EntryRefresh] {
 	if !validUUID(request.EntryID) {
-		return problem[EntryRefresh]("INVALID_INPUT", "入口标识无效。")
+		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput", nil)
 	}
 	result := s.refreshEntry(ctx, request.EntryID)
 	if result.Error != nil {
@@ -147,19 +147,21 @@ func (s *SourceService) logRefreshFailure(ctx context.Context, entryID, code str
 		sourceID = entry.SourceID
 		subject = s.sourceDisplayName(ctx, sourceID)
 	}
-	s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "warning", Category: "source",
-		Title: "来源刷新失败", Detail: activityDetail(code), Code: code, SubjectID: sourceID, Subject: subject})
+	failed := activityEntry("warning", "source", "activity.source.refreshFailed", "", nil)
+	failed.Detail, failed.Code = activityDetail(code), code
+	failed.SubjectID, failed.Subject = sourceID, subject
+	s.workspace.upsertActivity(failed)
 }
 
 func (s *SourceService) RefreshSource(ctx context.Context, request SourceRequest) Result[SourceRefresh] {
 	if !validUUID(request.SourceID) {
-		return problem[SourceRefresh]("INVALID_INPUT", "来源标识无效。")
+		return problemKey[SourceRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput2", nil)
 	}
 	s.workspace.mu.Lock()
 	list, err := s.workspace.workspace.SourceEntries(ctx, request.SourceID, true)
 	s.workspace.mu.Unlock()
 	if err != nil {
-		return problem[SourceRefresh]("SOURCE_READ_FAILED", "无法读取来源入口。")
+		return problemKey[SourceRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed", nil)
 	}
 	result := SourceRefresh{Entries: make([]EntryRefresh, 0, len(list))}
 	for _, entry := range list {
@@ -220,7 +222,7 @@ func (s *SourceService) refreshEntry(ctx context.Context, entryID string) Result
 	}
 	s.refreshMu.Unlock()
 	if busy {
-		return problem[EntryRefresh]("SOURCE_BUSY", "此入口正在刷新。")
+		return problemKey[EntryRefresh]("SOURCE_BUSY", "err.sourcerefresh.sourceBusy", nil)
 	}
 	defer func() {
 		s.refreshMu.Lock()
@@ -231,23 +233,23 @@ func (s *SourceService) refreshEntry(ctx context.Context, entryID string) Result
 	case s.refreshSlots <- struct{}{}:
 		defer func() { <-s.refreshSlots }()
 	case <-ctx.Done():
-		return problem[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "已取消刷新。")
+		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
 	}
 	snapshot, err := s.loadRefresh(ctx, entryID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return problem[EntryRefresh]("NOT_FOUND", "找不到入口。")
+		return problemKey[EntryRefresh]("NOT_FOUND", "err.sourcerefresh.notFound", nil)
 	}
 	if err != nil {
-		return problem[EntryRefresh]("SOURCE_READ_FAILED", "无法读取入口。")
+		return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed2", nil)
 	}
 	if snapshot.input.Profile == nil || snapshot.entry.Kind != "url" {
-		return problem[EntryRefresh]("INVALID_INPUT", "此入口为静态输入。")
+		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput3", nil)
 	}
 	defer clear(snapshot.key)
 	active := snapshot.input
 	fetched := s.fetcher.Fetch(ctx, snapshot.key, *active.Profile, active.Validators)
 	if ctx.Err() != nil {
-		return problem[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "已取消刷新。")
+		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled2", nil)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	active.Refresh = RefreshState{State: "unchanged", LastAttempt: now, LastSuccess: now}
@@ -280,7 +282,7 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	current, err := s.workspace.workspace.ReadSourceInput(ctx, entry.ID)
 	defer clear(current)
 	if err != nil || initial.generation != s.workspace.generation || sha256.Sum256(current) != initial.digest {
-		return problem[EntryRefresh]("REVISION_CONFLICT", "刷新期间入口已更新，请重试。")
+		return problemKey[EntryRefresh]("REVISION_CONFLICT", "err.sourcerefresh.revisionConflict", nil)
 	}
 	var graph []byte
 	var state source.IdentityState
@@ -288,16 +290,16 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	if active.Refresh.State != "failed" && !bytes.Equal(active.Input.Raw, initial.input.Input.Raw) {
 		prior, err = s.readGraph(ctx, entry.SourceID)
 		if err != nil {
-			return problem[EntryRefresh]("SOURCE_READ_FAILED", "无法读取已有来源关联。")
+			return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed3", nil)
 		}
 		payload, err := json.Marshal(active)
 		if err != nil {
-			return problem[EntryRefresh]("INTERNAL_ERROR", "无法保存刷新结果。")
+			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError", nil)
 		}
 		reconciled, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, payload)
 		clear(payload)
 		if err != nil {
-			return problem[EntryRefresh]("INTERNAL_ERROR", "无法更新来源关联。")
+			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError2", nil)
 		}
 		graph, state = reconciled, result.State
 		active.Refresh.Added, active.Refresh.Removed = result.Added, result.Removed
@@ -305,14 +307,14 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	}
 	payload, err := json.Marshal(active)
 	if err != nil {
-		return problem[EntryRefresh]("INTERNAL_ERROR", "无法保存刷新结果。")
+		return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError3", nil)
 	}
 	defer clear(payload)
 	seq, err := s.workspace.workspace.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
 		SourceID: entry.SourceID, EntryID: entry.ID, Payload: payload, Graph: graph, Identity: state,
 	})
 	if err != nil {
-		return problem[EntryRefresh]("SOURCE_SAVE_FAILED", "无法保存刷新结果。")
+		return problemKey[EntryRefresh]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
 	}
 	if graph != nil && s.workspace.autoDetection != nil {
 		s.workspace.autoDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
@@ -321,17 +323,21 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	subject := s.sourceDisplayName(ctx, entry.SourceID)
 	switch active.Refresh.State {
 	case "failed":
-		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "warning", Category: "source",
-			Title: "来源刷新失败", Detail: activityDetail(active.Refresh.Code), Code: active.Refresh.Code,
-			SubjectID: entry.SourceID, Subject: subject})
+		failed := activityEntry("warning", "source", "activity.source.refreshFailed", "", nil)
+		failed.Detail, failed.Code = activityDetail(active.Refresh.Code), active.Refresh.Code
+		failed.SubjectID, failed.Subject = entry.SourceID, subject
+		s.workspace.upsertActivity(failed)
 	case "updated":
-		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
-			Title: "来源已更新", Detail: "新增 " + strconv.Itoa(active.Refresh.Added) + " · 移除 " + strconv.Itoa(active.Refresh.Removed) +
-				" · 更新 " + strconv.Itoa(active.Refresh.Changed),
-			SubjectID: entry.SourceID, Subject: subject})
+		updated := activityEntry("info", "source", "activity.source.updated", "activity.source.updatedDetail", map[string]string{
+			"added": strconv.Itoa(active.Refresh.Added), "removed": strconv.Itoa(active.Refresh.Removed),
+			"changed": strconv.Itoa(active.Refresh.Changed),
+		})
+		updated.SubjectID, updated.Subject = entry.SourceID, subject
+		s.workspace.upsertActivity(updated)
 	default:
-		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
-			Title: "来源无变化", Detail: "订阅内容与上次一致", SubjectID: entry.SourceID, Subject: subject})
+		unchanged := activityEntry("info", "source", "activity.source.unchanged", "activity.source.unchangedDetail", nil)
+		unchanged.SubjectID, unchanged.Subject = entry.SourceID, subject
+		s.workspace.upsertActivity(unchanged)
 	}
 	if app := application.Get(); app != nil {
 		app.Event.Emit("source.refresh.changed", ChangeEvent{

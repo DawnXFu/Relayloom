@@ -6,7 +6,6 @@ import (
 )
 
 const BusyCode = "KERNEL_BUSY"
-const BusyMessage = "外部检测内核正忙，当前不接受其他内核任务，请稍后再试。"
 
 // DetectionGate is shared by all desktop entry points in this process.
 var DetectionGate Gate

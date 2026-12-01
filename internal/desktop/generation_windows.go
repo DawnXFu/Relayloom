@@ -19,7 +19,7 @@ func (s *ConfigService) preflightTarget(ctx context.Context, request GroupReques
 	defer s.workspace.mu.Unlock()
 	configs, err := s.workspace.workspace.Configurations(ctx)
 	if err != nil {
-		return problem[TargetPreflight]("CONFIG_READ_FAILED", "无法读取配置。")
+		return problemKey[TargetPreflight]("CONFIG_READ_FAILED", "err.generation.configReadFailed", nil)
 	}
 	for _, config := range configs {
 		index := slices.IndexFunc(config.Targets, func(target resources.Target) bool { return target.ID == request.ID })
@@ -30,7 +30,7 @@ func (s *ConfigService) preflightTarget(ctx context.Context, request GroupReques
 		snapshot, content, issues, err := s.compileTarget(ctx, config, target, nil)
 		clear(content)
 		if err != nil {
-			return problem[TargetPreflight]("SOURCE_READ_FAILED", "无法读取目标依赖。")
+			return problemKey[TargetPreflight]("SOURCE_READ_FAILED", "err.generation.sourceReadFailed", nil)
 		}
 		result := TargetPreflight{Diagnostics: issues, Selections: []TargetSelection{}}
 		for _, choice := range snapshot.Nodes {
@@ -38,7 +38,7 @@ func (s *ConfigService) preflightTarget(ctx context.Context, request GroupReques
 		}
 		return success(result)
 	}
-	return problem[TargetPreflight]("NOT_FOUND", "找不到目标。")
+	return problemKey[TargetPreflight]("NOT_FOUND", "err.generation.notFound", nil)
 }
 
 type TargetPreflight struct {
@@ -179,6 +179,11 @@ func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Conf
 		}
 	}
 	full, policyIssues := generation.ResolvePolicies(config, snapshot, groups.ConfigurationScope(config), groups, rules, routing, dns)
+	runtime, err := loadRuntimeSettings(ctx, workspace)
+	if err != nil {
+		return full, nil, err
+	}
+	full.Geo = runtime.geoSettings()
 	return full, append(issues, policyIssues...), nil
 }
 

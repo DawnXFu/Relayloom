@@ -4,35 +4,39 @@ import { PoliciesService } from '../../bindings/relayloom/internal/desktop';
 import type { Classification } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
 import { useRuleLibrary } from '../../shared/catalog';
-import { ensurePresetRuleSets, routingTemplates } from '../../shared/presets';
+import { t } from '../../shared/i18nCore';
+import { routingTemplateGroups, routingTemplates, templateRuleSetIds } from '../../shared/presets';
+import { dnsRuleSetApplicable } from '../../shared/rulePack';
 import { DetailModal, Field } from '../../shared/workbench';
 
 export function RoutingTemplateModal({ close }: { close: () => void }) {
   const client = useQueryClient();
   const library = useRuleLibrary();
-  const initial = { templateId: routingTemplates[0].id, name: routingTemplates[0].name };
-  return <DetailModal title="从预置模板创建分流策略" okText="创建策略" initial={initial} close={close} save={async (value) => {
-    const template = routingTemplates.find((item) => item.id === value.templateId) ?? routingTemplates[0];
-    const { setIds } = await ensurePresetRuleSets(library.data);
+  const templates = routingTemplates();
+  const initial = { templateId: templates[0].id, name: templates[0].name };
+  return <DetailModal title={t('policyTpl.routing.title')} okText={t('policyTpl.create')} initial={initial} close={close} save={async (value) => {
+    const all = routingTemplates();
+    const template = all.find((item) => item.id === value.templateId) ?? all[0];
     const classifications: Classification[] = template.classifications.map((row) => ({
       id: '',
       name: row.name,
       isFinal: row.isFinal,
-      ruleSetIds: row.packIds.map((id) => setIds.get(id)!).filter(Boolean),
+      ruleSetIds: templateRuleSetIds(row.ruleSetKeys, library.data ?? []),
     }));
     await read(PoliciesService.CreateRouting({ name: value.name, classifications }));
     await client.invalidateQueries();
   }}>{(value, set) => {
-    const selected = routingTemplates.find((item) => item.id === value.templateId) ?? routingTemplates[0];
+    const all = routingTemplates();
+    const selected = all.find((item) => item.id === value.templateId) ?? all[0];
     return <>
-      <Alert showIcon type="info" title="自动导入缺失的内置规则集，并生成独立的分流策略；创建后可在配置工作台为各分类绑定出口。" />
-      <Field label="预置模板"><Select value={value.templateId} options={routingTemplates.map((item) => ({ value: item.id, label: item.name }))}
+      <Alert showIcon type="info" title={t('policyTpl.routing.notice')} />
+      <Field label={t('policyTpl.field.template')}><Select value={value.templateId} options={routingTemplateGroups()}
         onChange={(templateId) => {
-          const next = routingTemplates.find((item) => item.id === templateId);
+          const next = all.find((item) => item.id === templateId);
           set({ templateId, name: next?.name ?? value.name });
         }} /></Field>
       <p className="muted">{selected.description}</p>
-      <Field label="策略名称"><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
+      <Field label={t('policyTpl.field.name')}><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
     </>;
   }}</DetailModal>;
 }
@@ -40,31 +44,56 @@ export function RoutingTemplateModal({ close }: { close: () => void }) {
 export function DNSTemplateModal({ close }: { close: () => void }) {
   const client = useQueryClient();
   const library = useRuleLibrary();
-  return <DetailModal title="从预置模板创建 DNS 策略" okText="创建策略" initial="标准国内外分流 DNS" close={close} save={async (name) => {
-    const { setIds } = await ensurePresetRuleSets(library.data);
-    const overseasSet = setIds.get('overseas_dev');
-    const aiSet = setIds.get('ai_services');
-    const matches = [overseasSet, aiSet].filter((id): id is string => Boolean(id)).map((ruleSetId) => ({ ruleSetId, resolverId: 'res-overseas' }));
+  const initial = { mode: 'cloudflare', name: t('policyTpl.dns.name.cloudflare'), ruleSets: [] as string[] };
+  return <DetailModal title={t('policyTpl.dns.title')} okText={t('policyTpl.create')} initial={initial} close={close} save={async (value) => {
+    const standard = {
+      requirements: [
+        { id: 'req-direct', name: t('policyTpl.dns.requirement.direct') },
+        { id: 'req-proxy', name: t('policyTpl.dns.requirement.proxy') },
+      ],
+      resolvers: [
+        { id: 'res-cn', name: t('policyTpl.dns.resolver.ali'), protocol: 'udp', address: '223.5.5.5:53', requirementId: 'req-direct' },
+        { id: 'res-overseas', name: t('policyTpl.dns.resolver.cloudflare'), protocol: 'https', address: '1.1.1.1/dns-query', requirementId: 'req-proxy' },
+      ],
+      defaultResolverId: 'res-cn',
+      matches: [] as { ruleSetId: string; resolverId: string }[],
+    };
+    const policy = value.mode === 'cloudflare' ? {
+      requirements: [{ id: 'req-default', name: t('policyTpl.dns.requirement.default') }],
+      resolvers: [{ id: 'res-cloudflare', name: t('policyTpl.dns.resolver.cloudflare'), protocol: 'https', address: '1.1.1.1/dns-query', requirementId: 'req-default' }],
+      defaultResolverId: 'res-cloudflare',
+      matches: [],
+    } : {
+      ...standard,
+      matches: value.ruleSets.map((ruleSetId) => ({ ruleSetId, resolverId: 'res-overseas' })),
+    };
     await read(PoliciesService.CreateDNS({
-      policy: {
-        id: '',
-        revision: '',
-        name,
-        requirements: [
-          { id: 'req-direct', name: '国内直连' },
-          { id: 'req-proxy', name: '代理出口' },
-        ],
-        resolvers: [
-          { id: 'res-cn', name: '阿里 DNS (UDP)', protocol: 'udp', address: '223.5.5.5:53', requirementId: 'req-direct' },
-          { id: 'res-overseas', name: 'Cloudflare DoH', protocol: 'https', address: '1.1.1.1/dns-query', requirementId: 'req-proxy' },
-        ],
-        defaultResolverId: 'res-cn',
-        matches,
-      },
+      policy: { id: '', revision: '', name: value.name, ...policy },
     }));
     await client.invalidateQueries();
-  }}>{(name, set) => <>
-    <Alert showIcon type="info" title="海外与 AI 服务域名使用 Cloudflare DoH（1.1.1.1/dns-query，建议绑定代理出口），其余默认与节点引导使用阿里 DNS（223.5.5.5:53，建议绑定 DIRECT），兼容 sing-box 与 Mihomo 且无引导循环。" />
-    <Field label="策略名称"><Input value={name} onChange={(e) => set(e.target.value)} /></Field>
-  </>}</DetailModal>;
+  }}>{(value, set) => {
+    const ruleSets = (library.data ?? []).filter(dnsRuleSetApplicable).map((set) => ({ value: set.id, label: set.name }));
+    return <>
+      <Alert showIcon type="info" title={t('policyTpl.dns.notice')} />
+      <Field label={t('policyTpl.field.template')}>
+        <Select value={value.mode} options={[
+          { label: t('preset.group.global'), options: [{ value: 'cloudflare', label: t('policyTpl.dns.mode.cloudflare') }] },
+          { label: t('preset.group.cn'), options: [{ value: 'split', label: t('policyTpl.dns.mode.split') }] },
+        ]} onChange={(mode) => set({
+          ...value, mode,
+          name: mode === 'cloudflare' ? t('policyTpl.dns.name.cloudflare') : t('policyTpl.dns.name.split'),
+          ruleSets: mode === 'cloudflare' ? [] : value.ruleSets,
+        })} />
+      </Field>
+      {value.mode === 'split' && <Field label={t('policyTpl.dns.field.ruleSets')}>
+        <Select mode="multiple" showSearch optionFilterProp="label" value={value.ruleSets}
+          placeholder={ruleSets.length ? t('policyTpl.dns.pickRuleSets') : t('policyTpl.dns.noRuleSets')}
+          options={ruleSets} onChange={(ruleSets) => set({ ...value, ruleSets })} />
+      </Field>}
+      <Field label={t('policyTpl.field.name')}><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
+      <p className="muted">{value.mode === 'cloudflare'
+        ? t('policyTpl.dns.hint.cloudflare')
+        : t('policyTpl.dns.hint.split')}</p>
+    </>;
+  }}</DetailModal>;
 }

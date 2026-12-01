@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"relayloom/locales"
 )
 
 const licenseReadLimit = 256 << 10
@@ -32,26 +34,23 @@ func (s *WorkspaceService) CloseToTray(ctx context.Context) bool {
 func (s *WorkspaceService) OpenDataDir(_ context.Context) Result[bool] {
 	dir := strings.TrimSpace(s.dataDir)
 	if dir == "" {
-		return problem[bool]("WORKSPACE_UNAVAILABLE", "数据目录不可用。")
+		return problemKey[bool]("WORKSPACE_UNAVAILABLE", "err.workspacetools.workspaceUnavailable", nil)
 	}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return problem[bool]("WORKSPACE_UNAVAILABLE", "数据目录不可用。")
+		return problemKey[bool]("WORKSPACE_UNAVAILABLE", "err.workspacetools.workspaceUnavailable2", nil)
 	}
 	if err := openDataDirectory(dir); err != nil {
-		return problem[bool]("OPEN_FAILED", "无法打开数据目录。")
+		return problemKey[bool]("OPEN_FAILED", "err.workspacetools.openFailed", nil)
 	}
 	return success(true)
 }
 
-const fallbackLicenseSummary = `Relayloom 基于开源软件构建。
-
-随包组件：
-- Wails（MIT License）
-- Ant Design（MIT License）
-- sing-box（GPL-3.0-or-later）
-
-完整许可文本随发行包附带于 THIRD_PARTY_LICENSES.md。`
+// fallbackLicenseSummary is the built-in notice used in development, where the
+// packaged THIRD_PARTY_LICENSES.md is absent.
+func fallbackLicenseSummary() string {
+	return locales.T("license.fallback", nil)
+}
 
 // GetLicenseSummary returns the bundled third-party license text for the
 // settings dialog. Reads are capped and fall back to a short built-in notice in
@@ -71,7 +70,7 @@ func (s *WorkspaceService) GetLicenseSummary(_ context.Context) Result[string] {
 			return success(text)
 		}
 	}
-	return success(fallbackLicenseSummary)
+	return success(fallbackLicenseSummary())
 }
 
 func readLicenseFile(path string) (string, bool) {

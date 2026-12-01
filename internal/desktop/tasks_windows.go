@@ -15,6 +15,7 @@ import (
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/kernel"
+	"relayloom/locales"
 )
 
 type DetectionScope struct {
@@ -117,9 +118,12 @@ func (s *TasksService) recoverInterrupted(ctx context.Context) error {
 				return err
 			}
 			scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
+			params := map[string]string{"reason": activityDetail("TASK_INTERRUPTED")}
 			s.workspace.upsertActivity(ActivityLogEntry{
 				GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-				Title: detectionActivityTitle(scope), Detail: "已中断：" + activityDetail("TASK_INTERRUPTED"), Code: "TASK_INTERRUPTED",
+				Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+				DetailKey: "activity.detection.interrupted", Params: params,
+				Detail: locales.T("activity.detection.interrupted", params), Code: "TASK_INTERRUPTED",
 				SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
 			})
 			s.emitTask(ctx, task)
@@ -140,11 +144,11 @@ func (s *TasksService) List(ctx context.Context, query DetectionTaskList) Result
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
 	if err := w.EnsureDetection(ctx); err != nil {
-		return problem[[]detectionapp.Task]("TASK_READ_FAILED", "无法读取任务。")
+		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed", nil)
 	}
 	tasks, err := w.ListDetectionTasks(ctx, query.State, query.Limit)
 	if err != nil {
-		return problem[[]detectionapp.Task]("TASK_READ_FAILED", "无法读取任务。")
+		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed2", nil)
 	}
 	return success(tasks)
 }
@@ -154,7 +158,7 @@ func (s *TasksService) getTask(ctx context.Context, request GroupRequest) Result
 	defer s.workspace.mu.Unlock()
 	task, _, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
 	if err != nil {
-		return problem[detectionapp.Task]("NOT_FOUND", "找不到检测任务。")
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
 	}
 	return success(task)
 }
@@ -165,15 +169,15 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	w := s.workspace.workspace
 	task, _, err := w.ReadDetectionTask(ctx, request.ID, false)
 	if err != nil {
-		return problem[detectionapp.Task]("NOT_FOUND", "找不到检测任务。")
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound2", nil)
 	}
 	previous := task.State
 	if previous != "queued" && previous != "running" {
-		return problem[detectionapp.Task]("INVALID_INPUT", "此任务已结束。")
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput", nil)
 	}
 	task.State, task.Reason, task.FinishedAt = "cancelled", "TASK_CANCELLED", timestamp()
 	if err := w.UpdateDetectionTask(ctx, task, previous); err != nil {
-		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "无法取消检测任务。")
+		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed", nil)
 	}
 	if s.pendingID == task.ID {
 		release := s.takePending()
@@ -185,7 +189,9 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
 	s.workspace.upsertActivity(ActivityLogEntry{
 		GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-		Title: detectionActivityTitle(scope), Detail: "已取消，本次检测没有完整结果", Code: "TASK_CANCELLED",
+		Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+		DetailKey: "activity.detection.cancelledDetail", Detail: locales.T("activity.detection.cancelledDetail", nil),
+		Code:      "TASK_CANCELLED",
 		SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
 	})
 	s.emitTask(ctx, task)
@@ -194,7 +200,7 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 
 func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.Request) Result[detectionapp.Task] {
 	if kernel.DetectionGate.Busy() {
-		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -203,16 +209,16 @@ func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.
 
 func (s *TasksService) RetryEligibleTask(ctx context.Context, request RetryDetectionRequest) Result[detectionapp.Task] {
 	if kernel.DetectionGate.Busy() {
-		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	task, inputs, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
 	if err != nil {
-		return problem[detectionapp.Task]("NOT_FOUND", "找不到检测任务。")
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound3", nil)
 	}
 	if task.State != "failed" && task.State != "cancelled" && task.State != "interrupted" {
-		return problem[detectionapp.Task]("INVALID_INPUT", "此任务当前不可重试。")
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput2", nil)
 	}
 	inputs.Request.RequestID = request.RequestID
 	return s.enqueue(ctx, inputs.Request, nil)
@@ -250,11 +256,14 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: "source", SubjectID: sourceID, State: "failed",
 		Reason: kernel.BusyCode, Diagnostics: []string{kernel.BusyCode}, FinishedAt: timestamp()}
 	if w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request}) == nil {
+		scope := DetectionScope{Scope: "source", SubjectID: sourceID}
+		params := map[string]string{"reason": activityDetail(kernel.BusyCode)}
 		s.workspace.upsertActivity(ActivityLogEntry{
 			GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-			Title:  detectionActivityTitle(DetectionScope{Scope: "source", SubjectID: sourceID}),
-			Detail: "自动检测已跳过：" + activityDetail(kernel.BusyCode), Code: kernel.BusyCode,
-			SubjectID: sourceID, Subject: detectionSubjectName(ctx, w, DetectionScope{Scope: "source", SubjectID: sourceID}),
+			Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+			DetailKey: "activity.detection.skipped", Params: params,
+			Detail: locales.T("activity.detection.skipped", params), Code: kernel.BusyCode,
+			SubjectID: sourceID, Subject: detectionSubjectName(ctx, w, scope),
 		})
 		s.emitTask(ctx, task)
 	}
@@ -263,7 +272,7 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request, limitDefinitions map[string]bool) Result[detectionapp.Task] {
 	release, ok := kernel.DetectionGate.TryLock()
 	if !ok {
-		return problem[detectionapp.Task](kernel.BusyCode, kernel.BusyMessage)
+		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
 	defer func() {
 		if release != nil {
@@ -273,58 +282,59 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	scope := DetectionScope{Scope: request.Scope, SubjectID: request.SubjectID}
 	if !validDetectionScope(scope) || len(request.RequestID) == 0 || len(request.RequestID) > 128 || len(request.EndpointIDs) > 16 ||
 		strings.ContainsFunc(request.RequestID, func(c rune) bool { return c < 33 || c > 126 }) {
-		return problem[detectionapp.Task]("INVALID_INPUT", "检测范围或请求标识无效。")
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput3", nil)
 	}
 	w := s.workspace.workspace
 	if err := w.EnsureDetection(ctx); err != nil {
-		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "无法保存检测任务。")
+		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed2", nil)
 	}
 	old, prior, err := w.ReadDetectionTask(ctx, request.RequestID, true)
 	if err == nil {
 		if prior.Request.Scope != request.Scope || prior.Request.SubjectID != request.SubjectID || !slices.Equal(prior.Request.EndpointIDs, request.EndpointIDs) {
-			return problem[detectionapp.Task]("REVISION_CONFLICT", "此检测请求标识已被使用。")
+			return problemKey[detectionapp.Task]("REVISION_CONFLICT", "err.tasks.revisionConflict", nil)
 		}
 		return success(old)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return problem[detectionapp.Task]("TASK_READ_FAILED", "无法读取已有请求。")
+		return problemKey[detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed3", nil)
 	}
 	runtime, err := loadRuntimeSettings(ctx, w)
 	if err != nil {
-		return problem[detectionapp.Task]("WORKSPACE_UNAVAILABLE", "无法读取检测设置。")
+		return problemKey[detectionapp.Task]("WORKSPACE_UNAVAILABLE", "err.tasks.workspaceUnavailable", nil)
 	}
 	endpoints, ok := requestedEndpoints(runtime, request.EndpointIDs)
 	if !ok {
-		return problem[detectionapp.Task]("INVALID_INPUT", "检测端点无效。")
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput4", nil)
 	}
 	definitions, _, err := readDetectionDefinitions(ctx, s.workspace, scope, false)
 	if err != nil {
-		return problem[detectionapp.Task]("SOURCE_READ_FAILED", "无法读取检测定义。")
+		return problemKey[detectionapp.Task]("SOURCE_READ_FAILED", "err.tasks.sourceReadFailed", nil)
 	}
 	if limitDefinitions != nil {
 		definitions = slices.DeleteFunc(definitions, func(d detection.Definition) bool { return !limitDefinitions[d.DefinitionID] })
 	}
 	if len(definitions) == 0 {
-		return problem[detectionapp.Task]("NOT_FOUND", "没有可检测的有效定义。")
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound4", nil)
 	}
 	total := len(definitions) * len(endpoints)
 	if total > 32000 {
-		return problem[detectionapp.Task]("LIMIT_EXCEEDED", "检测范围过大，请缩小范围。")
+		return problemKey[detectionapp.Task]("LIMIT_EXCEEDED", "err.tasks.limitExceeded", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[detectionapp.Task]("INTERNAL_ERROR", "无法分配任务标识。")
+		return problemKey[detectionapp.Task]("INTERNAL_ERROR", "err.tasks.internalError", nil)
 	}
 	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: request.Scope, SubjectID: request.SubjectID, State: "queued", Total: total, Diagnostics: []string{}}
 	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
-		return problem[detectionapp.Task]("TASK_SAVE_FAILED", "检测队列不可用。")
+		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed3", nil)
 	}
 	s.pendingID, s.releasePending = task.ID, release
 	release = nil // the worker or queued cancellation now owns the reservation
+	params := map[string]string{"total": strconv.Itoa(total)}
 	s.workspace.upsertActivity(ActivityLogEntry{
 		GroupKey: "detection:" + task.ID, Time: timestamp(), StartedAt: timestamp(),
-		Level: "info", Category: "detection", Title: detectionActivityTitle(scope),
-		Detail:    "正在检测 0/" + strconv.Itoa(total) + " 项…",
+		Level: "info", Category: "detection", Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+		DetailKey: "activity.detection.queued", Params: params, Detail: locales.T("activity.detection.queued", params),
 		SubjectID: request.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
 	})
 	s.emitTask(ctx, task)

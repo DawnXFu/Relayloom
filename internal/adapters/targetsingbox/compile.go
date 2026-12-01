@@ -99,7 +99,7 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	out := targetconfig.ResolveOutbounds(s, false, report)
 	dns := targetconfig.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
 	formats := map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
-	providers := targetconfig.ResolveProviders(s, out, dns, formats, report)
+	providers := targetconfig.ResolveProviders(s, out, dns, "singbox", formats, report)
 	outbounds := []map[string]any{{"type": "direct", "tag": "DIRECT"}}
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -124,7 +124,7 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	if len(providers) > 0 {
 		sets := make([]map[string]any, 0, len(providers))
 		for _, provider := range providers {
-			node := provider.Node
+			node := provider.Set
 			// An explicitly instantiated HTTP client uses its own dialer.
 			// Empty direct outbounds are rejected as detours by sing-box.
 			client := map[string]any{"version": 2}
@@ -136,9 +136,15 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 				// matching rules that may depend on this very rule set.
 				client["domain_resolver"] = resolverTag(s.DefaultResolverID)
 			}
+			format, rawURL := "binary", ""
+			if provider.Geo != nil {
+				rawURL = s.Geo.SingboxGeoURL(provider.Geo)
+			} else {
+				format, rawURL = formats[provider.Rule.Format], provider.Rule.URL
+			}
 			sets = append(sets, map[string]any{
-				"type": "remote", "tag": generation.StableTag("rule", node.ID), "format": formats[node.Remote.Format],
-				"url": node.Remote.URL, "http_client": client,
+				"type": "remote", "tag": generation.StableTag("rule", node.ID), "format": format,
+				"url": rawURL, "http_client": client,
 			})
 		}
 		route["rule_set"] = sets
@@ -230,6 +236,17 @@ func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[st
 			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
 		}
 		for _, node := range row.Remote {
+			if node.RemoteFor("singbox") == nil {
+				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+				continue
+			}
+			add("rule_set", generation.StableTag("rule", node.ID))
+		}
+		for _, node := range row.Geo {
+			if node.Geo == nil {
+				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+				continue
+			}
 			add("rule_set", generation.StableTag("rule", node.ID))
 		}
 	}
@@ -273,6 +290,17 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, report targetconf
 			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
 		}
 		for _, node := range match.Remote {
+			if node.RemoteFor("singbox") == nil {
+				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "dnsPolicyId")
+				continue
+			}
+			add("rule_set", generation.StableTag("rule", node.ID))
+		}
+		for _, node := range match.Geo {
+			if node.Geo == nil || node.Geo.Kind != "geosite" {
+				report("TARGET_DNS_INCOMPATIBLE", node.ID, "dnsPolicyId")
+				continue
+			}
 			add("rule_set", generation.StableTag("rule", node.ID))
 		}
 	}

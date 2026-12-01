@@ -44,16 +44,16 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 	defer s.workspace.mu.Unlock()
 	collection, err := s.ensureManualCollection(ctx)
 	if err != nil {
-		return problem[DefinitionSummary]("SOURCE_SAVE_FAILED", "无法准备自建节点。")
+		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed", nil)
 	}
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable", nil)
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problem[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "无法读取工作区密钥。")
+		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable2", nil)
 	}
 	defer clear(key)
 	candidate := manualCandidate{name: record.Name, record: record}
@@ -68,7 +68,7 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 	}
 	seq, reconciled, err := s.commitManualInput(ctx, collection, next, settings.Revision)
 	if err != nil {
-		return problem[DefinitionSummary]("SOURCE_SAVE_FAILED", "无法保存自建节点。")
+		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed2", nil)
 	}
 	revision := s.notifyEditedSource(ctx, collection.id, seq, collection.graph.State, reconciled.State)
 	index := len(collection.input.Input.Records) + 1
@@ -77,7 +77,7 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 			return success(definitionSummary(link, collection.id, next, revision))
 		}
 	}
-	return problem[DefinitionSummary]("SOURCE_SAVE_FAILED", "无法计算节点关联。")
+	return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed3", nil)
 }
 
 func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft ManualDefinitionDraft) Result[DefinitionSummary] {
@@ -104,7 +104,7 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 	}
 	settings, err := w.Settings(ctx)
 	if err != nil || strconv.FormatInt(settings.Revision, 10) != draft.ExpectedRevision {
-		return problem[DefinitionSummary]("REVISION_CONFLICT", "工作区已更新，请重新读取。")
+		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict", nil)
 	}
 	linkIndex := -1
 	for i, link := range collection.graph.Links {
@@ -114,28 +114,28 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 		}
 	}
 	if linkIndex < 0 || collection.graph.Links[linkIndex].Index <= 0 || collection.graph.Links[linkIndex].Index > len(collection.input.Input.Records) {
-		return problem[DefinitionSummary]("NOT_FOUND", "找不到可编辑的连接。")
+		return problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound", nil)
 	}
 	link := collection.graph.Links[linkIndex]
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problem[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "无法读取工作区密钥。")
+		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable3", nil)
 	}
 	defer clear(key)
 	oldRow := collection.input.Input.Records[link.Index-1]
 	if oldRow.Connection == nil {
-		return problem[DefinitionSummary]("NOT_FOUND", "找不到可编辑的连接。")
+		return problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound2", nil)
 	}
 	row := oldRow
 	fingerprint, err := source.ConnectionFingerprint(key, *oldRow.Connection)
 	if err != nil {
-		return problem[DefinitionSummary]("INTERNAL_ERROR", "无法计算连接参数。")
+		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError", nil)
 	}
 	if uri != "" {
 		row = parsed
 		fingerprint, err = source.ConnectionFingerprint(key, *row.Connection)
 		if err != nil {
-			return problem[DefinitionSummary]("INTERNAL_ERROR", "无法计算连接参数。")
+			return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError2", nil)
 		}
 		for _, definition := range collection.graph.State.Definitions {
 			if definition.Present && definition.ID != draft.DefinitionID && definition.Fingerprint == fingerprint {
@@ -175,12 +175,12 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 	next := normalizeManualInput(records, collection.input.Manual)
 	payload, err := json.Marshal(next)
 	if err != nil {
-		return problem[DefinitionSummary]("INTERNAL_ERROR", "无法编码自建连接。")
+		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError3", nil)
 	}
 	defer clear(payload)
 	graphBytes, err := json.Marshal(collection.graph)
 	if err != nil {
-		return problem[DefinitionSummary]("INTERNAL_ERROR", "无法编码自建连接。")
+		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError4", nil)
 	}
 	defer clear(graphBytes)
 	seq, err := w.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
@@ -188,10 +188,10 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 		ExpectedRevision: settings.Revision,
 	})
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
-		return problem[DefinitionSummary]("REVISION_CONFLICT", "工作区已更新，请重新读取。")
+		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict2", nil)
 	}
 	if err != nil {
-		return problem[DefinitionSummary]("SOURCE_SAVE_FAILED", "无法保存自建连接。")
+		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed4", nil)
 	}
 	revision := s.notifyEditedSource(ctx, collection.id, seq, prior, collection.graph.State)
 	return success(definitionSummary(collection.graph.Links[linkIndex], collection.id, next, revision))
@@ -199,7 +199,7 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 
 func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, request SourceImpactRequest) Result[EntryRemovalPreview] {
 	if !validUUID(request.ID) {
-		return problem[EntryRemovalPreview]("INVALID_INPUT", "连接标识无效。")
+		return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.manualsource.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -210,7 +210,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	}
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable4", nil)
 	}
 	if request.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[EntryRemovalPreview](strconv.FormatInt(settings.Revision, 10))
@@ -223,7 +223,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 		}
 	}
 	if removeIndex <= 0 || removeIndex > len(collection.input.Input.Records) {
-		return problem[EntryRemovalPreview]("NOT_FOUND", "找不到自建连接。")
+		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.manualsource.notFound3", nil)
 	}
 	records := make([]source.Record, 0, len(collection.input.Input.Records)-1)
 	records = append(records, collection.input.Input.Records[:removeIndex-1]...)
@@ -231,20 +231,20 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	next := normalizeManualInput(records, collection.input.Manual)
 	payload, err := json.Marshal(next)
 	if err != nil {
-		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法计算移除影响。")
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError5", nil)
 	}
 	graphBytes, result, err := s.sourceGraph(ctx, collection.id, collection.entryID, payload)
 	if err != nil {
-		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法计算移除影响。")
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError6", nil)
 	}
 	roots := removedIdentities(collection.graph.State, result.State)
 	impact, err := s.workspace.deletionImpact(ctx, roots...)
 	if err != nil {
-		return problem[EntryRemovalPreview]("SOURCE_READ_FAILED", "无法读取连接引用。")
+		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.manualsource.sourceReadFailed", nil)
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法生成移除确认。")
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError7", nil)
 	}
 	s.manualRemoval = &pendingManualRemoval{
 		token: token.String(), expires: time.Now().Add(5 * time.Minute), expectedRevision: settings.Revision,
@@ -284,11 +284,11 @@ func (s *SourceService) DeleteManualDefinition(ctx context.Context, confirmation
 	defer s.workspace.mu.Unlock()
 	pending := s.manualRemoval
 	if pending == nil || pending.token != confirmation.Token {
-		return problem[ImportedSourceChange]("CONFIRMATION_REQUIRED", "请重新预览移除影响。")
+		return problemKey[ImportedSourceChange]("CONFIRMATION_REQUIRED", "err.manualsource.confirmationRequired", nil)
 	}
 	s.manualRemoval = nil
 	if !time.Now().Before(pending.expires) {
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "移除确认已过期，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.manualsource.staleConfirmation", nil)
 	}
 	value := pending.value
 	seq, err := s.workspace.workspace.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
@@ -296,10 +296,10 @@ func (s *SourceService) DeleteManualDefinition(ctx context.Context, confirmation
 		Identity: value.Identity, ExpectedRevision: pending.expectedRevision,
 	})
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "工作区已更新，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.manualsource.staleConfirmation2", nil)
 	}
 	if err != nil {
-		return problem[ImportedSourceChange]("SOURCE_SAVE_FAILED", "无法移除入口。")
+		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed5", nil)
 	}
 	revision := strconv.FormatInt(seq, 10)
 	emitSourceDefinition(value.SourceID, revision)

@@ -7,3 +7,18 @@ export interface Diagnostic {
     "targetId": string;
     "field": string;
 }
+
+/**
+ * GeoSettings controls how targets obtain GeoIP/GeoSite data. Relayloom itself
+ * never downloads or bundles these databases.
+ */
+export interface GeoSettings {
+    "mihomoGeoAutoUpdate": boolean;
+    "mihomoGeoUpdateInterval": number;
+    "mihomoGeoIpUrl": string;
+    "mihomoGeoSiteUrl": string;
+    "mihomoMmdbUrl": string;
+    "mihomoAsnUrl": string;
+    "singboxGeoSiteTemplate": string;
+    "singboxGeoIpTemplate": string;
+}

@@ -41,7 +41,7 @@ func (w *Workspace) DNSPolicies(ctx context.Context) ([]resources.DNSPolicy, err
 	return items, rows.Err()
 }
 
-func (w *Workspace) SaveDNSPolicy(ctx context.Context, policy resources.DNSPolicy, previous *resources.DNSPolicy, copies []resources.RuleSet) (resources.DNSPolicy, error) {
+func (w *Workspace) SaveDNSPolicy(ctx context.Context, policy resources.DNSPolicy, previous *resources.DNSPolicy) (resources.DNSPolicy, error) {
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
@@ -62,9 +62,6 @@ func (w *Workspace) SaveDNSPolicy(ctx context.Context, policy resources.DNSPolic
 			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'dns_policy')`, policy.ID); err != nil {
 				return err
 			}
-		}
-		if err := w.insertOwnedRuleSets(ctx, tx, policy.ID, policy.Revision, copies); err != nil {
-			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE owner_id=? AND kind IN ('dns_resolver','dns_requirement')`, policy.ID); err != nil {
 			return err

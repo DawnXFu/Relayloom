@@ -50,39 +50,39 @@ func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Re
 	revision, parseErr := strconv.ParseInt(request.ExpectedRevision, 10, 64)
 	if !validUUID(request.EntryID) || parseErr != nil || revision < 0 ||
 		request.ExpectedRevision != strconv.FormatInt(revision, 10) || !sourceinput.ValidRequestProfile(profile) {
-		return problem[EntryStatus]("INVALID_INPUT", "请填写有效的订阅地址。")
+		return problemKey[EntryStatus]("INVALID_INPUT", "err.sourceentries.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	entry, err := s.workspace.workspace.SourceEntry(ctx, request.EntryID)
 	if err != nil || entry.Kind != "url" {
-		return problem[EntryStatus]("NOT_FOUND", "找不到可编辑的订阅入口。")
+		return problemKey[EntryStatus]("NOT_FOUND", "err.sourceentries.notFound", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[EntryStatus]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[EntryStatus]("WORKSPACE_UNAVAILABLE", "err.sourceentries.workspaceUnavailable", nil)
 	}
 	if settings.Revision != revision {
-		result := problem[EntryStatus]("REVISION_CONFLICT", "入口已更新，请重新读取。")
+		result := problemKey[EntryStatus]("REVISION_CONFLICT", "err.sourceentries.revisionConflict", nil)
 		result.Error.CurrentRevision = strconv.FormatInt(settings.Revision, 10)
 		return result
 	}
 	value, err := s.savedEntry(ctx, entry.ID)
 	if err != nil {
-		return problem[EntryStatus]("SOURCE_READ_FAILED", "无法读取入口。")
+		return problemKey[EntryStatus]("SOURCE_READ_FAILED", "err.sourceentries.sourceReadFailed", nil)
 	}
 	value.Profile = &profile
 	value.Refresh = RefreshState{State: "pending", LastSuccess: value.Refresh.LastSuccess}
 	payload, err := json.Marshal(value)
 	if err != nil {
-		return problem[EntryStatus]("INTERNAL_ERROR", "无法保存入口。")
+		return problemKey[EntryStatus]("INTERNAL_ERROR", "err.sourceentries.internalError", nil)
 	}
 	defer clear(payload)
 	next, err := s.workspace.workspace.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
 		SourceID: entry.SourceID, EntryID: entry.ID, Payload: payload,
 	})
 	if err != nil {
-		return problem[EntryStatus]("SOURCE_SAVE_FAILED", "无法保存入口。")
+		return problemKey[EntryStatus]("SOURCE_SAVE_FAILED", "err.sourceentries.sourceSaveFailed", nil)
 	}
 	seq := strconv.FormatInt(next, 10)
 	emitSourceDefinition(entry.SourceID, seq)
@@ -91,7 +91,7 @@ func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Re
 
 func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryRequest) Result[EntryRemovalPreview] {
 	if !validUUID(request.EntryID) {
-		return problem[EntryRemovalPreview]("INVALID_INPUT", "入口标识无效。")
+		return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.invalidInput2", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -101,23 +101,23 @@ func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryReq
 func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expectedRevision string, manual bool) Result[EntryRemovalPreview] {
 	entry, err := s.workspace.workspace.SourceEntry(ctx, entryID)
 	if err != nil {
-		return problem[EntryRemovalPreview]("NOT_FOUND", "找不到入口。")
+		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.sourceentries.notFound2", nil)
 	}
 	if !manual {
 		if input, err := s.savedEntry(ctx, entryID); err == nil && input.Manual {
-			return problem[EntryRemovalPreview]("INVALID_INPUT", "自建节点请通过节点编辑操作修改。")
+			return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.invalidInput3", nil)
 		}
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.sourceentries.workspaceUnavailable2", nil)
 	}
 	if manual && expectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[EntryRemovalPreview](strconv.FormatInt(settings.Revision, 10))
 	}
 	graph, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, nil)
 	if err != nil {
-		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法计算移除影响。")
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.internalError2", nil)
 	}
 	roots := []string{entry.ID}
 	for _, node := range result.State.Nodes {
@@ -132,11 +132,11 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 	}
 	impact, err := s.workspace.deletionImpact(ctx, roots...)
 	if err != nil {
-		return problem[EntryRemovalPreview]("SOURCE_READ_FAILED", "无法读取入口引用。")
+		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.sourceentries.sourceReadFailed2", nil)
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problem[EntryRemovalPreview]("INTERNAL_ERROR", "无法生成移除确认。")
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.internalError3", nil)
 	}
 	if s.removal != nil {
 		clear(s.removal.value.Graph)
@@ -158,21 +158,21 @@ func (s *SourceService) confirmEntryRemoval(ctx context.Context, token string, m
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	if s.removal == nil || s.removal.token != token || s.removal.manual != manual {
-		return problem[ImportedSourceChange]("CONFIRMATION_REQUIRED", "请重新预览移除影响。")
+		return problemKey[ImportedSourceChange]("CONFIRMATION_REQUIRED", "err.sourceentries.confirmationRequired", nil)
 	}
 	pending := s.removal
 	s.removal = nil
 	if !time.Now().Before(pending.expires) {
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "移除确认已过期，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sourceentries.staleConfirmation", nil)
 	}
 	value := pending.value
 	defer clear(value.Graph)
 	seq, err := s.workspace.workspace.RemoveSourceEntry(ctx, value)
 	if errors.Is(err, sql.ErrNoRows) {
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "工作区已更新，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sourceentries.staleConfirmation2", nil)
 	}
 	if err != nil {
-		return problem[ImportedSourceChange]("SOURCE_SAVE_FAILED", "无法移除入口。")
+		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.sourceentries.sourceSaveFailed2", nil)
 	}
 	revision := strconv.FormatInt(seq, 10)
 	emitSourceDefinition(value.SourceID, revision)

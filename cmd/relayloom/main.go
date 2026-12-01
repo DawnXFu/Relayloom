@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -16,6 +17,7 @@ import (
 	"relayloom/frontend"
 	"relayloom/internal/desktop"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 func main() {
@@ -29,7 +31,7 @@ func main() {
 // the reason; show a native message box before exiting.
 func reportStartupError(err error) {
 	log.Printf("relayloom startup failed: %v", err)
-	showMessageBox("Relayloom 启动失败", err.Error())
+	showMessageBox(locales.T("startup.title", nil), err.Error())
 	os.Exit(1)
 }
 
@@ -90,14 +92,27 @@ func showMessageBox(caption, text string) {
 }
 
 func run() error {
+	locales.SetActive(locales.Resolve(locales.Auto))
+	name, err := desktopInstanceName()
+	if err != nil {
+		return fmt.Errorf("identify desktop instance: %w", err)
+	}
+	activation, first, err := claimDesktopInstance(name, allowMainWindowFocus)
+	if err != nil {
+		return fmt.Errorf("claim desktop instance: %w", err)
+	}
+	if !first {
+		return nil
+	}
+	defer windows.CloseHandle(activation)
 	localData, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
 	if err != nil {
 		return fmt.Errorf("locate local application data: %w", err)
 	}
-	return runWorkspace(filepath.Join(localData, "Relayloom-v2"))
+	return runWorkspace(filepath.Join(localData, "Relayloom-v2"), activation)
 }
 
-func runWorkspace(directory string) (err error) {
+func runWorkspace(directory string, activation windows.Handle) (err error) {
 	workspace, err := sqlite.OpenWorkspace(context.Background(), directory)
 	if err != nil {
 		return fmt.Errorf("workspace startup refused: %w", err)
@@ -117,9 +132,6 @@ func runWorkspace(directory string) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("activity.logged")
 	workspaceService := desktop.NewWorkspaceServiceWithDir(workspace, directory)
 	resourcesService := desktop.NewResourcesService(workspaceService)
-	if err := desktop.SeedDefaultPresetsIfNeeded(context.Background(), resourcesService, directory); err != nil {
-		fmt.Fprintln(os.Stderr, "seed default presets:", err)
-	}
 	configService := desktop.NewConfigService(workspaceService)
 	app := application.New(application.Options{
 		Name: "Relayloom",
@@ -127,7 +139,7 @@ func runWorkspace(directory string) (err error) {
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
 		},
-		Windows: application.WindowsOptions{WebviewUserDataPath: profile, DisableQuitOnLastWindowClosed: true},
+		Windows: application.WindowsOptions{WndClass: mainWindowClass, WebviewUserDataPath: profile, DisableQuitOnLastWindowClosed: true},
 		Services: []application.Service{
 			application.NewService(workspaceService),
 			application.NewService(desktop.NewTasksService(workspaceService)),
@@ -151,16 +163,36 @@ func runWorkspace(directory string) (err error) {
 		}
 		app.Quit()
 	})
+	firstShow := make(chan struct{})
+	signalFirstShow := sync.OnceFunc(func() { close(firstShow) })
 	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
 		applyWindowIcons(uintptr(window.NativeWindow()))
+		signalFirstShow()
 	})
-	restore := func() { window.Show(); window.Restore(); window.Focus() }
+	restore := func() { restoreMainWindow(window) }
+	stopActivation, err := watchDesktopActivation(activation, firstShow, restore)
+	if err != nil {
+		return err
+	}
+	defer stopActivation()
 	menu := app.NewMenu()
-	menu.Add("打开 Relayloom").OnClick(func(*application.Context) { restore() })
+	openItem := menu.Add(locales.T("tray.open", nil)).OnClick(func(*application.Context) { restore() })
 	menu.AddSeparator()
-	menu.Add("退出 Relayloom").OnClick(func(*application.Context) { app.Quit() })
+	quitItem := menu.Add(locales.T("tray.quit", nil)).OnClick(func(*application.Context) { app.Quit() })
 	tray := app.SystemTray.New()
 	tray.SetIcon(trayIcon()).SetMenu(menu).OnDoubleClick(restore)
-	tray.SetTooltip("Relayloom")
+	tray.SetTooltip(locales.T("tray.tooltip", nil))
+	// The tray is built before the page loads, so the stored preference is
+	// resolved here; later changes arrive through the workspace listener.
+	locales.SetActive(desktop.StartupLanguage(context.Background(), workspaceService))
+	openItem.SetLabel(locales.T("tray.open", nil))
+	quitItem.SetLabel(locales.T("tray.quit", nil))
+	menu.Update()
+	workspaceService.OnLanguageChanged = func(locale string) {
+		locales.SetActive(locale)
+		openItem.SetLabel(locales.T("tray.open", nil))
+		quitItem.SetLabel(locales.T("tray.quit", nil))
+		menu.Update()
+	}
 	return app.Run()
 }

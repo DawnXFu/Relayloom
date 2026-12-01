@@ -8,6 +8,7 @@ import type { Task as DetectionTask } from '../../bindings/relayloom/internal/ap
 import type { Result as DetectionResult } from '../../bindings/relayloom/internal/domain/detection/models';
 import { read } from '../../shared/api';
 import { IconAction, MiniItemCard, MiniNodeGrid, Pill, ProbeResultBadge } from '../../shared/CardList';
+import { t, tk } from '../../shared/i18nCore';
 import { detectionUrlHost, diagnosticLabel } from '../../shared/presentation';
 import { DataState } from '../../shared/workbench';
 import { isActiveDetection } from './useSourceDetection';
@@ -43,8 +44,8 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
   const activeTarget = settings.data?.detectionTargets?.find(
     (target) => target.id === settings.data?.activeDetectionTargetId);
   const endpointName = activeTarget?.name ?? detectionUrlHost(settings.data?.detectionUrl);
-  return <DataState loading={nodes.isPending} error={nodes.error} empty={!nodes.data?.length} text="该来源暂无逻辑节点"
-    subtext="刷新来源或检查解析记录后重试。">
+  return <DataState loading={nodes.isPending} error={nodes.error} empty={!nodes.data?.length} text={t('src.nodes.emptyTitle')}
+    subtext={t('src.nodes.emptySubtext')}>
     <MiniNodeGrid>
       {(nodes.data ?? []).flatMap((node) => (node.definitions ?? []).map((definition) => {
         const result = latest.get(definition.id);
@@ -67,16 +68,16 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
             {definition.transport && <Pill>{definition.transport}</Pill>}
             {definition.tls && <Pill>TLS</Pill>}
             {definition.udp && <Pill>UDP</Pill>}
-            {definition.manual && <Pill tone="muted">自建</Pill>}
+            {definition.manual && <Pill tone="muted">{t('src.node.manual')}</Pill>}
           </>}
           right={<ProbeResultBadge result={result} loading={loading}
             endpointName={result ? endpointName : undefined} />}
           actions={<>
             {loading
-              ? <IconAction title="检测中" icon={<ThunderboltOutlined />} disabled onClick={() => {}} />
-              : <IconAction title="检测" icon={<ThunderboltOutlined />} onClick={() => onDetect(definition)} />}
-            {editable && <IconAction title="编辑节点" icon={<EditOutlined />} onClick={() => onEdit(definition)} />}
-            {editable && <IconAction title="删除节点" danger icon={<DeleteOutlined />} onClick={() => onDelete(definition)} />}
+              ? <IconAction title={t('src.action.detecting')} icon={<ThunderboltOutlined />} disabled onClick={() => {}} />
+              : <IconAction title={t('src.action.detect')} icon={<ThunderboltOutlined />} onClick={() => onDetect(definition)} />}
+            {editable && <IconAction title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => onEdit(definition)} />}
+            {editable && <IconAction title={t('src.action.deleteNode')} danger icon={<DeleteOutlined />} onClick={() => onDelete(definition)} />}
           </>}
           onClick={() => { if (!loading) onDetect(definition); }}
         />;
@@ -85,6 +86,13 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
   </DataState>;
 }
 
+const parseStateKey: Record<string, string> = {
+  complete: 'src.records.state.complete',
+  unsupported: 'src.records.state.unsupported',
+  error: 'src.records.state.error',
+  non_node: 'src.records.state.nonNode',
+};
+
 export function RawRecords({ entryId }: { entryId: string }) {
   const records = useInfiniteQuery({ queryKey: ['sources', 'records', entryId], initialPageParam: 0,
     queryFn: ({ pageParam }) => read(SourceService.ListRawRecords({ entryId, after: pageParam })),
@@ -92,10 +100,13 @@ export function RawRecords({ entryId }: { entryId: string }) {
   return <DataState loading={records.isPending} error={records.error}>
     <Table rowKey="index" pagination={false} size="small" dataSource={records.data?.pages.flatMap((page) => page.items ?? [])}
       columns={[
-        { title: '序号', dataIndex: 'index', width: 70 }, { title: '协议', dataIndex: 'protocol', width: 110 },
-        { title: '解析状态', dataIndex: 'state', width: 110, render: (state: string) => ({ complete: '完整', unsupported: '暂未支持', error: '异常', non_node: '非节点' }[state] ?? state) },
-        { title: '诊断', render: (_, record) => record.identityConflict ? '节点身份关联冲突' : record.code && diagnosticLabel(record.code) },
+        { title: t('src.records.index'), dataIndex: 'index', width: 70 }, { title: t('src.records.protocol'), dataIndex: 'protocol', width: 110 },
+        { title: t('src.records.state'), dataIndex: 'state', width: 110, render: (state: string) => {
+          const key = parseStateKey[state];
+          return key ? tk(key, undefined, state) : state;
+        } },
+        { title: t('src.records.diagnostic'), render: (_, record) => record.identityConflict ? t('src.records.identityConflict') : record.code && diagnosticLabel(record.code) },
       ]} />
-    {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>更多记录</Button>}
+    {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>{t('src.records.more')}</Button>}
   </DataState>;
 }

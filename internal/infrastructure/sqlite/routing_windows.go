@@ -41,7 +41,7 @@ func (w *Workspace) RoutingPolicies(ctx context.Context) ([]resources.RoutingPol
 	return policies, rows.Err()
 }
 
-func (w *Workspace) SaveRoutingPolicy(ctx context.Context, policy resources.RoutingPolicy, previous *resources.RoutingPolicy, copies []resources.RuleSet) (resources.RoutingPolicy, error) {
+func (w *Workspace) SaveRoutingPolicy(ctx context.Context, policy resources.RoutingPolicy, previous *resources.RoutingPolicy) (resources.RoutingPolicy, error) {
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
@@ -64,9 +64,6 @@ func (w *Workspace) SaveRoutingPolicy(ctx context.Context, policy resources.Rout
 			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'routing_policy')`, policy.ID); err != nil {
 				return err
 			}
-		}
-		if err := w.insertOwnedRuleSets(ctx, tx, policy.ID, policy.Revision, copies); err != nil {
-			return err
 		}
 		sealed, err := w.sealRoutingValue(policy.ID, "routing-policy", policy)
 		if err != nil {
@@ -102,30 +99,6 @@ func (w *Workspace) SaveRoutingPolicy(ctx context.Context, policy resources.Rout
 		return nil
 	})
 	return policy, err
-}
-
-func (w *Workspace) insertOwnedRuleSets(ctx context.Context, tx *sql.Tx, policyID, revision string, copies []resources.RuleSet) error {
-	for _, set := range copies {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id) VALUES (?,'rule_set',?)`, set.ID, policyID); err != nil {
-			return err
-		}
-	}
-	for _, set := range copies {
-		set.Revision = revision
-		sealed, err := w.sealRoutingValue(set.ID, "rule_set", set)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO rule_resource VALUES (?,?)`, set.ID, sealed); err != nil {
-			return err
-		}
-		for position, member := range set.Members {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO rule_member VALUES (?,?,?)`, set.ID, position, member.ID); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 func (w *Workspace) sealRoutingValue(id, kind string, value any) ([]byte, error) {

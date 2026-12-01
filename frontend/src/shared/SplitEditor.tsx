@@ -6,6 +6,7 @@ import {
 } from '@ant-design/icons';
 import { failureMessage, ServiceError } from './api';
 import { IconAction, Pill } from './CardList';
+import { t } from './i18nCore';
 import { useDraftGuard, useWorkbench } from './workbench';
 
 /** A row shown in a candidate pane. Mirrors PickOption's shape without its generic value. */
@@ -119,11 +120,11 @@ export function SplitEditorModal<T>({
     title={<div className="split-editor-heading">
       <span>{title}</span>
       {json && <Button type="primary" onClick={() => (mode === 'visual' ? enterJson() : leaveJson())}>
-        {mode === 'visual' ? '高级' : '可视化'}
+        {mode === 'visual' ? t('common.advanced') : t('common.visual')}
       </Button>}
     </div>}
     onCancel={() => { if (!busyNow) wb.guard(onClose); }}
-    okText="保存" cancelText="取消" confirmLoading={busyNow}
+    okText={t('common.save')} cancelText={t('common.cancel')} confirmLoading={busyNow}
     onOk={() => void save()}
     styles={{ body: { padding: 16, paddingTop: 12 } }}>
     <div className="split-editor-body">
@@ -142,7 +143,7 @@ export function SplitEditorModal<T>({
               } catch (err) {
                 setParseError(messageOf(err));
               }
-            }}>格式化 JSON</Button>
+            }}>{t('common.formatJson')}</Button>
           </div>
           {parseError && <Alert showIcon type="error" title={parseError} closable onClose={() => setParseError(undefined)} />}
           <Input.TextArea className="split-json-text" value={text} spellCheck={false}
@@ -163,7 +164,7 @@ export function SplitEditorModal<T>({
 
 export function SortableCardList<T>({
   items, keyOf, renderCard, onReorder, onDelete, onSelect, showMoveTop, highlightKeys, highlightKey,
-  filterText, searchPlaceholder = '过滤条件', emptyText = '暂无内容', pinnedFooter, extraActions,
+  filterText, searchPlaceholder = t('common.filterPlaceholder'), emptyText = t('common.noContent'), pinnedFooter, extraActions,
 }: {
   items: T[];
   keyOf: (item: T, index: number) => string | number;
@@ -206,12 +207,14 @@ export function SortableCardList<T>({
     <div className="sortable-filter">
       <Input.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} allowClear
         value={search} onChange={(event) => setSearch(event.target.value)} />
-      <span className="muted">{filterActive ? `共 ${items.length} 条，匹配 ${matched.length} 条` : `共 ${items.length} 条`}</span>
+      <span className="muted">{filterActive
+        ? t('common.totalMatched', { total: items.length, matched: matched.length })
+        : t('common.total', { count: items.length })}</span>
     </div>
-    {filterActive && onReorder && <div className="sortable-hint">清空过滤条件后可拖拽排序</div>}
+    {filterActive && onReorder && <div className="sortable-hint">{t('common.clearFilterToSort')}</div>}
     <div className="sortable-scroll">
       {!items.length ? <div className="sortable-empty">{emptyText}</div>
-        : !matched.length ? <div className="sortable-empty">没有匹配的条目</div>
+        : !matched.length ? <div className="sortable-empty">{t('common.noMatches')}</div>
         : matched.map(({ item, index }) => {
           const key = keyOf(item, index);
           const classes = ['sortable-card'];
@@ -241,14 +244,14 @@ export function SortableCardList<T>({
               endDrag();
             }}
             onDragEnd={endDrag}>
-            {onReorder && <Tooltip title={dragEnabled ? '拖拽排序' : '清空过滤条件后可拖拽排序'}>
+            {onReorder && <Tooltip title={dragEnabled ? t('common.dragToSort') : t('common.clearFilterToSort')}>
               <span className={'drag-handle' + (dragEnabled ? '' : ' disabled')}><HolderOutlined /></span>
             </Tooltip>}
             <div className="sortable-card-main">{renderCard(item, index)}</div>
             <div className="sortable-card-actions" onClick={(event) => event.stopPropagation()}>
               {extraActions?.(item, index)}
-              {showMoveTop && onReorder && index > 0 && <IconAction title="置顶" icon={<VerticalAlignTopOutlined />} onClick={() => onReorder(index, 0)} />}
-              {onDelete && <IconAction title="删除" danger icon={<DeleteOutlined />} onClick={() => onDelete(item, index)} />}
+              {showMoveTop && onReorder && index > 0 && <IconAction title={t('common.moveTop')} icon={<VerticalAlignTopOutlined />} onClick={() => onReorder(index, 0)} />}
+              {onDelete && <IconAction title={t('common.delete')} danger icon={<DeleteOutlined />} onClick={() => onDelete(item, index)} />}
             </div>
           </div>;
         })}
@@ -262,7 +265,7 @@ export function SortableCardList<T>({
 // ---------------------------------------------------------------------------
 
 export function CandidatePane({
-  options, selectedKeys, onAdd, categories, searchPlaceholder = '搜索资源', emptyText = '没有匹配的资源',
+  options, selectedKeys, onAdd, categories, searchPlaceholder = t('common.searchResource'), emptyText = t('common.noMatchingResource'),
 }: {
   options: PaneOption[];
   selectedKeys: string[];
@@ -280,7 +283,7 @@ export function CandidatePane({
   return <div className="candidate-pane">
     <Input.Search aria-label={searchPlaceholder} placeholder={searchPlaceholder} allowClear
       value={search} onChange={(event) => setSearch(event.target.value)} />
-    {categories?.length ? <Segmented value={category} options={[{ value: 'all', label: '全部' }, ...categories]}
+    {categories?.length ? <Segmented value={category} options={[{ value: 'all', label: t('common.all') }, ...categories]}
       onChange={(value) => setCategory(String(value))} /> : null}
     <div className="candidate-scroll">
       {!shown.length ? <div className="sortable-empty">{emptyText}</div>
@@ -299,12 +302,12 @@ export function CandidatePane({
               <div className="candidate-label">{option.label}</div>
               {option.description && <div className="candidate-desc">{option.description}</div>}
             </div>
-            {added ? <Pill tone="success">已添加</Pill>
-              : option.disabled ? <Pill tone="muted">不可引用</Pill>
+            {added ? <Pill tone="success">{t('common.added')}</Pill>
+              : option.disabled ? <Pill tone="muted">{t('common.notReferenceable')}</Pill>
               : <div className="candidate-quick" onClick={(event) => event.stopPropagation()}>
-                <Tooltip title="添加到最前"><Button size="small" type="text" aria-label="添加到最前" icon={<VerticalAlignTopOutlined />}
+                <Tooltip title={t('common.addToFront')}><Button size="small" type="text" aria-label={t('common.addToFront')} icon={<VerticalAlignTopOutlined />}
                   onClick={() => onAdd(option, 'prepend')} /></Tooltip>
-                <Tooltip title="添加"><Button size="small" type="text" aria-label="添加" icon={<PlusOutlined />}
+                <Tooltip title={t('common.add')}><Button size="small" type="text" aria-label={t('common.add')} icon={<PlusOutlined />}
                   onClick={() => onAdd(option, 'append')} /></Tooltip>
               </div>}
           </div>;
@@ -313,7 +316,9 @@ export function CandidatePane({
   </div>;
 }
 
-export const proxyCategories = [
-  { value: 'source', label: '订阅来源' }, { value: 'node', label: '单个节点' },
-  { value: 'group', label: '代理组' }, { value: 'builtin', label: '内置出口' },
-];
+export function proxyCategories() {
+  return [
+    { value: 'source', label: t('common.pickKind.source') }, { value: 'node', label: t('common.pickKind.node') },
+    { value: 'group', label: t('common.pickKind.group') }, { value: 'builtin', label: t('common.pickKind.builtin') },
+  ];
+}

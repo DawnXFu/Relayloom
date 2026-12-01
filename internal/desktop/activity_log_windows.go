@@ -12,6 +12,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"relayloom/locales"
 )
 
 // activityLimit bounds the in-memory view. Logs are never persisted; clearing
@@ -22,15 +24,23 @@ const activityLimit = 500
 // probe cannot bloat a single log entry.
 const activityDetailLimit = 100
 
-// ActivityLogDetail is one expandable line under a grouped log entry.
+// ActivityLogDetail is one expandable line under a grouped log entry. LabelKey
+// and ValueKey carry the dictionary keys so a language switch re-renders the
+// line; Label and Value keep the text captured when the event happened.
 type ActivityLogDetail struct {
-	Label  string `json:"label"`
-	Value  string `json:"value"`
-	Status string `json:"status,omitempty"` // "ok" | "warn" | "error" | "muted"
+	Label    string            `json:"label"`
+	Value    string            `json:"value"`
+	LabelKey string            `json:"labelKey,omitempty"`
+	ValueKey string            `json:"valueKey,omitempty"`
+	Params   map[string]string `json:"params,omitempty"`
+	Status   string            `json:"status,omitempty"` // "ok" | "warn" | "error" | "muted"
 }
 
 // ActivityLogEntry is one redacted, user-facing runtime event. Entries that
 // share a GroupKey are merged in place instead of being appended twice.
+// TitleKey/DetailKey/Params describe the same text as Title/Detail. An entry
+// recorded before the dictionary existed simply has no key and keeps showing
+// its saved text.
 type ActivityLogEntry struct {
 	ID         string              `json:"id"`
 	GroupKey   string              `json:"groupKey,omitempty"`
@@ -41,6 +51,9 @@ type ActivityLogEntry struct {
 	Category   string              `json:"category"`
 	Title      string              `json:"title"`
 	Detail     string              `json:"detail"`
+	TitleKey   string              `json:"titleKey,omitempty"`
+	DetailKey  string              `json:"detailKey,omitempty"`
+	Params     map[string]string   `json:"params,omitempty"`
 	Code       string              `json:"code,omitempty"`
 	SubjectID  string              `json:"subjectId,omitempty"`
 	Subject    string              `json:"subject,omitempty"`
@@ -66,8 +79,8 @@ var (
 // redactActivity strips links, credentials embedded in links and absolute
 // local paths. Callers must still avoid passing secrets in the first place.
 func redactActivity(text string) string {
-	text = activityURLPattern.ReplaceAllString(text, "[链接已隐藏]")
-	text = activityPathPattern.ReplaceAllString(text, "[本机路径]")
+	text = activityURLPattern.ReplaceAllString(text, locales.T("activity.redacted.link", nil))
+	text = activityPathPattern.ReplaceAllString(text, locales.T("activity.redacted.path", nil))
 	return text
 }
 
@@ -76,6 +89,36 @@ func (s *WorkspaceService) recordActivity(level, category, title, detail, code, 
 		Time: time.Now().UTC().Format(time.RFC3339Nano), Level: level, Category: category,
 		Title: title, Detail: detail, Code: code, SubjectID: subjectID,
 	})
+}
+
+// activityEntry builds an entry whose text re-renders after a language switch.
+// Title and Detail are still filled for the locale active right now, so copied
+// log lines and older clients keep working.
+func activityEntry(level, category, titleKey, detailKey string, params map[string]string) ActivityLogEntry {
+	if params == nil {
+		params = map[string]string{}
+	}
+	return ActivityLogEntry{
+		Time: time.Now().UTC().Format(time.RFC3339Nano), Level: level, Category: category,
+		TitleKey: titleKey, DetailKey: detailKey, Params: params,
+		Title: locales.T(titleKey, params), Detail: locales.T(detailKey, params),
+	}
+}
+
+// activityItem builds one expandable detail line from dictionary keys.
+func activityItem(labelKey, valueKey string, params map[string]string, status string) ActivityLogDetail {
+	if params == nil {
+		params = map[string]string{}
+	}
+	return ActivityLogDetail{
+		LabelKey: labelKey, ValueKey: valueKey, Params: params, Status: status,
+		Label: locales.T(labelKey, params), Value: locales.T(valueKey, params),
+	}
+}
+
+// recordActivityKey records a dictionary-backed entry.
+func (s *WorkspaceService) recordActivityKey(level, category, titleKey, detailKey string, params map[string]string) {
+	s.appendActivity(activityEntry(level, category, titleKey, detailKey, params))
 }
 
 // appendActivity adds a standalone entry. It never merges, even if a GroupKey
@@ -191,9 +234,9 @@ func sanitizeActivity(entry ActivityLogEntry) ActivityLogEntry {
 	}
 	if len(entry.Items) > activityDetailLimit {
 		omitted := len(entry.Items) - activityDetailLimit
-		entry.Items = append(slices.Clone(entry.Items[:activityDetailLimit]), ActivityLogDetail{
-			Label: "其余明细", Value: "另有 " + strconv.Itoa(omitted) + " 项已省略", Status: "muted",
-		})
+		entry.Items = append(slices.Clone(entry.Items[:activityDetailLimit]), activityItem(
+			"activity.omitted.label", "activity.omitted.value",
+			map[string]string{"count": strconv.Itoa(omitted)}, "muted"))
 	}
 	return entry
 }
@@ -241,14 +284,18 @@ func activityItemsSummary(category string, items []ActivityLogDetail) string {
 	}
 	if category == "generation" {
 		if problem == 0 {
-			return strconv.Itoa(ok) + " 个目标已更新"
+			return locales.T("activity.summary.generation.ok", map[string]string{"count": strconv.Itoa(ok)})
 		}
-		return strconv.Itoa(ok) + " 个已更新 · " + strconv.Itoa(problem) + " 个未更新"
+		return locales.T("activity.summary.generation.mixed", map[string]string{
+			"updated": strconv.Itoa(ok), "failed": strconv.Itoa(problem),
+		})
 	}
 	if problem == 0 {
-		return strconv.Itoa(ok) + " 项完成"
+		return locales.T("activity.summary.generic.ok", map[string]string{"count": strconv.Itoa(ok)})
 	}
-	return strconv.Itoa(ok) + " 项完成 · " + strconv.Itoa(problem) + " 项异常"
+	return locales.T("activity.summary.generic.mixed", map[string]string{
+		"done": strconv.Itoa(ok), "problem": strconv.Itoa(problem),
+	})
 }
 
 func truncateActivity(text string) string {

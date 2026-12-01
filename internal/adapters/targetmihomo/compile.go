@@ -119,8 +119,8 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	}
 	out := targetconfig.ResolveOutbounds(s, true, report)
 	dns := targetconfig.ResolveDNS(s, out, defaultUDP, report)
-	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text"}
-	providers := targetconfig.ResolveProviders(s, out, dns, formats, report)
+	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text", "mihomo_mrs": "mrs"}
+	providers := targetconfig.ResolveProviders(s, out, dns, "mihomo", formats, report)
 	proxies := make([]map[string]any, 0, len(s.Nodes))
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -138,19 +138,28 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 		}
 		groups = append(groups, g)
 	}
+	rules, hasGeo := compileRoutes(s, out, report)
 	config := map[string]any{
 		"mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "mixed-port": 7890,
-		"proxies": proxies, "proxy-groups": groups, "rules": compileRoutes(s, out, report),
+		"proxies": proxies, "proxy-groups": groups, "rules": rules,
+	}
+	if hasGeo {
+		config["geodata-mode"] = true
+		config["geo-auto-update"] = s.Geo.MihomoGeoAutoUpdate
+		config["geo-update-interval"] = s.Geo.Normalized().MihomoGeoUpdateInterval
+		if urls := s.Geo.MihomoGeoURLs(); len(urls) > 0 {
+			config["geox-url"] = urls
+		}
 	}
 	ruleProviders := make(map[string]any, len(providers))
 	if len(providers) > 0 {
 		for _, provider := range providers {
-			node := provider.Node
+			node := provider.Set
 			tag := generation.StableTag("rule", node.ID)
-			format := formats[node.Remote.Format]
-			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[node.Remote.MatchKind]
+			format := formats[provider.Rule.Format]
+			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[provider.Rule.MatchKind]
 			ruleProviders[tag] = map[string]any{
-				"type": "http", "behavior": behavior, "format": format, "url": node.Remote.URL,
+				"type": "http", "behavior": behavior, "format": format, "url": provider.Rule.URL,
 				"proxy":    generation.OutboundTag(provider.Outbound),
 				"interval": 86400,
 			}
@@ -206,8 +215,9 @@ func defaultUDP(c source.Connection) bool {
 	return c.Protocol == "hysteria2" || c.Protocol == "anytls"
 }
 
-func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) []string {
+func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) ([]string, bool) {
 	rules := []string{}
+	hasGeo := false
 	for _, route := range s.Routes {
 		tag := generation.OutboundTag(route.Outbound)
 		maySkipUDP := out.MaySkipUDP(route.Outbound, defaultUDP)
@@ -241,12 +251,33 @@ func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report
 			add(kind+","+value, options)
 		}
 		for _, node := range route.Remote {
+			rule := node.RemoteFor("mihomo")
+			if rule == nil {
+				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+				continue
+			}
 			options := ""
-			if node.Remote != nil && node.Remote.MatchKind != "domain" {
+			if rule.MatchKind != "domain" {
 				options = ",no-resolve"
 			}
 			add("RULE-SET,"+generation.StableTag("rule", node.ID), options)
 		}
+		for _, node := range route.Geo {
+			if node.Geo == nil {
+				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+				continue
+			}
+			switch node.Geo.Kind {
+			case "geosite":
+				hasGeo = true
+				add("GEOSITE,"+node.Geo.Code, "")
+			case "geoip":
+				hasGeo = true
+				add("GEOIP,"+node.Geo.Code, ",no-resolve")
+			default:
+				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+			}
+		}
 	}
-	return rules
+	return rules, hasGeo
 }

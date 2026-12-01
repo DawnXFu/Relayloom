@@ -10,36 +10,56 @@ import (
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 func detectionScopeLabel(scope DetectionScope) string {
 	switch scope.Scope {
 	case "all":
-		return "全部节点"
+		return locales.T("activity.detection.allNodes", nil)
 	case "source":
-		return "单个来源"
+		return locales.T("activity.detection.scopeSource", nil)
 	case "node":
-		return "单个节点"
+		return locales.T("activity.detection.scopeNode", nil)
 	case "definition":
-		return "单个连接"
+		return locales.T("activity.detection.scopeConnection", nil)
 	}
 	return scope.Scope
 }
 
+// detectionActivityTitleKey names the dictionary entry for a scope; the key
+// travels with the log entry so the row re-renders after a language switch.
+func detectionActivityTitleKey(scope DetectionScope) string {
+	switch scope.Scope {
+	case "all":
+		return "activity.detection.titleAll"
+	case "source":
+		return "activity.detection.titleSource"
+	case "node":
+		return "activity.detection.titleNode"
+	case "definition":
+		return "activity.detection.titleConnection"
+	}
+	return ""
+}
+
 func detectionActivityTitle(scope DetectionScope) string {
-	return "检测" + detectionScopeLabel(scope)
+	if key := detectionActivityTitleKey(scope); key != "" {
+		return locales.T(key, nil)
+	}
+	return scope.Scope
 }
 
 // detectionSubjectName resolves a human-readable target for the task row.
 func detectionSubjectName(ctx context.Context, w *sqlite.Workspace, scope DetectionScope) string {
 	switch scope.Scope {
 	case "all":
-		return "全部节点"
+		return locales.T("activity.detection.allNodes", nil)
 	case "source":
 		if item, err := w.ImportedSource(ctx, scope.SubjectID); err == nil && item.Name != "" {
 			return item.Name
 		}
-		return "单个来源"
+		return locales.T("activity.detection.scopeSource", nil)
 	case "node", "definition":
 		graph, err := w.GroupGraph(ctx)
 		if err != nil {
@@ -101,25 +121,28 @@ func detectionDefinitionNames(ctx context.Context, w *sqlite.Workspace, definiti
 	return names
 }
 
+// probeActivityValue maps a probe result onto a dictionary key plus the row
+// status. The key travels with the log so the value re-renders on a language
+// switch instead of freezing the text captured at record time.
 func probeActivityValue(result detection.Result) (string, string) {
 	if result.TCPState == detection.Pass {
 		if result.LatencyMs > 0 {
-			return strconv.Itoa(result.LatencyMs) + " ms", "ok"
+			return "", "ok"
 		}
-		return "通过", "ok"
+		return "activity.probe.pass", "ok"
 	}
 	reason := result.Reason
 	switch {
 	case strings.Contains(reason, "TIMEOUT") || strings.Contains(reason, "DEADLINE"):
-		return "超时", "error"
+		return "activity.probe.timeout", "error"
 	case strings.Contains(reason, "UNSUPPORTED") || reason == "PROBE_CONNECTION_INCOMPATIBLE" || reason == "TARGET_INCOMPATIBLE":
-		return "不支持", "warn"
+		return "activity.probe.unsupported", "warn"
 	case reason == "PROBE_START_FAILED" || reason == "TCP_PROBE_REJECTED" || result.TCPState == detection.Fail:
-		return "失败", "error"
+		return "activity.probe.failed", "error"
 	case result.TCPState == detection.Indeterminate:
-		return "不可达", "warn"
+		return "activity.probe.unreachable", "warn"
 	}
-	return "无法确认", "warn"
+	return "activity.probe.unknown", "warn"
 }
 
 // detectionOutcome folds the final task state and every probe result into the
@@ -134,7 +157,14 @@ func detectionOutcome(ctx context.Context, w *sqlite.Workspace, task detectionap
 		if label == "" {
 			label = result.DefinitionID
 		}
-		value, status := probeActivityValue(result)
+		valueKey, status := probeActivityValue(result)
+		text := ""
+		if valueKey == "" {
+			// A pass with a measured latency has language-neutral text.
+			text = strconv.Itoa(result.LatencyMs) + " ms"
+		} else {
+			text = locales.T(valueKey, nil)
+		}
 		switch status {
 		case "ok":
 			pass++
@@ -143,12 +173,13 @@ func detectionOutcome(ctx context.Context, w *sqlite.Workspace, task detectionap
 		default:
 			unknown++
 		}
-		items = append(items, ActivityLogDetail{Label: label, Value: value, Status: status})
+		items = append(items, ActivityLogDetail{Label: label, Value: text, ValueKey: valueKey, Status: status})
 	}
 	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
 	entry := ActivityLogEntry{
 		GroupKey: "detection:" + task.ID, Time: task.FinishedAt, Level: "info", Category: "detection",
-		Title: detectionActivityTitle(scope), SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
+		Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+		SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
 		Items: items,
 	}
 	if entry.Time == "" {
@@ -157,25 +188,35 @@ func detectionOutcome(ctx context.Context, w *sqlite.Workspace, task detectionap
 	switch task.State {
 	case "succeeded":
 		if len(definitions) == 1 && len(items) == 1 {
-			entry.Detail = items[0].Value
 			if items[0].Status == "ok" {
-				entry.Detail += "（通过）"
+				entry.DetailKey = "activity.detection.passedValue"
+				entry.Params = map[string]string{"value": items[0].Value}
+				entry.Detail = locales.T(entry.DetailKey, entry.Params)
+			} else {
+				entry.DetailKey, entry.Detail = items[0].ValueKey, items[0].Value
 			}
 		} else {
-			entry.Detail = "通过 " + strconv.Itoa(pass) + " · 失败 " + strconv.Itoa(fail) + " · 无法确认 " + strconv.Itoa(unknown)
+			entry.DetailKey = "activity.detection.summary"
+			entry.Params = map[string]string{"pass": strconv.Itoa(pass), "fail": strconv.Itoa(fail), "unknown": strconv.Itoa(unknown)}
+			entry.Detail = locales.T(entry.DetailKey, entry.Params)
 		}
 		if fail+unknown > 0 {
 			entry.Level = "warning"
 		}
 	case "interrupted":
-		entry.Level, entry.Code, entry.Detail = "warning", task.Reason, "已中断："+activityDetail(task.Reason)
+		entry.Level, entry.Code = "warning", task.Reason
+		entry.DetailKey = "activity.detection.interrupted"
+		entry.Params = map[string]string{"reason": activityDetail(task.Reason)}
+		entry.Detail = locales.T(entry.DetailKey, entry.Params)
 	default:
 		entry.Level, entry.Code = "warning", task.Reason
 		if task.Reason != "" {
-			entry.Detail = "检测失败：" + activityDetail(task.Reason)
+			entry.DetailKey = "activity.detection.failedWithReason"
+			entry.Params = map[string]string{"reason": activityDetail(task.Reason)}
 		} else {
-			entry.Detail = "检测失败"
+			entry.DetailKey = "activity.detection.failed"
 		}
+		entry.Detail = locales.T(entry.DetailKey, entry.Params)
 	}
 	return entry
 }

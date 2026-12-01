@@ -9,9 +9,10 @@ import { ConfigService, SourceService } from '../../bindings/relayloom/internal/
 import type { Binding, Configuration, Ref, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 import { failureMessage, read, ServiceError } from '../../shared/api';
 import { EntityCard, IconAction } from '../../shared/CardList';
-import { refKey, useConfigurations, useDNSPolicies, useProxyChoices, useResourceNames, useRoutingPolicies } from '../../shared/catalog';
+import { t } from '../../shared/i18nCore';
+import { refKey, useConfigurations, useDNSPolicies, useMissingLabels, useProxyChoices, useResourceNames, useRoutingPolicies } from '../../shared/catalog';
 import { PageHeader } from '../../shared/PageHeader';
-import { draftChanged, targetStatus } from '../../shared/presentation';
+import { draftChanged, missingReferenceLabel, targetStatus } from '../../shared/presentation';
 import { ConfirmCardModal, DataState, DetailModal, Field, ResourcePicker, ScopeTags, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
 import type { ConfirmCard } from '../../shared/workbench';
 import { Diagnostics } from '../diagnostics/Diagnostics';
@@ -33,6 +34,7 @@ export function NodeConfigurations() {
   const query = useQueryClient();
   const wb = useWorkbench();
   const action = useAction();
+  const tombstones = useMissingLabels().data;
   const selected = data.data?.find((cfg) => cfg.id === opened);
   function open(id: string) {
     setOpened(id);
@@ -43,24 +45,32 @@ export function NodeConfigurations() {
     return () => wb.locate(undefined);
   }, [selected?.id, selected?.name]);
   const rows = data.data?.filter((cfg) => cfg.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())) ?? [];
-  const routeName = (cfg: Configuration) => routes.data?.find((item) => item.id === cfg.routingPolicyId)?.name ?? '未选择';
-  const dnsName = (cfg: Configuration) => dns.data?.find((item) => item.id === cfg.dnsPolicyId)?.name ?? '目标原生默认';
+  const routeName = (cfg: Configuration) => {
+    if (!cfg.routingPolicyId) return t('cfg.config.routing.none');
+    return routes.data?.find((item) => item.id === cfg.routingPolicyId)?.name ??
+      missingReferenceLabel('routing_policy', tombstones?.get(cfg.routingPolicyId));
+  };
+  const dnsName = (cfg: Configuration) => {
+    if (!cfg.dnsPolicyId) return t('cfg.config.dns.nativeDefault');
+    return dns.data?.find((item) => item.id === cfg.dnsPolicyId)?.name ??
+      missingReferenceLabel('dns_policy', tombstones?.get(cfg.dnsPolicyId));
+  };
   function remove(cfg: Configuration) {
     action.run(async () => {
       const impact = await read(ConfigService.PreviewDelete({ id: cfg.id, expectedRevision: cfg.revision }));
       setRemoving({
-        title: '删除配置',
+        title: t('cfg.config.delete.title'),
         subject: cfg.name,
-        description: '产物与本机订阅将撤销。',
+        description: t('cfg.config.delete.description'),
         detail: <>
-          <div><strong>移除的目标</strong></div>
+          <div><strong>{t('cfg.config.delete.removed')}</strong></div>
           <ScopeTags items={impact.removedTargets ?? []} />
           {Boolean(impact.dependents?.length) && <>
-            <div><strong>受影响的定义</strong></div>
-            <ScopeTags items={(impact.dependents ?? []).map((id) => names.get(id) ?? id)} />
+            <div><strong>{t('cfg.config.delete.dependents')}</strong></div>
+            <ScopeTags items={(impact.dependents ?? []).map((id) => names.get(id) ?? missingReferenceLabel(undefined, tombstones?.get(id)))} />
           </>}
         </>,
-        confirmText: '确认删除配置',
+        confirmText: t('cfg.config.delete.confirm'),
         onConfirm: async () => {
           await read(ConfigService.Delete({ token: impact.token }));
           if (opened === cfg.id) open('');
@@ -71,47 +81,47 @@ export function NodeConfigurations() {
   }
   if (selected) return <ConfigDetail cfg={selected} onClose={() => wb.guard(() => open(''))} />;
   return <section className="page-grid">
-    <PageHeader title="配置工作台" actions={<Button type="primary" onClick={() => wb.guard(() => setCreate(true))}>新建配置</Button>} />
-    {((data.data?.length ?? 0) > 0 || search) && <Input.Search className="search-box" aria-label="搜索配置" placeholder="搜索配置" value={search} onChange={(e) => {
+    <PageHeader title={t('nav.configurations')} actions={<Button type="primary" onClick={() => wb.guard(() => setCreate(true))}>{t('cfg.config.create')}</Button>} />
+    {((data.data?.length ?? 0) > 0 || search) && <Input.Search className="search-box" aria-label={t('cfg.config.search')} placeholder={t('cfg.config.search')} value={search} onChange={(e) => {
       setSearch(e.target.value); sessionStorage.setItem('relayloom.config.search', e.target.value);
     }} />}
     {action.notice}
     <DataState error={data.error} loading={data.isPending} empty={!rows.length}
-      text={search ? '没有匹配的配置' : '暂无配置'}
-      subtext={search ? '换个关键词试试。' : '新建一个配置，把资源、策略与目标产物组合成一条交付流水线。'}
-      action={!search ? <Button type="primary" onClick={() => wb.guard(() => setCreate(true))}>新建配置</Button> : undefined}>
+      text={search ? t('cfg.config.empty.search') : t('cfg.config.empty.none')}
+      subtext={search ? t('cfg.config.empty.searchHint') : t('cfg.config.empty.hint')}
+      action={!search ? <Button type="primary" onClick={() => wb.guard(() => setCreate(true))}>{t('cfg.config.create')}</Button> : undefined}>
       <div className="card-list">
         {rows.map((cfg) => <EntityCard key={cfg.id}
           title={cfg.name}
           count={cfg.scope?.length ?? 0}
           meta={<>
-            <span>分流：{routeName(cfg)}</span><span>·</span>
-            <span>DNS：{dnsName(cfg)}</span>
+            <span>{t('cfg.config.meta.routing', { name: routeName(cfg) })}</span><span>·</span>
+            <span>{t('cfg.config.meta.dns', { name: dnsName(cfg) })}</span>
             {(cfg.targets ?? []).length > 0 && <><span>·</span><Space size={4} wrap>{(cfg.targets ?? []).map((target) => <TargetBadge key={target.id} target={target} />)}</Space></>}
           </>}
           actions={<>
-            <IconAction title="打开" icon={<ArrowRightOutlined />} onClick={() => wb.guard(() => open(cfg.id))} />
-            <IconAction title="复制" icon={<CopyOutlined />} onClick={() => wb.guard(() => setCopy(cfg))} />
-            <IconAction title="删除" danger icon={<DeleteOutlined />} onClick={() => wb.guard(() => remove(cfg))} />
+            <IconAction title={t('cfg.config.action.open')} icon={<ArrowRightOutlined />} onClick={() => wb.guard(() => open(cfg.id))} />
+            <IconAction title={t('cfg.config.action.copy')} icon={<CopyOutlined />} onClick={() => wb.guard(() => setCopy(cfg))} />
+            <IconAction title={t('common.delete')} danger icon={<DeleteOutlined />} onClick={() => wb.guard(() => remove(cfg))} />
           </>}
           onOpen={() => wb.guard(() => open(cfg.id))} />)}
       </div>
     </DataState>
-    {create && <DetailModal title="新建配置" initial={{ name: '', formats: [] as string[] }} close={() => setCreate(false)}
+    {create && <DetailModal title={t('cfg.config.create')} initial={{ name: '', formats: [] as string[] }} close={() => setCreate(false)}
       save={async (value) => {
         const cfg = await read(ConfigService.Create({ definition: { ...emptyConfig, name: value.name, targets: value.formats.map((format) => ({ id: '', format })) } }));
         await query.invalidateQueries();
         open(cfg.id);
       }}>{(value, set) => <>
-      <Field label="名称"><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
-      <Field label="目标格式"><Checkbox.Group value={value.formats} options={Object.entries(formats).map(([format, label]) => ({ value: format, label }))}
+      <Field label={t('cfg.config.field.displayName')}><Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} /></Field>
+      <Field label={t('cfg.config.field.formats')}><Checkbox.Group value={value.formats} options={Object.entries(formats).map(([format, label]) => ({ value: format, label }))}
         onChange={(selectedFormats) => set({ ...value, formats: selectedFormats })} /></Field>
     </>}</DetailModal>}
-    {copy && <DetailModal title="复制配置" initial={copy.name + ' 副本'} close={() => setCopy(undefined)} save={async (name) => {
+    {copy && <DetailModal title={t('cfg.config.copy.title')} initial={t('cfg.config.copy.defaultName', { name: copy.name })} close={() => setCopy(undefined)} save={async (name) => {
       const cfg = await read(ConfigService.Copy({ id: copy.id, expectedRevision: copy.revision, name }));
       await query.invalidateQueries();
       open(cfg.id);
-    }}>{(name, set) => <Field label="名称"><Input value={name} onChange={(e) => set(e.target.value)} /></Field>}</DetailModal>}
+    }}>{(name, set) => <Field label={t('cfg.config.field.displayName')}><Input value={name} onChange={(e) => set(e.target.value)} /></Field>}</DetailModal>}
     <ConfirmCardModal card={removing} close={() => setRemoving(undefined)} />
   </section>;
 }
@@ -123,7 +133,7 @@ function useArtifact(id: string) {
 function TargetBadge({ target }: { target: Target }) {
   const data = useArtifact(target.id);
   const status = targetStatus(data.data?.state);
-  return <Tag color={data.isError ? 'error' : status.color}>{formats[target.format] ?? target.format} · {data.isError ? '读取失败' : status.text}</Tag>;
+  return <Tag color={data.isError ? 'error' : status.color}>{formats[target.format] ?? target.format} · {data.isError ? t('cfg.target.readFailed') : status.text}</Tag>;
 }
 
 function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => void }) {
@@ -137,6 +147,7 @@ function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => voi
   const proxies = useProxyChoices(cfg.id);
   const routes = useRoutingPolicies();
   const dns = useDNSPolicies();
+  const tombstones = useMissingLabels().data;
   const scope = useQuery({ queryKey: ['configurations', cfg.id, 'scope'], queryFn: () => read(ConfigService.GetEffectiveScope({ id: cfg.id })) });
   const draftScope = draft?.scope ?? [];
   const candidates = useQuery({
@@ -161,8 +172,8 @@ function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => voi
         if (!(err instanceof ServiceError) || err.problem?.code !== 'CONFIRMATION_REQUIRED') throw err;
         const impact = await read(ConfigService.PreviewImpact(request));
         const proceed = await new Promise<boolean>((resolve) => modal.confirm({
-          title: '确认配置影响', zIndex: 1150, okText: '确认保存', onOk: () => resolve(true), onCancel: () => resolve(false),
-          content: <div className="editor-grid"><p>撤销 {impact.removedTargets?.length ?? 0} 个目标，{impact.missingBindings?.length ?? 0} 条绑定将缺失。</p><ScopeTags items={impact.removedTargets ?? []} /></div>,
+          title: t('cfg.config.confirm.title'), zIndex: 1150, okText: t('cfg.config.confirm.save'), onOk: () => resolve(true), onCancel: () => resolve(false),
+          content: <div className="editor-grid"><p>{t('cfg.config.confirm.impact', { targets: impact.removedTargets?.length ?? 0, bindings: impact.missingBindings?.length ?? 0 })}</p><ScopeTags items={impact.removedTargets ?? []} /></div>,
         }));
         if (!proceed) return false;
         await read(ConfigService.ConfirmImpact({ token: impact.token }));
@@ -178,13 +189,13 @@ function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => voi
   useDraftGuard(changed, save, () => setDraft(undefined));
   const bindingOptions = (candidates.data ?? []).map((ref) => {
     const option = proxies.data?.find((row) => row.key === refKey(ref));
-    return option ?? { key: refKey(ref), value: ref, label: ref.id };
+    return option ?? { key: refKey(ref), value: ref, label: missingReferenceLabel(ref.kind, tombstones?.get(ref.id)) };
   });
   function bindingEditor(kind: 'routingBindings' | 'dnsBindings', items: { id: string; name: string }[]) {
     const saved = view[kind] ?? [];
     return <div className="editor-grid">
       {candidates.isError && <Alert showIcon type="error" title={failureMessage(candidates.error)} />}
-      {!items.length && <span className="muted">暂无出口需求。</span>}
+      {!items.length && <span className="muted">{t('cfg.config.binding.empty')}</span>}
       {items.map((item) => {
         const attached = saved.find((binding) => binding.requirementId === item.id);
         const option = attached && bindingOptions.find((binding) => binding.key === refKey(attached.outbound));
@@ -195,11 +206,11 @@ function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => voi
         };
         return <div className="editor-row" key={item.id}>
           <span>{item.name}</span>
-          {option ? <Tag>{option.label}</Tag> : <Tag color="warning">{attached ? '出口缺失' : '未绑定'}</Tag>}
+          {option ? <Tag>{option.label}</Tag> : <Tag color="warning">{attached ? t('cfg.config.binding.missing') : t('cfg.config.binding.unbound')}</Tag>}
           {draft && <Space>
-            <Button size="small" loading={candidates.isFetching} disabled={candidates.isError} onClick={() => wb.drawer('选择出口', <ResourcePicker options={bindingOptions} selected={option ? [option.key] : []}
-              onPick={apply} onClose={wb.closeDrawer} />)}>选择出口</Button>
-            {attached && <Button size="small" onClick={() => apply()}>清除</Button>}
+            <Button size="small" loading={candidates.isFetching} disabled={candidates.isError} onClick={() => wb.drawer(t('cfg.config.binding.pick'), <ResourcePicker options={bindingOptions} selected={option ? [option.key] : []}
+              onPick={apply} onClose={wb.closeDrawer} />)}>{t('cfg.config.binding.pick')}</Button>
+            {attached && <Button size="small" onClick={() => apply()}>{t('cfg.config.binding.clear')}</Button>}
           </Space>}
         </div>;
       })}
@@ -207,60 +218,60 @@ function ConfigDetail({ cfg, onClose }: { cfg: Configuration; onClose: () => voi
   }
   return <section className="page-grid">
     <div className="detail-header">
-      <Button icon={<ArrowLeftOutlined />} onClick={onClose}>返回</Button>
+      <Button icon={<ArrowLeftOutlined />} onClick={onClose}>{t('common.back')}</Button>
       <h1>{view.name}</h1>
-      <Tag color={draft ? 'processing' : undefined}>{draft ? '编辑中' : '已保存'}</Tag>
+      <Tag color={draft ? 'processing' : undefined}>{draft ? t('cfg.config.status.editing') : t('cfg.config.status.saved')}</Tag>
       <div className="detail-actions">
-        {changed && <span className="muted">有未保存更改</span>}
-        {!draft ? <Button onClick={() => setDraft(cfg)}>编辑配置</Button> : <Space>
-          <Button onClick={() => wb.guard(() => setDraft(undefined))}>取消编辑</Button>
-          <Button type="primary" loading={busy} disabled={!changed} onClick={() => void save()}>保存配置</Button>
+        {changed && <span className="muted">{t('cfg.config.status.unsaved')}</span>}
+        {!draft ? <Button onClick={() => setDraft(cfg)}>{t('cfg.config.action.edit')}</Button> : <Space>
+          <Button onClick={() => wb.guard(() => setDraft(undefined))}>{t('cfg.config.action.cancelEdit')}</Button>
+          <Button type="primary" loading={busy} disabled={!changed} onClick={() => void save()}>{t('cfg.config.action.save')}</Button>
         </Space>}
       </div>
     </div>
     {error != null && <Alert showIcon type="error" title={failureMessage(error)} />}
     <Tabs activeKey={tab} onChange={setTab} animated={false} items={[
-      { key: 'overview', label: <><InfoCircleOutlined /> 概览</>, children: <div className="overview-grid">
+      { key: 'overview', label: <><InfoCircleOutlined /> {t('cfg.config.tab.overview')}</>, children: <div className="overview-grid">
         <div className="form-card">
-          {draft && <Field label="配置名称"><Input value={view.name} onChange={(e) => setDraft({ ...view, name: e.target.value })} /></Field>}
+          {draft && <Field label={t('cfg.config.field.name')}><Input value={view.name} onChange={(e) => setDraft({ ...view, name: e.target.value })} /></Field>}
           <Descriptions column={1} items={[
-            { key: 'scope', label: '有效资源', children: (scope.data?.Nodes?.length ?? 0) + ' 个节点 · ' + (scope.data?.Groups?.length ?? 0) + ' 个组' },
-            { key: 'route', label: '分流策略', children: currentRoute?.name ?? '未选择' },
-            { key: 'dns', label: 'DNS 策略', children: currentDNS?.name ?? '目标原生默认' },
+            { key: 'scope', label: t('cfg.config.field.scope'), children: t('cfg.config.scope.summary', { nodes: scope.data?.Nodes?.length ?? 0, groups: scope.data?.Groups?.length ?? 0 }) },
+            { key: 'route', label: t('cfg.config.field.routing'), children: currentRoute?.name ?? t('cfg.config.routing.none') },
+            { key: 'dns', label: t('cfg.config.field.dns'), children: currentDNS?.name ?? t('cfg.config.dns.nativeDefault') },
           ]} />
         </div>
-        <div className="form-card">{(cfg.targets ?? []).length ? (cfg.targets ?? []).map((target) => <TargetBadge key={target.id} target={target} />) : <span className="muted">暂无目标</span>}</div>
+        <div className="form-card">{(cfg.targets ?? []).length ? (cfg.targets ?? []).map((target) => <TargetBadge key={target.id} target={target} />) : <span className="muted">{t('cfg.config.targets.empty')}</span>}</div>
       </div> },
-      { key: 'resources', label: <><ApiOutlined /> 代理资源与私有组</>, children: <div className="editor-grid">
-        <strong>显式配置范围</strong>
-        {draft ? <ProxyMembers label="添加范围资源" members={view.scope ?? []} options={(proxies.data ?? []).filter((row) => row.value.kind !== 'builtin')}
-          onChange={(members) => setDraft({ ...view, scope: members })} /> : <ScopeTags items={(view.scope ?? []).map((ref) => proxies.data?.find((v) => v.key === refKey(ref))?.label ?? ref.id)} />}
+      { key: 'resources', label: <><ApiOutlined /> {t('cfg.config.tab.resources')}</>, children: <div className="editor-grid">
+        <strong>{t('cfg.config.scope.title')}</strong>
+        {draft ? <ProxyMembers label={t('cfg.config.scope.add')} members={view.scope ?? []} options={(proxies.data ?? []).filter((row) => row.value.kind !== 'builtin')}
+          onChange={(members) => setDraft({ ...view, scope: members })} /> : <ScopeTags items={(view.scope ?? []).map((ref) => proxies.data?.find((v) => v.key === refKey(ref))?.label ?? missingReferenceLabel(ref.kind, tombstones?.get(ref.id)))} />}
         <GroupsPage owner={cfg.id} />
       </div> },
-      { key: 'route', label: <><ControlOutlined /> 分流策略与绑定</>, children: <div className="editor-grid">
-        {draft && <Field label="分流策略"><Select allowClear value={view.routingPolicyId} options={(routes.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+      { key: 'route', label: <><ControlOutlined /> {t('cfg.config.tab.route')}</>, children: <div className="editor-grid">
+        {draft && <Field label={t('cfg.config.field.routing')}><Select allowClear value={view.routingPolicyId} options={(routes.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
           onChange={(routingPolicyId) => setDraft({ ...view, routingPolicyId })} /></Field>}
-        {!draft && <strong>{currentRoute?.name ?? '尚未选择分流策略'}</strong>}
+        {!draft && <strong>{currentRoute?.name ?? t('cfg.config.routing.unset')}</strong>}
         {bindingEditor('routingBindings', currentRoute?.classifications ?? [])}
       </div> },
-      { key: 'dns', label: <><GlobalOutlined /> DNS 策略与绑定</>, children: <div className="editor-grid">
-        {draft && <Field label="DNS 策略"><Select allowClear placeholder="目标原生默认" value={view.dnsPolicyId} options={(dns.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+      { key: 'dns', label: <><GlobalOutlined /> {t('cfg.config.tab.dns')}</>, children: <div className="editor-grid">
+        {draft && <Field label={t('cfg.config.field.dns')}><Select allowClear placeholder={t('cfg.config.dns.nativeDefault')} value={view.dnsPolicyId} options={(dns.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
           onChange={(dnsPolicyId) => setDraft({ ...view, dnsPolicyId })} /></Field>}
-        {!draft && <strong>{currentDNS?.name ?? '目标原生默认'}</strong>}
+        {!draft && <strong>{currentDNS?.name ?? t('cfg.config.dns.nativeDefault')}</strong>}
         {bindingEditor('dnsBindings', currentDNS?.requirements ?? [])}
       </div> },
-      { key: 'targets', label: <><ProfileOutlined /> 三目标产物与交付</>, children: <div className="editor-grid">
-        {draft && <Field label="目标格式"><Checkbox.Group value={(view.targets ?? []).map((target) => target.format)}
+      { key: 'targets', label: <><ProfileOutlined /> {t('cfg.config.tab.targets')}</>, children: <div className="editor-grid">
+        {draft && <Field label={t('cfg.config.field.formats')}><Checkbox.Group value={(view.targets ?? []).map((target) => target.format)}
           onChange={(selected) => {
             const targets = selected.map((format) => view.targets?.find((t) => t.format === format) ?? cfg.targets?.find((t) => t.format === format) ?? { id: '', format });
             setDraft({ ...view, targets });
           }} options={Object.entries(formats).map(([value, label]) => ({ value, label }))} /></Field>}
-        <DataState empty={(cfg.targets ?? []).length === 0} text="尚未添加目标产物" subtext="编辑配置以选择并交付目标格式。">
+        <DataState empty={(cfg.targets ?? []).length === 0} text={t('cfg.config.targets.none')} subtext={t('cfg.config.targets.noneHint')}>
           {(cfg.targets ?? []).map((target) => <TargetDelivery key={target.id} target={target} />)}
         </DataState>
         {draft && <ConnectionSelection config={view} nodeIDs={scope.data?.Nodes ?? []} onChange={setDraft} />}
       </div> },
-      { key: 'diagnostics', label: <><WarningOutlined /> 诊断</>, children: <Diagnostics subjectId={cfg.id} /> },
+      { key: 'diagnostics', label: <><WarningOutlined /> {t('cfg.config.tab.diagnostics')}</>, children: <Diagnostics subjectId={cfg.id} /> },
     ]} />
   </section>;
 }
@@ -269,17 +280,18 @@ function ConnectionSelection({ config, nodeIDs, onChange }: { config: Configurat
   const [target, setTarget] = useState<string>();
   const [node, setNode] = useState<string>();
   const proxies = useProxyChoices(config.id);
+  const tombstones = useMissingLabels().data;
   const data = useQuery({ queryKey: ['sources', 'node', node], enabled: Boolean(node), queryFn: () => read(SourceService.GetNode({ id: node! })) });
   const selections = config.connectionPreferences ?? [];
   const current = selections.find((p) => p.targetId === target && p.nodeId === node);
   return <div className="form-card">
-    <strong>目标连接选择</strong>
+    <strong>{t('cfg.config.connection.title')}</strong>
     <div className="field-columns">
-      <Field label="目标"><Select value={target} onChange={setTarget} options={(config.targets ?? []).filter((t) => t.id).map((t) => ({ value: t.id, label: formats[t.format] }))} /></Field>
-      <Field label="节点"><Select showSearch optionFilterProp="label" value={node} onChange={setNode}
-        options={nodeIDs.map((id) => ({ value: id, label: proxies.data?.find((p) => p.value.kind === 'node' && p.value.id === id)?.label ?? id }))} /></Field>
+      <Field label={t('cfg.config.connection.target')}><Select value={target} onChange={setTarget} options={(config.targets ?? []).filter((t) => t.id).map((t) => ({ value: t.id, label: formats[t.format] }))} /></Field>
+      <Field label={t('cfg.config.connection.node')}><Select showSearch optionFilterProp="label" value={node} onChange={setNode}
+        options={nodeIDs.map((id) => ({ value: id, label: proxies.data?.find((p) => p.value.kind === 'node' && p.value.id === id)?.label ?? missingReferenceLabel('node', tombstones?.get(id)) }))} /></Field>
     </div>
-    <Field label="定义"><Select allowClear placeholder="自动" value={current?.definitionId} disabled={!target || !node}
+    <Field label={t('cfg.config.connection.definition')}><Select allowClear placeholder={t('cfg.config.connection.auto')} value={current?.definitionId} disabled={!target || !node}
       options={(data.data?.definitions ?? []).map((item) => ({ value: item.id, label: item.name + ' · ' + item.protocol }))}
       onChange={(id) => {
         if (!target || !node) return;

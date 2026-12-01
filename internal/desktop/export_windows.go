@@ -14,6 +14,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
+
+	"relayloom/locales"
 )
 
 type ArtifactExport struct {
@@ -27,7 +29,7 @@ type deliveryFormat struct{ extension, media, label string }
 func deliveryFormatFor(format string) (deliveryFormat, bool) {
 	switch format {
 	case "uri_base64":
-		return deliveryFormat{".txt", "text/plain; charset=utf-8", "节点订阅"}, true
+		return deliveryFormat{".txt", "text/plain; charset=utf-8", locales.T("delivery.formatNodes", nil)}, true
 	case "mihomo":
 		return deliveryFormat{".yaml", "application/yaml; charset=utf-8", "Mihomo YAML"}, true
 	case "singbox":
@@ -38,18 +40,18 @@ func deliveryFormatFor(format string) (deliveryFormat, bool) {
 
 func (s *ConfigService) ExportArtifact(ctx context.Context, request ArtifactExport) Result[FileAction] {
 	if !validUUID(request.TargetID) || len(request.ExpectedDigest) != 64 || !request.ConfirmSecrets {
-		return problem[FileAction]("CONFIRMATION_REQUIRED", "请确认导出包含连接凭据的文件。")
+		return problemKey[FileAction]("CONFIRMATION_REQUIRED", "err.export.confirmationRequired", nil)
 	}
 	s.workspace.mu.Lock()
 	format, err := s.workspace.workspace.TargetFormat(ctx, request.TargetID)
 	s.workspace.mu.Unlock()
 	delivery, ok := deliveryFormatFor(format)
 	if err != nil || !ok {
-		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
+		return problemKey[FileAction]("ARTIFACT_MISSING", "err.export.artifactMissing", nil)
 	}
 	path, err := application.Get().Dialog.SaveFile().SetFilename("Relayloom"+delivery.extension).AddFilter(delivery.label, "*"+delivery.extension).PromptForSingleSelection()
 	if err != nil {
-		return problem[FileAction]("FILE_DIALOG_FAILED", "无法选择导出位置。")
+		return problemKey[FileAction]("FILE_DIALOG_FAILED", "err.export.fileDialogFailed", nil)
 	}
 	if path == "" {
 		return success(FileAction{Cancelled: true})
@@ -59,29 +61,29 @@ func (s *ConfigService) ExportArtifact(ctx context.Context, request ArtifactExpo
 
 func (s *ConfigService) exportArtifactToPath(ctx context.Context, request ArtifactExport, path string) Result[FileAction] {
 	if !request.ConfirmSecrets {
-		return problem[FileAction]("CONFIRMATION_REQUIRED", "请确认导出包含连接凭据的文件。")
+		return problemKey[FileAction]("CONFIRMATION_REQUIRED", "err.export.confirmationRequired2", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	format, err := s.workspace.workspace.TargetFormat(ctx, request.TargetID)
 	delivery, ok := deliveryFormatFor(format)
 	if err != nil || !ok {
-		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
+		return problemKey[FileAction]("ARTIFACT_MISSING", "err.export.artifactMissing2", nil)
 	}
 	if localSelectedPath(path) != nil || !strings.EqualFold(filepath.Ext(path), delivery.extension) {
-		return problem[FileAction]("INVALID_INPUT", "请选择本地 "+delivery.extension+" 文件。")
+		return problemKey[FileAction]("INVALID_INPUT", "err.export.extension", map[string]string{"ext": delivery.extension})
 	}
 	state, err := s.workspace.workspace.GenerationState(ctx, request.TargetID)
 	defer clear(state.Artifact)
 	if err != nil || len(state.Artifact) == 0 {
-		return problem[FileAction]("ARTIFACT_MISSING", "当前目标没有可导出的产物。")
+		return problemKey[FileAction]("ARTIFACT_MISSING", "err.export.artifactMissing3", nil)
 	}
 	digest := sha256.Sum256(state.Artifact)
 	if state.Digest != request.ExpectedDigest || state.Digest != hex.EncodeToString(digest[:]) {
-		return problem[FileAction]("REVISION_CONFLICT", "产物已更新，请检查后重新导出。")
+		return problemKey[FileAction]("REVISION_CONFLICT", "err.export.revisionConflict", nil)
 	}
 	if err := writeArtifact(path, state.Artifact); err != nil {
-		return problem[FileAction]("EXPORT_FAILED", "无法导出，请选择可写位置和新文件名。")
+		return problemKey[FileAction]("EXPORT_FAILED", "err.export.exportFailed", nil)
 	}
 	return success(FileAction{})
 }

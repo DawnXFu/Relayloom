@@ -61,6 +61,16 @@ export interface DNSResolver {
     "requirementId": string;
 }
 
+/**
+ * GeoRule refers to a GeoIP/GeoSite database entry. Relayloom never downloads
+ * or bundles these databases; the selected target does that at runtime.
+ */
+export interface GeoRule {
+    "kind": string;
+    "code": string;
+    "singboxUrl"?: string;
+}
+
 export interface Group {
     "id": string;
     "owner"?: string;
@@ -82,6 +92,14 @@ export interface RemoteRule {
     "matchKind": string;
 }
 
+/**
+ * RemoteVariants can supply a different remote payload for each target.
+ */
+export interface RemoteVariants {
+    "mihomo"?: RemoteRule | null;
+    "singbox"?: RemoteRule | null;
+}
+
 export interface RoutingPolicy {
     "id": string;
     "name": string;
@@ -94,11 +112,41 @@ export interface RuleAtom {
     "value": string;
 }
 
+export interface RulePack {
+    "schemaVersion": number;
+    "pack": RulePackMeta;
+    "ruleSets": RulePackSet[] | null;
+}
+
+export interface RulePackMeta {
+    "id": string;
+    "region": string;
+    "name": string;
+    "description": string;
+    "author"?: string;
+    "license"?: string;
+}
+
+/**
+ * RulePackSet carries one portable rule source. Its key is local to the pack.
+ */
+export interface RulePackSet {
+    "key": string;
+    "name": string;
+    "atoms"?: RuleAtom[] | null;
+    "remote"?: RemoteRule | null;
+    "remoteVariants"?: RemoteVariants | null;
+    "geo"?: GeoRule | null;
+}
+
 export interface RuleSet {
     "id": string;
-    "owner"?: string;
     "name": string;
-    "members": Ref[] | null;
+    "sourceKind": string;
+    "atoms"?: RuleAtom[] | null;
+    "remote"?: RemoteRule | null;
+    "remoteVariants"?: RemoteVariants | null;
+    "geo"?: GeoRule | null;
     "revision": string;
 }
 

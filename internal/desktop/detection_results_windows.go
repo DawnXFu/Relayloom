@@ -86,26 +86,26 @@ func readDetectionDefinitions(ctx context.Context, host *WorkspaceService, scope
 
 func (s *TasksService) ListDetectionResults(ctx context.Context, scope DetectionScope) Result[[]detection.Result] {
 	if !validDetectionScope(scope) {
-		return problem[[]detection.Result]("INVALID_INPUT", "检测范围无效。")
+		return problemKey[[]detection.Result]("INVALID_INPUT", "err.detectionresults.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	_, results, err := s.currentResults(ctx, scope)
 	if err != nil {
-		return problem[[]detection.Result]("DETECTION_READ_FAILED", "无法读取检测结果。")
+		return problemKey[[]detection.Result]("DETECTION_READ_FAILED", "err.detectionresults.detectionReadFailed", nil)
 	}
 	return success(results)
 }
 
 func (s *TasksService) GetDetectionSummary(ctx context.Context, scope DetectionScope) Result[detection.Summary] {
 	if !validDetectionScope(scope) {
-		return problem[detection.Summary]("INVALID_INPUT", "检测范围无效。")
+		return problemKey[detection.Summary]("INVALID_INPUT", "err.detectionresults.invalidInput2", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	definitions, results, err := s.currentResults(ctx, scope)
 	if err != nil {
-		return problem[detection.Summary]("DETECTION_READ_FAILED", "无法读取检测结果。")
+		return problemKey[detection.Summary]("DETECTION_READ_FAILED", "err.detectionresults.detectionReadFailed2", nil)
 	}
 	return success(detection.Summarize(definitions, results))
 }

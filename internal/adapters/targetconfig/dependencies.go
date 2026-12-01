@@ -38,11 +38,11 @@ func ResolveDNS(s generation.FullSnapshot, out Outbounds, defaultUDP func(source
 		report("TARGET_DNS_INCOMPATIBLE", s.DefaultResolverID, "dnsPolicyId")
 	}
 	for _, match := range s.DNSMatches {
-		if dns.Resolvers[match.ResolverID].Address == nil || len(match.Atoms)+len(match.Remote) == 0 {
+		if dns.Resolvers[match.ResolverID].Address == nil || len(match.Atoms)+len(match.Remote)+len(match.Geo) == 0 {
 			report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
 		}
 	}
-	// Node endpoint lookups can use the selected default's explicit bootstrap
+	// Set endpoint lookups can use the selected default's explicit bootstrap
 	// chain. This avoids needing the node itself to access its own resolver.
 	seen := make(map[string]bool)
 	for next := dns.Resolvers[dns.NodeResolver].BootstrapID; next != "" && !seen[next]; next = dns.Resolvers[next].BootstrapID {
@@ -96,55 +96,89 @@ func (d DNS) PathIssue(id string, out Outbounds) string {
 }
 
 type Provider struct {
-	Node     resources.RuleNode
+	Set      resources.RuleSet
+	Rule     *RemoteRule
+	Geo      *resources.GeoRule
 	Outbound resources.Ref
 	Address  *url.URL
 }
 
-// ResolveProviders uses existing explicit bindings because RemoteRule has no
-// independent download field. Download traffic bypasses routing rules.
-func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, formats map[string]string, report Report) []Provider {
+type RemoteRule = resources.RemoteRule
+
+// ResolveProviders uses existing explicit bindings because remote rule payloads
+// have no independent download field. Download traffic bypasses routing rules.
+// Geo entries only exist for sing-box, which materializes them as .srs sets.
+func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target string, formats map[string]string, report Report) []Provider {
 	providers := make(map[string]Provider)
 	var ordered []Provider
-	add := func(node resources.RuleNode, ref resources.Ref) {
-		if node.Remote == nil || node.ID == "" || formats[node.Remote.Format] == "" ||
-			(node.Remote.MatchKind != "domain" && node.Remote.MatchKind != "ip" && node.Remote.MatchKind != "mixed") {
-			report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
-			return
+	add := func(set resources.RuleSet, ref resources.Ref, forDNS bool) {
+		var rule *RemoteRule
+		var geo *resources.GeoRule
+		raw := ""
+		code := "REMOTE_RULE_INCOMPATIBLE"
+		if set.Geo != nil {
+			if target != "singbox" {
+				return
+			}
+			geo = set.Geo
+			raw = s.Geo.SingboxGeoURL(geo)
+			code = "TARGET_RULE_INCOMPATIBLE"
+			if forDNS {
+				code = "TARGET_DNS_INCOMPATIBLE"
+			}
+			if raw == "" || !validGeoDownloadURL(raw) {
+				report(code, set.ID, "rules")
+				return
+			}
+		} else {
+			rule = set.RemoteFor(target)
+			if rule == nil || set.ID == "" || formats[rule.Format] == "" ||
+				(rule.MatchKind != "domain" && rule.MatchKind != "ip" && rule.MatchKind != "mixed") {
+				report(code, set.ID, "rules")
+				return
+			}
+			raw = rule.URL
+			if rule.Format == "mihomo_mrs" && rule.MatchKind == "mixed" {
+				report(code, set.ID, "rules")
+				return
+			}
+			if !validRemoteDownloadURL(raw) {
+				report(code, set.ID, "rules")
+				return
+			}
 		}
-		raw := node.Remote.URL
 		address, err := url.Parse(raw)
-		if err != nil || !validHost(address.Hostname()) || address.User != nil || strings.Contains(raw, "#") ||
-			(address.Scheme != "http" && address.Scheme != "https") || len(raw) > 8192 || strings.Contains(raw, "{tag}") {
-			report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+		if err != nil {
+			report(code, set.ID, "rules")
 			return
 		}
 		if port := address.Port(); port != "" || strings.HasSuffix(address.Host, ":") {
 			if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
-				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+				report(code, set.ID, "rules")
 				return
 			}
 		}
-		if old, seen := providers[node.ID]; seen {
-			if *old.Node.Remote != *node.Remote {
-				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+		if old, seen := providers[set.ID]; seen {
+			if (old.Rule == nil) != (rule == nil) || (rule != nil && *old.Rule != *rule) ||
+				(old.Geo == nil) != (geo == nil) || (geo != nil && *old.Geo != *geo) {
+				report(code, set.ID, "rules")
 			}
 			return
 		}
 		if !out.CanDial(ref, false, nil) {
-			report("REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED", node.ID, "rules")
+			report("REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED", set.ID, "rules")
 			return
 		}
 		needsBootstrap := out.NeedsNodeDNS(ref) || !IPLiteral(address.Hostname())
 		if needsBootstrap && s.DefaultResolverID != "" && dns.NodeResolver != "" {
 			if dns.PathIssue(dns.NodeResolver, out) == "DNS_BOOTSTRAP_CYCLE" ||
 				(!IPLiteral(address.Hostname()) && dns.PathIssue(s.DefaultResolverID, out) == "DNS_BOOTSTRAP_CYCLE") {
-				report("REMOTE_RULE_BOOTSTRAP_CYCLE", node.ID, "rules")
+				report("REMOTE_RULE_BOOTSTRAP_CYCLE", set.ID, "rules")
 				return
 			}
 		}
-		provider := Provider{Node: node, Outbound: ref, Address: address}
-		providers[node.ID] = provider
+		provider := Provider{Set: set, Rule: rule, Geo: geo, Outbound: ref, Address: address}
+		providers[set.ID] = provider
 		ordered = append(ordered, provider)
 	}
 	// Prefer the first explicitly reachable routing binding, including when
@@ -154,12 +188,15 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, formats
 			continue
 		}
 		for _, remote := range route.Remote {
-			add(remote, route.Outbound)
+			add(remote, route.Outbound, false)
+		}
+		for _, geo := range route.Geo {
+			add(geo, route.Outbound, false)
 		}
 	}
 	for _, match := range s.DNSMatches {
 		for _, remote := range match.Remote {
-			if remote.Remote == nil || remote.Remote.MatchKind != "domain" {
+			if rule := remote.RemoteFor(target); rule == nil || !remote.RemoteDNSApplicable() {
 				report("TARGET_DNS_INCOMPATIBLE", remote.ID, "dnsPolicyId")
 				continue
 			}
@@ -168,7 +205,18 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, formats
 			if existing, found := providers[remote.ID]; found {
 				ref = existing.Outbound
 			}
-			add(remote, ref)
+			add(remote, ref, true)
+		}
+		for _, geo := range match.Geo {
+			if geo.Geo == nil || geo.Geo.Kind != "geosite" {
+				report("TARGET_DNS_INCOMPATIBLE", geo.ID, "dnsPolicyId")
+				continue
+			}
+			ref := dns.Resolvers[match.ResolverID].Outbound
+			if existing, found := providers[geo.ID]; found {
+				ref = existing.Outbound
+			}
+			add(geo, ref, true)
 		}
 	}
 	for _, route := range s.Routes {
@@ -176,10 +224,28 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, formats
 			continue
 		}
 		for _, remote := range route.Remote {
-			add(remote, route.Outbound)
+			add(remote, route.Outbound, false)
+		}
+		for _, geo := range route.Geo {
+			add(geo, route.Outbound, false)
 		}
 	}
 	return ordered
+}
+
+func validRemoteDownloadURL(raw string) bool {
+	address, err := url.Parse(raw)
+	return err == nil && validHost(address.Hostname()) && address.User == nil && !strings.Contains(raw, "#") &&
+		(address.Scheme == "http" || address.Scheme == "https") && len(raw) <= 8192 && !strings.Contains(raw, "{tag}")
+}
+
+func validGeoDownloadURL(raw string) bool {
+	if len(raw) > 2048 || strings.ContainsAny(raw, " \t\r\n#") {
+		return false
+	}
+	address, err := url.Parse(raw)
+	return err == nil && address.Hostname() != "" && address.User == nil && address.Fragment == "" &&
+		(address.Scheme == "http" || address.Scheme == "https")
 }
 
 func ValidRoutes(s generation.FullSnapshot, format string) bool {
@@ -187,7 +253,7 @@ func ValidRoutes(s generation.FullSnapshot, format string) bool {
 		return false
 	}
 	for index, r := range s.Routes {
-		if r.Final != (index == len(s.Routes)-1) || r.Final && len(r.Atoms)+len(r.Remote) > 0 {
+		if r.Final != (index == len(s.Routes)-1) || r.Final && len(r.Atoms)+len(r.Remote)+len(r.Geo) > 0 {
 			return false
 		}
 	}

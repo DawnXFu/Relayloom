@@ -19,17 +19,19 @@ import { RoutingPage, DNSPage } from './features/policies/PolicyEditors';
 import { WorkspaceSettingsPanel } from './features/settings/WorkspaceSettings';
 import { SourceImports } from './features/sources/SourceImports';
 import { useWorkbench } from './shared/workbench';
+import { t } from './shared/i18n';
+import type { MessageKey } from './shared/i18n';
 
 const navigation = [
-  { id: 'configurations', title: '配置工作台', icon: ProfileOutlined, page: NodeConfigurations },
-  { id: 'sources', title: '代理来源', group: '资源库', icon: CloudOutlined, page: SourceImports },
-  { id: 'groups', title: '代理组', group: '资源库', icon: ApartmentOutlined, page: GroupsPage },
-  { id: 'rules', title: '规则资源', group: '资源库', icon: FileSearchOutlined, page: RulesPage },
-  { id: 'routing', title: '分流策略', group: '策略库', icon: DeploymentUnitOutlined, page: RoutingPage },
-  { id: 'dns', title: 'DNS 策略', group: '策略库', icon: DatabaseOutlined, page: DNSPage },
-  { id: 'logs', title: '日志', group: '系统', icon: FileTextOutlined, page: ActivityLogsPage },
-  { id: 'settings', title: '设置', group: '系统', icon: SettingOutlined, page: WorkspaceSettingsPanel },
-] as const;
+  { id: 'configurations', titleKey: 'nav.configurations', icon: ProfileOutlined, page: NodeConfigurations },
+  { id: 'sources', titleKey: 'nav.sources', groupKey: 'nav.group.resources', icon: CloudOutlined, page: SourceImports },
+  { id: 'groups', titleKey: 'nav.groups', groupKey: 'nav.group.resources', icon: ApartmentOutlined, page: GroupsPage },
+  { id: 'rules', titleKey: 'nav.rules', groupKey: 'nav.group.resources', icon: FileSearchOutlined, page: RulesPage },
+  { id: 'routing', titleKey: 'nav.routing', groupKey: 'nav.group.policies', icon: DeploymentUnitOutlined, page: RoutingPage },
+  { id: 'dns', titleKey: 'nav.dns', groupKey: 'nav.group.policies', icon: DatabaseOutlined, page: DNSPage },
+  { id: 'logs', titleKey: 'nav.logs', groupKey: 'nav.group.system', icon: FileTextOutlined, page: ActivityLogsPage },
+  { id: 'settings', titleKey: 'nav.settings', groupKey: 'nav.group.system', icon: SettingOutlined, page: WorkspaceSettingsPanel },
+] as const satisfies readonly { id: string; titleKey: MessageKey; groupKey?: MessageKey; icon: unknown; page: unknown }[];
 
 /** Rounded accent square with three staggered white bars; matches the Windows titlebar mark. */
 export function RelayloomLogo({ size = 26 }: { size?: number }) {
@@ -84,18 +86,18 @@ export function AppShell(): ReactNode {
         <RelayloomLogo />
         {!collapsed && <strong>Relayloom</strong>}
       </div>
-      <nav aria-label="工作台导航">
+      <nav aria-label={t('app.navigation')}>
         {navigation.map((item, index) => {
-          const group = 'group' in item ? item.group : null;
+          const group = 'groupKey' in item ? t(item.groupKey) : null;
           const previous = navigation[index - 1];
-          const heading = group && (!previous || !('group' in previous) || previous.group !== group);
+          const heading = group && (!previous || !('groupKey' in previous) || t(previous.groupKey) !== group);
           return <div key={item.id}>
             {heading && <div className="nav-heading">{collapsed ? <hr /> : group}</div>}
-            <Tooltip title={collapsed ? item.title : undefined} placement="right">
+            <Tooltip title={collapsed ? t(item.titleKey) : undefined} placement="right">
               <button className={'nav-link' + (page.id === item.id ? ' selected' : '')}
-                aria-label={item.title} aria-current={page.id === item.id ? 'page' : undefined}
+                aria-label={t(item.titleKey)} aria-current={page.id === item.id ? 'page' : undefined}
                 onClick={() => { if (page.id !== item.id) wb.guard(() => { wb.closeDrawer(); wb.locate(undefined); setPage(item); localStorage.setItem('relayloom.page', item.id); }); }}>
-                <item.icon />{!collapsed && <span>{item.title}</span>}
+                <item.icon />{!collapsed && <span>{t(item.titleKey)}</span>}
               </button>
             </Tooltip>
           </div>;
@@ -104,9 +106,9 @@ export function AppShell(): ReactNode {
     </aside>
     <div className="workspace">
       <div className="topbar">
-        <nav aria-label="当前位置" className="breadcrumbs">
-          {wb.location ? <><Button type="link" size="small" onClick={() => wb.guard(() => wb.location?.close())}>{page.title}</Button>
-            <span aria-hidden>/</span><span className="truncate">{wb.location.title}</span></> : <strong>{page.title}</strong>}
+        <nav aria-label={t('app.breadcrumb')} className="breadcrumbs">
+          {wb.location ? <><Button type="link" size="small" onClick={() => wb.guard(() => wb.location?.close())}>{t(page.titleKey)}</Button>
+            <span aria-hidden>/</span><span className="truncate">{wb.location.title}</span></> : <strong>{t(page.titleKey)}</strong>}
         </nav>
       </div>
       <main><Page /></main>

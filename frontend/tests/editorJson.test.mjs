@@ -1,9 +1,9 @@
 import { deepEqual, equal, notEqual, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  atomToRuleLine, parseDNSJson, parseGroupJson, parseManualUrisJson, parseRuleNodeJson, parseRuleSetJson,
+  atomToRuleLine, parseDNSJson, parseGroupJson, parseManualUrisJson, parseRuleSetJson,
   parseRoutingJson, reorderItems, ruleAtomLabel, serializeDNSJson, serializeGroupJson, serializeManualUrisJson,
-  serializeRuleNodeJson, serializeRuleSetJson, serializeRoutingJson,
+  serializeRuleSetJson, serializeRoutingJson,
 } from '../src/shared/editorJson.ts';
 
 const ref = (kind, id) => ({ kind, id });
@@ -45,27 +45,20 @@ test('proxy group JSON validates mode, duplicates, and the selected member', () 
   throws(() => parseGroupJson(JSON.stringify({ name: '组', mode: 'fixed', members: [], selected: ref('node', 'n9') })), /固定出口必须是已添加的成员/);
 });
 
-test('rule set JSON resolves members and round-trips', () => {
-  const candidates = [candidate('rule_node', 'r1', 'AI 规则'), candidate('rule_set', 's1', '海外')];
-  const value = { name: '集合', members: [ref('rule_node', 'r1'), ref('rule_set', 's1')] };
-  deepEqual(parseRuleSetJson(serializeRuleSetJson(value, candidates), candidates), value);
-  throws(() => parseRuleSetJson(JSON.stringify({ name: '集合', members: [{ kind: 'rule_node', name: '缺失' }] }), candidates), /找不到名为/);
-});
-
-test('rule node JSON serializes canonical lines, bare arrays, and raw rule text', () => {
+test('rule set JSON serializes canonical lines, bare arrays, and raw rule text', () => {
   const atoms = [{ kind: 'suffix', value: 'openai.com' }, { kind: 'cidr', value: '2001:db8::/32' }];
   equal(ruleAtomLabel(atoms[1]), 'IP-CIDR6');
   equal(atomToRuleLine(atoms[0]), 'DOMAIN-SUFFIX,openai.com');
-  deepEqual(parseRuleNodeJson(serializeRuleNodeJson({ name: 'AI', atoms })), { name: 'AI', atoms });
-  deepEqual(parseRuleNodeJson('["DOMAIN,example.com", "IP-CIDR,192.0.2.0/24"]'),
+  deepEqual(parseRuleSetJson(serializeRuleSetJson({ name: 'AI', atoms })), { name: 'AI', atoms });
+  deepEqual(parseRuleSetJson('["DOMAIN,example.com", "IP-CIDR,192.0.2.0/24"]'),
     { name: '', atoms: [{ kind: 'domain', value: 'example.com' }, { kind: 'cidr', value: '192.0.2.0/24' }] });
-  deepEqual(parseRuleNodeJson('DOMAIN-SUFFIX,example.org\n# comment\nIP-CIDR6,2001:db8::/32'),
+  deepEqual(parseRuleSetJson('DOMAIN-SUFFIX,example.org\n# comment\nIP-CIDR6,2001:db8::/32'),
     { name: '', atoms: [{ kind: 'suffix', value: 'example.org' }, { kind: 'cidr', value: '2001:db8::/32' }] });
 });
-test('rule node JSON reports a clear line error for malformed rules', () => {
-  throws(() => parseRuleNodeJson('DOMAIN-SUFFIX'), /第 1 行/);
-  throws(() => parseRuleNodeJson('NOT-A-TYPE,value'), /未知规则类型/);
-  throws(() => parseRuleNodeJson('{ bad json'), /JSON 格式无效/);
+test('rule set JSON reports a clear line error for malformed rules', () => {
+  throws(() => parseRuleSetJson('DOMAIN-SUFFIX'), /第 1 行/);
+  throws(() => parseRuleSetJson('NOT-A-TYPE,value'), /未知规则类型/);
+  throws(() => parseRuleSetJson('{ bad json'), /JSON 格式无效/);
 });
 
 test('routing JSON preserves existing classification ids and pins one final rule', () => {

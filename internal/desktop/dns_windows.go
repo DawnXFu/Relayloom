@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"slices"
 	"strconv"
 	"time"
 
@@ -20,7 +19,7 @@ func (s *PoliciesService) ListDNS(ctx context.Context) Result[[]resources.DNSPol
 	defer s.workspace.mu.Unlock()
 	items, err := s.workspace.workspace.DNSPolicies(ctx)
 	if err != nil {
-		return problem[[]resources.DNSPolicy]("POLICY_READ_FAILED", "无法读取 DNS 策略。")
+		return problemKey[[]resources.DNSPolicy]("POLICY_READ_FAILED", "err.dns.policyReadFailed", nil)
 	}
 	if items == nil {
 		items = []resources.DNSPolicy{}
@@ -43,14 +42,14 @@ func (s *PoliciesService) dns(ctx context.Context, id string) (*resources.DNSPol
 
 func (s *PoliciesService) CreateDNS(ctx context.Context, draft DNSDraft) Result[resources.DNSPolicy] {
 	if draft.Policy.ID != "" || draft.ExpectedRevision != "" {
-		return problem[resources.DNSPolicy]("INVALID_INPUT", "新 DNS 策略无需提供标识或版本。")
+		return problemKey[resources.DNSPolicy]("INVALID_INPUT", "err.dns.invalidInput", nil)
 	}
 	return s.saveDNS(ctx, draft)
 }
 
 func (s *PoliciesService) UpdateDNS(ctx context.Context, draft DNSDraft) Result[resources.DNSPolicy] {
 	if !validUUID(draft.Policy.ID) {
-		return problem[resources.DNSPolicy]("INVALID_INPUT", "DNS 策略标识无效。")
+		return problemKey[resources.DNSPolicy]("INVALID_INPUT", "err.dns.invalidInput2", nil)
 	}
 	return s.saveDNS(ctx, draft)
 }
@@ -60,55 +59,23 @@ func (s *PoliciesService) CopyDNS(ctx context.Context, request RuleCopyRequest) 
 	defer s.workspace.mu.Unlock()
 	prior, err := s.dns(ctx, request.ID)
 	if err != nil || prior == nil {
-		return problem[resources.DNSPolicy]("NOT_FOUND", "找不到 DNS 策略。")
+		return problemKey[resources.DNSPolicy]("NOT_FOUND", "err.dns.notFound", nil)
 	}
 	if prior.Revision != request.ExpectedRevision {
-		return problem[resources.DNSPolicy]("REVISION_CONFLICT", "DNS 策略已更改，请重新读取。")
+		return problemKey[resources.DNSPolicy]("REVISION_CONFLICT", "err.dns.revisionConflict", nil)
 	}
 	graph, err := s.workspace.workspace.RuleGraph(ctx)
 	if err != nil {
-		return problem[resources.DNSPolicy]("RESOURCE_READ_FAILED", "无法读取规则集。")
+		return problemKey[resources.DNSPolicy]("RESOURCE_READ_FAILED", "err.dns.resourceReadFailed", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[resources.DNSPolicy]("INTERNAL_ERROR", "无法分配 DNS 策略标识。")
+		return problemKey[resources.DNSPolicy]("INTERNAL_ERROR", "err.dns.internalError", nil)
 	}
 	policy := *prior
 	policy.ID, policy.Name = id.String(), request.Name
-	owned := make(map[string]string)
-	graph.Identities[policy.ID] = resources.Identity{Kind: "dns_policy"}
-	for key, set := range graph.Sets {
-		if set.Owner == prior.ID {
-			next, err := uuid.NewRandom()
-			if err != nil {
-				return problem[resources.DNSPolicy]("INTERNAL_ERROR", "无法分配私有规则集标识。")
-			}
-			owned[key] = next.String()
-		}
-	}
-	var copies []resources.RuleSet
-	for key, next := range owned {
-		set := graph.Sets[key]
-		set.ID, set.Owner, set.Members = next, policy.ID, slices.Clone(set.Members)
-		for i, member := range set.Members {
-			if mapped := owned[member.ID]; mapped != "" {
-				set.Members[i].ID = mapped
-			}
-		}
-		graph.Identities[next] = resources.Identity{Kind: "rule_set", Owner: policy.ID}
-		graph.Sets[next] = set
-		copies = append(copies, set)
-	}
-	for _, set := range copies {
-		if code := graph.ValidateSet(set, nil); code != "" {
-			return problem[resources.DNSPolicy](code, "无法复制私有规则集。")
-		}
-	}
-	for i := range policy.Matches {
-		if mapped := owned[policy.Matches[i].RuleSetID]; mapped != "" {
-			policy.Matches[i].RuleSetID = mapped
-		}
-	}
+	// Rule sets are shared library resources: a copied policy keeps pointing at
+	// the same sets instead of cloning them.
 	for i := range policy.Requirements {
 		policy.Requirements[i].ID = "copy-" + policy.Requirements[i].ID
 	}
@@ -124,14 +91,14 @@ func (s *PoliciesService) CopyDNS(ctx context.Context, request RuleCopyRequest) 
 		policy.Matches[i].ResolverID = "copy-" + policy.Matches[i].ResolverID
 	}
 	if err := assignDNSIDs(&policy, nil); err != nil {
-		return problem[resources.DNSPolicy]("INTERNAL_ERROR", "无法分配 DNS 副本标识。")
+		return problemKey[resources.DNSPolicy]("INTERNAL_ERROR", "err.dns.internalError2", nil)
 	}
 	if code := graph.ValidateDNS(policy, nil); code != "" {
-		return problem[resources.DNSPolicy](code, "DNS 策略引用当前无法复制。")
+		return problemKey[resources.DNSPolicy](code, "err.dns.code", nil)
 	}
-	saved, err := s.workspace.workspace.SaveDNSPolicy(ctx, policy, nil, copies)
+	saved, err := s.workspace.workspace.SaveDNSPolicy(ctx, policy, nil)
 	if err != nil {
-		return problem[resources.DNSPolicy]("POLICY_SAVE_FAILED", "无法保存 DNS 副本。")
+		return problemKey[resources.DNSPolicy]("POLICY_SAVE_FAILED", "err.dns.policySaveFailed", nil)
 	}
 	emitResourceDefinition("dns_policy", saved.ID, saved.Revision)
 	return success(saved)
@@ -146,31 +113,31 @@ func (s *PoliciesService) saveDNS(ctx context.Context, draft DNSDraft) Result[re
 		var err error
 		prior, err = s.dns(ctx, policy.ID)
 		if err != nil || prior == nil {
-			return problem[resources.DNSPolicy]("NOT_FOUND", "找不到 DNS 策略。")
+			return problemKey[resources.DNSPolicy]("NOT_FOUND", "err.dns.notFound2", nil)
 		}
 		if prior.Revision != draft.ExpectedRevision {
-			return problem[resources.DNSPolicy]("REVISION_CONFLICT", "DNS 策略已更改，请重新读取。")
+			return problemKey[resources.DNSPolicy]("REVISION_CONFLICT", "err.dns.revisionConflict2", nil)
 		}
 	} else {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.DNSPolicy]("INTERNAL_ERROR", "无法分配 DNS 策略标识。")
+			return problemKey[resources.DNSPolicy]("INTERNAL_ERROR", "err.dns.internalError3", nil)
 		}
 		policy.ID = id.String()
 	}
 	if err := assignDNSIDs(&policy, prior); err != nil {
-		return problem[resources.DNSPolicy]("INVALID_INPUT", "DNS 解析器或逻辑出口标识无效。")
+		return problemKey[resources.DNSPolicy]("INVALID_INPUT", "err.dns.invalidInput3", nil)
 	}
 	graph, err := s.workspace.workspace.RuleGraph(ctx)
 	if err != nil {
-		return problem[resources.DNSPolicy]("RESOURCE_READ_FAILED", "无法读取规则集。")
+		return problemKey[resources.DNSPolicy]("RESOURCE_READ_FAILED", "err.dns.resourceReadFailed2", nil)
 	}
 	if code := graph.ValidateDNS(policy, prior); code != "" {
-		return problem[resources.DNSPolicy](code, "请检查解析器、逻辑出口、引导链和域名匹配。")
+		return problemKey[resources.DNSPolicy](code, "err.dns.code2", nil)
 	}
-	saved, err := s.workspace.workspace.SaveDNSPolicy(ctx, policy, prior, nil)
+	saved, err := s.workspace.workspace.SaveDNSPolicy(ctx, policy, prior)
 	if err != nil {
-		return problem[resources.DNSPolicy]("POLICY_SAVE_FAILED", "无法保存 DNS 策略。")
+		return problemKey[resources.DNSPolicy]("POLICY_SAVE_FAILED", "err.dns.policySaveFailed2", nil)
 	}
 	emitResourceDefinition("dns_policy", saved.ID, saved.Revision)
 	return success(saved)
@@ -242,22 +209,22 @@ func (s *PoliciesService) PreviewDeleteDNS(ctx context.Context, request RuleImpa
 	defer s.workspace.mu.Unlock()
 	policy, err := s.dns(ctx, request.ID)
 	if err != nil || policy == nil {
-		return problem[GroupImpact]("NOT_FOUND", "找不到 DNS 策略。")
+		return problemKey[GroupImpact]("NOT_FOUND", "err.dns.notFound3", nil)
 	}
 	if policy.Revision != request.ExpectedRevision {
-		return problem[GroupImpact]("REVISION_CONFLICT", "DNS 策略已更改。")
+		return problemKey[GroupImpact]("REVISION_CONFLICT", "err.dns.revisionConflict3", nil)
 	}
 	dependents, err := s.workspace.deletionImpact(ctx, policy.ID)
 	if err != nil {
-		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+		return problemKey[GroupImpact]("RESOURCE_READ_FAILED", "err.dns.resourceReadFailed3", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[GroupImpact]("WORKSPACE_UNAVAILABLE", "err.dns.workspaceUnavailable", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
+		return problemKey[GroupImpact]("INTERNAL_ERROR", "err.dns.internalError4", nil)
 	}
 	token := id.String()
 	s.pendingDNS = &dnsDeletion{id: policy.ID, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
@@ -269,12 +236,12 @@ func (s *PoliciesService) DeleteDNS(ctx context.Context, confirmation GroupConfi
 	defer s.workspace.mu.Unlock()
 	pending := s.pendingDNS
 	if pending == nil || pending.token != confirmation.Token || !time.Now().Before(pending.expires) {
-		return problem[string]("STALE_CONFIRMATION", "请重新预览删除影响。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.dns.staleConfirmation", nil)
 	}
 	s.pendingDNS = nil
 	seq, err := s.workspace.workspace.DeleteDNSPolicy(ctx, pending.id, pending.seq)
 	if err != nil {
-		return problem[string]("STALE_CONFIRMATION", "工作区已更改，请重新预览。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.dns.staleConfirmation2", nil)
 	}
 	emitResourceDefinition("dns_policy", pending.id, seq)
 	return success(seq)

@@ -247,11 +247,8 @@ func i18Configure(t *testing.T, ctx context.Context, host *WorkspaceService, con
 	a := requireGenerationResult(t, library.CreateGroup(ctx, GroupDraft{Name: "Public A + B", Mode: "select",
 		Members: append(sourceRefs(alpha), resources.Ref{Kind: "group", ID: b.ID}),
 	}))
-	rule := requireGenerationResult(t, library.SaveRuleNode(ctx, RuleNodeDraft{Name: "Example domain", SourceKind: "manual",
+	set := requireGenerationResult(t, library.SaveRuleSet(ctx, RuleSetDraft{Name: "Example domain", SourceKind: "manual",
 		Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},
-	}))
-	set := requireGenerationResult(t, library.SaveRuleSet(ctx, RuleSetDraft{Name: "Shared domain rules",
-		Members: []resources.Ref{{Kind: "rule_node", ID: rule.ID}},
 	}))
 	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Shared routing",
 		Classifications: []resources.Classification{{Name: "Match", RuleSetIDs: []string{set.ID}}, {Name: "Final", Final: true}},

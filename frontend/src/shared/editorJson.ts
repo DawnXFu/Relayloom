@@ -36,12 +36,14 @@ const RULE_KIND_BY_LABEL: Record<string, string> = {
   DOMAIN: 'domain', 'DOMAIN-SUFFIX': 'suffix', 'DOMAIN-KEYWORD': 'keyword', 'IP-CIDR': 'cidr', 'IP-CIDR6': 'cidr',
 };
 
+import { t } from './i18nCore.ts';
+
 function fail(message: string): never {
   throw new Error(message);
 }
 
 function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label}必须是 JSON 对象。`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(t('editor.json.object', { label }));
   return value as Record<string, unknown>;
 }
 
@@ -49,24 +51,24 @@ function parseJsonDocument(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch (error) {
-    fail('JSON 格式无效：' + (error instanceof Error ? error.message : String(error)));
+    fail(t('editor.json.invalid', { detail: error instanceof Error ? error.message : String(error) }));
   }
 }
 
 function requireName(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim()) fail(`${label}名称不能为空。`);
+  if (typeof value !== 'string' || !value.trim()) fail(t('editor.name.required', { label }));
   return value.trim();
 }
 
 function requireString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim()) fail(`${label}不能为空。`);
+  if (typeof value !== 'string' || !value.trim()) fail(t('editor.value.required', { label }));
   return value.trim();
 }
 
 function ensureUnique(ids: string[], label: string) {
   const seen = new Set<string>();
   for (const id of ids) {
-    if (seen.has(id)) fail(`${label}「${id}」重复。`);
+    if (seen.has(id)) fail(t('editor.value.duplicate', { label, id }));
     seen.add(id);
   }
 }
@@ -87,14 +89,14 @@ function uniqueById(candidates: CandidateHint[]) {
 function resolveRef(raw: unknown, candidates: CandidateHint[], label: string): EditorRef {
   const record = asRecord(raw, label);
   const kind = typeof record.kind === 'string' ? record.kind.trim() : '';
-  if (!kind) fail(`${label}缺少 kind。`);
+  if (!kind) fail(t('editor.kind.required', { label }));
   const id = typeof record.id === 'string' ? record.id.trim() : '';
   if (id) return { kind, id };
   const name = typeof record.name === 'string' ? record.name.trim() : '';
-  if (!name) fail(`${label}需要提供 id 或 name。`);
+  if (!name) fail(t('editor.ref.required', { label }));
   const matches = uniqueById(candidates).filter((candidate) => candidate.kind === kind && candidate.label === name);
-  if (!matches.length) fail(`找不到名为「${name}」的候选${label}。`);
-  if (matches.length > 1) fail(`候选「${name}」不唯一，请改用 id 指定${label}。`);
+  if (!matches.length) fail(t('editor.ref.notFound', { name, label }));
+  if (matches.length > 1) fail(t('editor.ref.ambiguous', { name, label }));
   return { kind, id: matches[0].id };
 }
 
@@ -141,26 +143,27 @@ export function serializeGroupJson(
 }
 
 export function parseGroupJson(text: string, candidates: CandidateHint[] = []): GroupJson {
-  const document = asRecord(parseJsonDocument(text), '代理组');
-  const name = requireName(document.name, '代理组');
+  const label = t('editor.label.group');
+  const document = asRecord(parseJsonDocument(text), label);
+  const name = requireName(document.name, label);
   let mode = 'select';
   if (document.mode !== undefined) {
     if (typeof document.mode !== 'string' || !(GROUP_MODES as readonly string[]).includes(document.mode)) {
-      fail('选择方式必须是 fixed、select 或 urltest。');
+      fail(t('editor.group.mode'));
     }
     mode = document.mode;
   }
-  if (!Array.isArray(document.members)) fail('members 必须是数组。');
-  const members = document.members.map((raw) => resolveRef(raw, candidates, '成员'));
+  if (!Array.isArray(document.members)) fail(t('editor.members.array'));
+  const members = document.members.map((raw) => resolveRef(raw, candidates, t('editor.label.member')));
   for (let index = 0; index < members.length; index++) {
     for (let other = index + 1; other < members.length; other++) {
-      if (sameRef(members[index], members[other])) fail('成员「' + members[index].id + '」重复。');
+      if (sameRef(members[index], members[other])) fail(t('editor.member.duplicate', { id: members[index].id }));
     }
   }
   let selected: EditorRef | null = null;
   if (document.selected !== undefined && document.selected !== null) {
-    selected = resolveRef(document.selected, candidates, '固定出口');
-    if (!members.some((member) => sameRef(member, selected!))) fail('固定出口必须是已添加的成员。');
+    selected = resolveRef(document.selected, candidates, t('editor.label.fixed'));
+    if (!members.some((member) => sameRef(member, selected!))) fail(t('editor.fixed.member'));
   }
   if (mode !== 'fixed') selected = null;
   return { name, mode, selected, members };
@@ -168,35 +171,6 @@ export function parseGroupJson(text: string, candidates: CandidateHint[] = []): 
 
 // ---------------------------------------------------------------------------
 // Rule sets
-// ---------------------------------------------------------------------------
-
-export type RuleSetJson = { name: string; members: EditorRef[] };
-
-export function serializeRuleSetJson(
-  value: { name: string; members?: EditorRef[] | null },
-  candidates: CandidateHint[] = [],
-): string {
-  return JSON.stringify({
-    name: value.name,
-    members: (value.members ?? []).map((ref) => renderRef(ref, candidates)),
-  }, null, 2);
-}
-
-export function parseRuleSetJson(text: string, candidates: CandidateHint[] = []): RuleSetJson {
-  const document = asRecord(parseJsonDocument(text), '规则集');
-  const name = requireName(document.name, '规则集');
-  if (!Array.isArray(document.members)) fail('members 必须是数组。');
-  const members = document.members.map((raw) => resolveRef(raw, candidates, '成员'));
-  for (let index = 0; index < members.length; index++) {
-    for (let other = index + 1; other < members.length; other++) {
-      if (sameRef(members[index], members[other])) fail('成员「' + members[index].id + '」重复。');
-    }
-  }
-  return { name, members };
-}
-
-// ---------------------------------------------------------------------------
-// Rule node atoms and rules
 // ---------------------------------------------------------------------------
 
 export function ruleAtomLabel(atom: RuleAtom): string {
@@ -215,32 +189,32 @@ export function parseRuleLines(text: string): RuleAtom[] {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const parts = line.split(',').map((part) => part.trim());
-    if (parts.length !== 2 || !parts[0] || !parts[1]) fail(`第 ${index + 1} 行：请使用「类型,值」，每行一条。`);
+    if (parts.length !== 2 || !parts[0] || !parts[1]) fail(t('editor.rule.lineFormat', { line: index + 1 }));
     const kind = RULE_KIND_BY_LABEL[parts[0].toUpperCase()];
-    if (!kind) fail(`第 ${index + 1} 行：未知规则类型「${parts[0]}」。`);
+    if (!kind) fail(t('editor.rule.lineType', { line: index + 1, type: parts[0] }));
     atoms.push({ kind, value: parts[1] });
   });
   return atoms;
 }
 
-export type RuleNodeJson = { name: string; atoms: RuleAtom[] };
+export type RuleSetJson = { name: string; atoms: RuleAtom[] };
 
-export function serializeRuleNodeJson(value: { name?: string; atoms?: RuleAtom[] | null }): string {
+export function serializeRuleSetJson(value: { name?: string; atoms?: RuleAtom[] | null }): string {
   return JSON.stringify({
     name: value.name ?? '',
     rules: (value.atoms ?? []).map(atomToRuleLine),
   }, null, 2);
 }
 
-export function parseRuleNodeJson(text: string): RuleNodeJson {
+export function parseRuleSetJson(text: string): RuleSetJson {
   const source = String(text ?? '').trim();
-  if (!source) fail('规则内容为空。');
+  if (!source) fail(t('editor.rule.empty'));
   if (source.startsWith('{') || source.startsWith('[')) {
     const document = parseJsonDocument(source);
     if (Array.isArray(document)) return { name: '', atoms: ruleStringsToAtoms(document) };
-    const record = asRecord(document, '规则节点');
+    const record = asRecord(document, t('editor.label.ruleset'));
     const name = typeof record.name === 'string' ? record.name : '';
-    if (!Array.isArray(record.rules)) fail('rules 必须是字符串数组。');
+    if (!Array.isArray(record.rules)) fail(t('editor.rule.array'));
     return { name, atoms: ruleStringsToAtoms(record.rules) };
   }
   // Fallback: the user pasted raw rule lines instead of JSON.
@@ -249,7 +223,7 @@ export function parseRuleNodeJson(text: string): RuleNodeJson {
 
 function ruleStringsToAtoms(rules: unknown[]): RuleAtom[] {
   const lines = rules.map((rule, index) => {
-    if (typeof rule !== 'string' || !rule.trim()) fail(`第 ${index + 1} 条规则必须是非空字符串。`);
+    if (typeof rule !== 'string' || !rule.trim()) fail(t('editor.rule.item', { line: index + 1 }));
     return rule;
   });
   return parseRuleLines(lines.join('\n'));
@@ -275,35 +249,37 @@ export function serializeRoutingJson(
 }
 
 function resolveRuleSetToken(token: unknown, ruleSets: RuleSetOption[]): string {
-  if (typeof token !== 'string' || !token.trim()) fail('规则集引用必须是非空字符串。');
+  if (typeof token !== 'string' || !token.trim()) fail(t('editor.ruleset.refString'));
   const value = token.trim();
   if (ruleSets.some((set) => set.id === value)) return value;
   const byName = ruleSets.filter((set) => set.name === value);
   if (byName.length === 1) return byName[0].id;
-  if (byName.length > 1) fail(`规则集「${value}」不唯一，请改用 id。`);
-  fail(`找不到规则集「${value}」。`);
+  if (byName.length > 1) fail(t('editor.ruleset.ambiguous', { value }));
+  fail(t('editor.ruleset.notFound', { value }));
 }
 
 export function parseRoutingJson(
   text: string,
   context: { ruleSets?: RuleSetOption[]; existing?: Classification[] } = {},
 ): RoutingJson {
-  const document = asRecord(parseJsonDocument(text), '分流策略');
-  const name = requireName(document.name, '分流策略');
-  if (!Array.isArray(document.classifications)) fail('classifications 必须是数组。');
+  const label = t('editor.label.routing');
+  const document = asRecord(parseJsonDocument(text), label);
+  const name = requireName(document.name, label);
+  if (!Array.isArray(document.classifications)) fail(t('editor.routing.classifications'));
   const ruleSets = context.ruleSets ?? [];
   const byName = new Map((context.existing ?? []).map((row) => [row.name, row]));
   const rows = document.classifications.map((raw, index): Classification => {
-    const record = asRecord(raw, `分类 ${index + 1}`);
-    const rowName = requireName(record.name, `分类 ${index + 1}`);
+    const rowLabel = t('editor.label.classification', { index: index + 1 });
+    const record = asRecord(raw, rowLabel);
+    const rowName = requireName(record.name, rowLabel);
     const id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : byName.get(rowName)?.id ?? '';
     const tokens: unknown[] = [];
     if (record.ruleSetIds !== undefined) {
-      if (!Array.isArray(record.ruleSetIds)) fail(`分类「${rowName}」的 ruleSetIds 必须是数组。`);
+      if (!Array.isArray(record.ruleSetIds)) fail(t('editor.routing.ruleSetIds', { name: rowName }));
       tokens.push(...record.ruleSetIds);
     }
     if (record.ruleSets !== undefined) {
-      if (!Array.isArray(record.ruleSets)) fail(`分类「${rowName}」的 ruleSets 必须是数组。`);
+      if (!Array.isArray(record.ruleSets)) fail(t('editor.routing.ruleSets', { name: rowName }));
       tokens.push(...record.ruleSets);
     }
     const ruleSetIds: string[] = [];
@@ -314,10 +290,10 @@ export function parseRoutingJson(
     return { id, name: rowName, ruleSetIds, isFinal: record.isFinal === true };
   });
   const finals = rows.filter((row) => row.isFinal);
-  if (finals.length !== 1) fail('必须且只能有一个 isFinal: true 的末尾兜底分类。');
+  if (finals.length !== 1) fail(t('editor.routing.final'));
   const ordered = [...rows.filter((row) => !row.isFinal), finals[0]];
   const ids = ordered.map((row) => row.id).filter(Boolean);
-  ensureUnique(ids, '分类 id');
+  ensureUnique(ids, t('editor.label.classificationId'));
   return { name, classifications: ordered };
 }
 
@@ -342,24 +318,28 @@ export function serializeDNSJson(value: DNSPolicyShape): string {
 }
 
 export function parseDNSJson(text: string, context: { ruleSets?: RuleSetOption[] } = {}): DNSPolicyShape {
-  const document = asRecord(parseJsonDocument(text), 'DNS 策略');
-  const name = requireName(document.name, 'DNS 策略');
-  if (document.requirements !== undefined && !Array.isArray(document.requirements)) fail('requirements 必须是数组。');
+  const label = t('editor.label.dns');
+  const document = asRecord(parseJsonDocument(text), label);
+  const name = requireName(document.name, label);
+  if (document.requirements !== undefined && !Array.isArray(document.requirements)) fail(t('editor.dns.requirements'));
   const requirements: DNSRequirement[] = (document.requirements as unknown[] | undefined ?? []).map((raw, index) => {
-    const record = asRecord(raw, `逻辑出口 ${index + 1}`);
-    return { id: requireString(record.id, `逻辑出口 ${index + 1} 的 id`), name: requireName(record.name, `逻辑出口 ${index + 1}`) };
+    const record = asRecord(raw, t('editor.label.requirement', { index: index + 1 }));
+    return {
+      id: requireString(record.id, t('editor.label.requirementId', { index: index + 1 })),
+      name: requireName(record.name, t('editor.label.requirement', { index: index + 1 })),
+    };
   });
-  ensureUnique(requirements.map((row) => row.id), '逻辑出口 id');
-  if (document.resolvers !== undefined && !Array.isArray(document.resolvers)) fail('resolvers 必须是数组。');
+  ensureUnique(requirements.map((row) => row.id), t('editor.label.requirementList'));
+  if (document.resolvers !== undefined && !Array.isArray(document.resolvers)) fail(t('editor.dns.resolvers'));
   const resolvers: DNSResolver[] = (document.resolvers as unknown[] | undefined ?? []).map((raw, index) => {
-    const record = asRecord(raw, `解析器 ${index + 1}`);
-    const id = requireString(record.id, `解析器 ${index + 1} 的 id`);
+    const record = asRecord(raw, t('editor.label.resolver', { index: index + 1 }));
+    const id = requireString(record.id, t('editor.label.resolverId', { index: index + 1 }));
     const protocol = typeof record.protocol === 'string' ? record.protocol : 'udp';
     if (!(DNS_PROTOCOLS as readonly string[]).includes(protocol)) {
-      fail(`解析器「${id}」的协议必须是 udp、tcp、tls 或 https。`);
+      fail(t('editor.resolver.protocol', { id }));
     }
-    const requirementId = requireString(record.requirementId, `解析器「${id}」的逻辑出口`);
-    if (!requirements.some((row) => row.id === requirementId)) fail(`解析器「${id}」引用了不存在的逻辑出口。`);
+    const requirementId = requireString(record.requirementId, t('editor.label.resolverRequirement', { id }));
+    if (!requirements.some((row) => row.id === requirementId)) fail(t('editor.resolver.requirement', { id }));
     const resolver: DNSResolver = {
       id,
       name: typeof record.name === 'string' ? record.name : '',
@@ -370,21 +350,21 @@ export function parseDNSJson(text: string, context: { ruleSets?: RuleSetOption[]
     if (typeof record.bootstrapId === 'string' && record.bootstrapId.trim()) resolver.bootstrapId = record.bootstrapId.trim();
     return resolver;
   });
-  ensureUnique(resolvers.map((row) => row.id), '解析器 id');
+  ensureUnique(resolvers.map((row) => row.id), t('editor.label.resolverList'));
   for (const resolver of resolvers) {
     if (resolver.bootstrapId && !resolvers.some((row) => row.id === resolver.bootstrapId)) {
-      fail(`解析器「${resolver.id}」的引导解析器不存在。`);
+      fail(t('editor.resolver.bootstrap', { id: resolver.id }));
     }
   }
   const defaultResolverId = typeof document.defaultResolverId === 'string' ? document.defaultResolverId.trim() : '';
-  if (defaultResolverId && !resolvers.some((row) => row.id === defaultResolverId)) fail('默认解析器不存在。');
-  if (document.matches !== undefined && !Array.isArray(document.matches)) fail('matches 必须是数组。');
+  if (defaultResolverId && !resolvers.some((row) => row.id === defaultResolverId)) fail(t('editor.dns.defaultResolver'));
+  if (document.matches !== undefined && !Array.isArray(document.matches)) fail(t('editor.dns.matches'));
   const matches: DNSMatch[] = (document.matches as unknown[] | undefined ?? []).map((raw, index) => {
-    const record = asRecord(raw, `域名匹配 ${index + 1}`);
+    const record = asRecord(raw, t('editor.label.match', { index: index + 1 }));
     const token = record.ruleSetId ?? record.ruleSet;
     const ruleSetId = resolveRuleSetToken(token, context.ruleSets ?? []);
-    const resolverId = requireString(record.resolverId, `域名匹配 ${index + 1} 的解析器`);
-    if (!resolvers.some((row) => row.id === resolverId)) fail(`域名匹配 ${index + 1} 引用了不存在的解析器。`);
+    const resolverId = requireString(record.resolverId, t('editor.label.matchResolver', { index: index + 1 }));
+    if (!resolvers.some((row) => row.id === resolverId)) fail(t('editor.match.resolver', { index: index + 1 }));
     return { ruleSetId, resolverId };
   });
   return { name, defaultResolverId, requirements, resolvers, matches };
@@ -400,14 +380,14 @@ export function serializeManualUrisJson(uris: string[]): string {
 
 export function parseManualUrisJson(text: string): { uris: string[] } {
   const source = String(text ?? '').trim();
-  if (!source) fail('节点链接列表为空。');
+  if (!source) fail(t('editor.uris.empty'));
   const document = parseJsonDocument(source);
-  const list = Array.isArray(document) ? document : asRecord(document, '节点链接').uris;
-  if (!Array.isArray(list)) fail('uris 必须是字符串数组。');
+  const list = Array.isArray(document) ? document : asRecord(document, t('editor.label.uri')).uris;
+  if (!Array.isArray(list)) fail(t('editor.uris.array'));
   const uris = list.map((value, index) => {
-    if (typeof value !== 'string' || !value.trim()) fail(`第 ${index + 1} 个节点链接无效。`);
+    if (typeof value !== 'string' || !value.trim()) fail(t('editor.uri.invalid', { index: index + 1 }));
     return value.trim();
   });
-  if (!uris.length) fail('节点链接列表为空。');
+  if (!uris.length) fail(t('editor.uris.empty'));
   return { uris };
 }

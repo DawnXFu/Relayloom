@@ -105,17 +105,17 @@ func (s *SourceService) prepareEditableSource(ctx context.Context, sourceID stri
 func editableSourceProblem[T any](code string) Result[T] {
 	switch code {
 	case "REMOTE_SOURCE":
-		return problem[T]("INVALID_INPUT", "远程订阅来源的节点由订阅地址决定，不能在原地编辑。")
+		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput", nil)
 	case "NOT_URI_LIST":
-		return problem[T]("INVALID_INPUT", "该来源的节点不是可编辑的 URI 列表。")
+		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput2", nil)
 	case "NOT_FOUND":
-		return problem[T]("NOT_FOUND", "找不到可编辑的来源。")
+		return problemKey[T]("NOT_FOUND", "err.sourceeditorstore.notFound", nil)
 	case "SOURCE_SAVE_FAILED":
-		return problem[T]("SOURCE_SAVE_FAILED", "无法准备可编辑来源。")
+		return problemKey[T]("SOURCE_SAVE_FAILED", "err.sourceeditorstore.sourceSaveFailed", nil)
 	case "SOURCE_READ_FAILED":
-		return problem[T]("SOURCE_READ_FAILED", "无法读取可编辑的来源。")
+		return problemKey[T]("SOURCE_READ_FAILED", "err.sourceeditorstore.sourceReadFailed", nil)
 	default:
-		return problem[T]("INVALID_INPUT", "来源标识无效。")
+		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput3", nil)
 	}
 }
 

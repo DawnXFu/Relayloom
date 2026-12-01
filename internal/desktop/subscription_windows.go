@@ -38,7 +38,7 @@ func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request Group
 	entry, err := s.workspace.workspace.Subscription(ctx, request.ID)
 	defer clear(entry.Token)
 	if err != nil {
-		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅状态。")
+		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable", nil)
 	}
 	status := s.deliveryStatus()
 	if entry.Enabled {
@@ -54,7 +54,7 @@ func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupReq
 	entry, err := s.workspace.workspace.Subscription(ctx, request.ID)
 	defer clear(entry.Token)
 	if err != nil || !entry.Enabled || s.subscriptionServer == nil {
-		return problem[string]("DELIVERY_UNAVAILABLE", "本机订阅当前不可用。")
+		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable2", nil)
 	}
 	return success("http://" + subscriptionEndpoint(s.subscriptionPort) + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
 }
@@ -69,14 +69,14 @@ func (s *ConfigService) ResetSubscriptionCredential(ctx context.Context, request
 
 func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabled *bool, rotate bool) Result[bool] {
 	if !validUUID(id) {
-		return problem[bool]("INVALID_INPUT", "目标标识无效。")
+		return problemKey[bool]("INVALID_INPUT", "err.subscription.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	workspace := s.workspace.workspace
 	entry, err := workspace.Subscription(ctx, id)
 	if err != nil {
-		return problem[bool]("DELIVERY_UNAVAILABLE", "无法读取本机订阅。")
+		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable3", nil)
 	}
 	defer clear(entry.Token)
 	if enabled != nil {
@@ -86,13 +86,13 @@ func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabl
 		token := make([]byte, 32)
 		defer clear(token)
 		if _, err := rand.Read(token); err != nil {
-			return problem[bool]("INTERNAL_ERROR", "无法生成订阅凭据。")
+			return problemKey[bool]("INTERNAL_ERROR", "err.subscription.internalError", nil)
 		}
 		entry.Token = token
 	}
 	digest := sha256.Sum256(entry.Token)
 	if err := workspace.SaveSubscription(ctx, id, entry, digest[:]); err != nil {
-		return problem[bool]("DELIVERY_UNAVAILABLE", "无法保存本机订阅。")
+		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable4", nil)
 	}
 	settings, _ := workspace.Settings(ctx)
 	emitDelivery(strconv.FormatInt(settings.Revision, 10), id)
@@ -108,7 +108,7 @@ func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[
 	defer s.workspace.mu.Unlock()
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅端口。")
+		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable5", nil)
 	}
 	status := s.deliveryStatus()
 	status.Port = settings.SubscriptionPort
@@ -120,7 +120,7 @@ func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[Sub
 	defer s.workspace.mu.Unlock()
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "无法读取订阅端口。")
+		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable6", nil)
 	}
 	s.subscriptionActive = true
 	s.bindSubscriptions(settings.SubscriptionPort, strconv.FormatInt(settings.Revision, 10))
@@ -134,12 +134,9 @@ func (s *ConfigService) deliveryStatus() SubscriptionStatus {
 		if code == "" {
 			code = "DELIVERY_UNAVAILABLE"
 		}
-		reason := "本机订阅监听未启动。"
-		if code == "SUBSCRIPTION_PORT_CONFLICT" {
-			reason = "订阅端口已占用。"
-		}
+		reason, impact, _ := diagnosticMessage(code)
 		status.State = "unavailable"
-		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: "本机订阅无法访问。"}
+		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: impact}
 	}
 	return status
 }
@@ -161,8 +158,10 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 		if errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES) {
 			s.subscriptionIssue = "SUBSCRIPTION_PORT_CONFLICT"
 		}
-		s.workspace.recordActivity("warning", "system", "本机订阅无法启动",
-			"端口 "+strconv.Itoa(port)+" 不可用。"+activityDetail(s.subscriptionIssue), s.subscriptionIssue, "")
+		entry := activityEntry("warning", "system", "activity.subscription.startFailed", "activity.subscription.startFailedDetail",
+			map[string]string{"port": strconv.Itoa(port), "reason": activityDetail(s.subscriptionIssue)})
+		entry.Code = s.subscriptionIssue
+		s.workspace.appendActivity(entry)
 		emitDelivery(seq, "")
 		return
 	}
@@ -175,12 +174,15 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 			defer s.workspace.mu.Unlock()
 			if s.subscriptionServer == server {
 				s.subscriptionServer, s.subscriptionIssue = nil, "DELIVERY_UNAVAILABLE"
-				s.workspace.recordActivity("warning", "system", "本机订阅已停止", activityDetail("DELIVERY_UNAVAILABLE"), "DELIVERY_UNAVAILABLE", "")
+				stopped := activityEntry("warning", "system", "activity.subscription.stopped", "activity.subscription.stopped", nil)
+				stopped.Code = "DELIVERY_UNAVAILABLE"
+				s.workspace.appendActivity(stopped)
 				emitDelivery(seq, "")
 			}
 		}
 	}()
-	s.workspace.recordActivity("info", "system", "本机订阅已启动", "正在 127.0.0.1:"+strconv.Itoa(port)+" 提供本机订阅。", "", "")
+	s.workspace.recordActivityKey("info", "system", "activity.subscription.started", "activity.subscription.startedDetail",
+		map[string]string{"port": strconv.Itoa(port)})
 	emitDelivery(seq, "")
 }
 

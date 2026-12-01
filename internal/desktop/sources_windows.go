@@ -16,6 +16,7 @@ import (
 	"relayloom/internal/adapters/sourceinput"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 type ImportDraft struct {
@@ -166,16 +167,16 @@ func NewSourceService(workspace *WorkspaceService) *SourceService {
 
 func (s *SourceService) PickImportFile() Result[PickedImportFile] {
 	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
-		AddFilter("代理配置与订阅", "*.yaml;*.yml;*.json;*.txt").PromptForSingleSelection()
+		AddFilter(locales.T("dialog.importSource", nil), "*.yaml;*.yml;*.json;*.txt").PromptForSingleSelection()
 	if err != nil {
-		return problem[PickedImportFile]("FILE_DIALOG_FAILED", "无法选择导入文件。")
+		return problemKey[PickedImportFile]("FILE_DIALOG_FAILED", "err.sources.fileDialogFailed", nil)
 	}
 	if path == "" {
 		return success(PickedImportFile{Cancelled: true})
 	}
 	handle, err := s.files.AddSelection(path, "source-import")
 	if err != nil {
-		return problem[PickedImportFile]("FILE_INPUT_INVALID", "无法读取文件，或文件超过 8 MiB。")
+		return problemKey[PickedImportFile]("FILE_INPUT_INVALID", "err.sources.fileInputInvalid", nil)
 	}
 	return success(PickedImportFile{Handle: handle})
 }
@@ -185,20 +186,20 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	// proxy-group concern, so appending to an existing source is rejected
 	// instead of silently creating a second entry.
 	if draft.SourceID != "" {
-		return problem[ImportPreview]("INVALID_INPUT", "每个来源仅对应一个入口，请新建来源。")
+		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.invalidInput", nil)
 	}
 	name := strings.TrimSpace(draft.Name)
 	if !validSourceName(name) {
-		return problem[ImportPreview]("INVALID_INPUT", "请填写有效的来源名称。")
+		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.invalidInput2", nil)
 	}
 	if !validImportDraft(draft) {
-		return problem[ImportPreview]("INVALID_INPUT", "请提供一种有效的输入。")
+		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.invalidInput3", nil)
 	}
 	select {
 	case s.preview <- struct{}{}:
 		defer func() { <-s.preview }()
 	default:
-		return problem[ImportPreview]("SOURCE_BUSY", "已有导入预览在进行。")
+		return problemKey[ImportPreview]("SOURCE_BUSY", "err.sources.sourceBusy", nil)
 	}
 	s.mu.Lock()
 	s.clearImport()
@@ -206,7 +207,7 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 
 	settings, key, err := s.importContext(ctx, draft.Kind == "url")
 	if err != nil {
-		return problem[ImportPreview]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
+		return problemKey[ImportPreview]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable", nil)
 	}
 	defer clear(key)
 	var value storedSourceInput
@@ -216,7 +217,7 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	case "file":
 		input, err := s.files.Consume(draft.InputHandle, "source-import")
 		if err != nil {
-			return problem[ImportPreview]("FILE_HANDLE_INVALID", "文件选择已失效，请重新选择。")
+			return problemKey[ImportPreview]("FILE_HANDLE_INVALID", "err.sources.fileHandleInvalid", nil)
 		}
 		defer clear(input)
 		value.Input = sourceinput.Parse(input)
@@ -240,11 +241,11 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	sourceID, sourceErr := uuid.NewRandom()
 	entryID, entryErr := uuid.NewRandom()
 	if errors.Join(tokenErr, sourceErr, entryErr) != nil {
-		return problem[ImportPreview]("INTERNAL_ERROR", "无法建立导入预览。")
+		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.internalError", nil)
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
-		return problem[ImportPreview]("INTERNAL_ERROR", "无法保存导入预览。")
+		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.internalError2", nil)
 	}
 	preview.Token = token.String()
 	s.mu.Lock()
@@ -308,14 +309,14 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 		exists, err := s.workspace.workspace.HasSourceEntry(ctx, s.last.EntryID)
 		s.workspace.mu.Unlock()
 		if err != nil {
-			return problem[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "无法核对上一次导入结果。")
+			return problemKey[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable2", nil)
 		}
 		if exists {
 			return success(s.last)
 		}
 	}
 	if s.pending == nil || s.pending.token != confirm.Token || !time.Now().Before(s.pending.expires) {
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "导入预览已失效，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleConfirmation", nil)
 	}
 	value := s.pending.value
 	s.workspace.mu.Lock()
@@ -333,13 +334,14 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	s.workspace.mu.Unlock()
 	if errors.Is(err, sqlite.ErrRevisionConflict) {
 		s.clearImport()
-		return problem[ImportedSourceChange]("STALE_CONFIRMATION", "工作区已更新，请重新预览。")
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleConfirmation2", nil)
 	}
 	if err != nil {
 		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "error", Category: "source",
-			Title: "来源导入未完成", Detail: activityDetail("IMPORT_FAILED"), Code: "IMPORT_FAILED",
+			Title: locales.T("activity.source.importFailed", nil), TitleKey: "activity.source.importFailed",
+			Detail: activityDetail("IMPORT_FAILED"), Code: "IMPORT_FAILED",
 			SubjectID: value.SourceID, Subject: value.Name})
-		return problem[ImportedSourceChange]("IMPORT_FAILED", "无法保存来源。")
+		return problemKey[ImportedSourceChange]("IMPORT_FAILED", "err.sources.importFailed", nil)
 	}
 	seq := strconv.FormatInt(revision, 10)
 	s.lastToken = confirm.Token
@@ -350,9 +352,10 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 			nodes++
 		}
 	}
-	s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "info", Category: "source",
-		Title: "来源已导入", Detail: "已加入 " + strconv.Itoa(nodes) + " 个可用节点",
-		SubjectID: value.SourceID, Subject: value.Name})
+	imported := activityEntry("info", "source", "activity.source.imported", "activity.source.importedDetail",
+		map[string]string{"count": strconv.Itoa(nodes)})
+	imported.SubjectID, imported.Subject = value.SourceID, value.Name
+	s.workspace.upsertActivity(imported)
 	s.clearImport()
 	emitSourceDefinition(value.SourceID, seq)
 	return success(s.last)
@@ -361,17 +364,17 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 func (s *SourceService) List(ctx context.Context, page PageRequest) Result[SourcePage] {
 	limit := pageLimit(page.Limit)
 	if limit == 0 || (page.Cursor != "" && !validUUID(page.Cursor)) {
-		return problem[SourcePage]("INVALID_INPUT", "读取范围无效。")
+		return problemKey[SourcePage]("INVALID_INPUT", "err.sources.invalidInput4", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	rows, err := s.workspace.workspace.ImportedSources(ctx, page.Cursor, limit+1)
 	if err != nil {
-		return problem[SourcePage]("SOURCE_READ_FAILED", "无法读取来源。")
+		return problemKey[SourcePage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[SourcePage]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
+		return problemKey[SourcePage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable3", nil)
 	}
 	result := SourcePage{Items: make([]SourceSummary, 0), SnapshotSeq: strconv.FormatInt(settings.Revision, 10)}
 	if len(rows) > limit {
@@ -433,29 +436,29 @@ func issueCount(input source.Input) int {
 func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordRequest) Result[RawRecordPage] {
 	limit := pageLimit(query.Limit)
 	if !validUUID(query.EntryID) || query.After < 0 || limit == 0 {
-		return problem[RawRecordPage]("INVALID_INPUT", "读取范围无效。")
+		return problemKey[RawRecordPage]("INVALID_INPUT", "err.sources.invalidInput5", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	encoded, err := s.workspace.workspace.ReadSourceInput(ctx, query.EntryID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return problem[RawRecordPage]("NOT_FOUND", "找不到入口。")
+		return problemKey[RawRecordPage]("NOT_FOUND", "err.sources.notFound", nil)
 	}
 	if err != nil {
-		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口记录。")
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed2", nil)
 	}
 	defer clear(encoded)
 	var saved storedSourceInput
 	if json.Unmarshal(encoded, &saved) != nil {
-		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口记录。")
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed3", nil)
 	}
 	ref, err := s.workspace.workspace.SourceEntry(ctx, query.EntryID)
 	if err != nil {
-		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口。")
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed4", nil)
 	}
 	graph, err := s.readGraph(ctx, ref.SourceID)
 	if err != nil {
-		return problem[RawRecordPage]("SOURCE_READ_FAILED", "无法读取入口节点关系。")
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed5", nil)
 	}
 	links := make(map[int]source.ObservationLink)
 	for _, link := range graph.Links {
@@ -465,7 +468,7 @@ func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordReque
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[RawRecordPage]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
+		return problemKey[RawRecordPage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable4", nil)
 	}
 	result := RawRecordPage{Items: make([]RawRecordSummary, 0), SnapshotSeq: strconv.FormatInt(settings.Revision, 10)}
 	for _, row := range saved.Input.Records {

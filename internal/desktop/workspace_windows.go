@@ -15,8 +15,10 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 
+	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 const restoreLifetime = 5 * time.Minute
@@ -34,16 +36,24 @@ type WorkspaceSettings struct {
 	DetectionTargets        []DetectionTarget `json:"detectionTargets"`
 	ActiveDetectionTargetID string            `json:"activeDetectionTargetId"`
 	CloseBehavior           string            `json:"closeBehavior"`
+	// Language is the stored preference: "auto", "zh-CN" or "en-US".
+	Language string `json:"language"`
+	// EffectiveLanguage is the locale actually rendered, with "auto" resolved
+	// against the Windows display language.
+	EffectiveLanguage string                 `json:"effectiveLanguage"`
+	Geo               generation.GeoSettings `json:"geo"`
 }
 
 type SettingsUpdate struct {
-	RefreshMinutes          int                `json:"refreshMinutes"`
-	SubscriptionPort        *int               `json:"subscriptionPort,omitempty"`
-	ExpectedRevision        string             `json:"expectedRevision"`
-	DetectionURL            *string            `json:"detectionUrl,omitempty"`
-	DetectionTargets        *[]DetectionTarget `json:"detectionTargets,omitempty"`
-	ActiveDetectionTargetID *string            `json:"activeDetectionTargetId,omitempty"`
-	CloseBehavior           *string            `json:"closeBehavior,omitempty"`
+	RefreshMinutes          int                     `json:"refreshMinutes"`
+	SubscriptionPort        *int                    `json:"subscriptionPort,omitempty"`
+	ExpectedRevision        string                  `json:"expectedRevision"`
+	DetectionURL            *string                 `json:"detectionUrl,omitempty"`
+	DetectionTargets        *[]DetectionTarget      `json:"detectionTargets,omitempty"`
+	ActiveDetectionTargetID *string                 `json:"activeDetectionTargetId,omitempty"`
+	CloseBehavior           *string                 `json:"closeBehavior,omitempty"`
+	Language                *string                 `json:"language,omitempty"`
+	Geo                     *generation.GeoSettings `json:"geo,omitempty"`
 }
 
 type FileAction struct {
@@ -77,6 +87,10 @@ type WorkspaceService struct {
 	rebindDelivery     func(port int, seq string)
 	autoDetection      func(context.Context, string, sourceIdentityDelta)
 	interruptDetection func(context.Context)
+	// OnLanguageChanged refreshes native chrome (tray menu) after the language
+	// preference changes. It is a field, not a method, so it never becomes a
+	// binding the frontend cannot call.
+	OnLanguageChanged func(locale string)
 }
 
 func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
@@ -94,11 +108,11 @@ func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSett
 	defer s.mu.Unlock()
 	settings, err := s.workspace.Settings(ctx)
 	if err != nil {
-		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable", nil)
 	}
 	runtime, err := loadRuntimeSettings(ctx, s.workspace)
 	if err != nil {
-		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable2", nil)
 	}
 	return success(settingsView(settings, runtime))
 }
@@ -106,34 +120,31 @@ func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSett
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
 	revision, err := strconv.ParseInt(update.ExpectedRevision, 10, 64)
 	if err != nil || revision < 0 || strconv.FormatInt(revision, 10) != update.ExpectedRevision {
-		return problem[WorkspaceSettings]("INVALID_INPUT", "设置版本无效，请重新读取。")
+		return problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.revision", nil)
 	}
 	if update.RefreshMinutes != 0 && (update.RefreshMinutes < 15 || update.RefreshMinutes > 1<<31-1) {
-		result := problem[WorkspaceSettings]("INVALID_INPUT", "刷新间隔可设为 0（关闭）或不少于 15 分钟的整数。")
-		result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-			Path: "refreshMinutes", Code: "OUT_OF_RANGE", Message: result.Error.Message,
-		})
+		result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.refreshInterval", nil)
+		result.Error.FieldIssues = append(result.Error.FieldIssues,
+			rekeyFieldIssue("refreshMinutes", "OUT_OF_RANGE", result.Error))
 		return result
 	}
 	if update.DetectionURL != nil {
 		raw := strings.TrimSpace(*update.DetectionURL)
 		if raw != "" && !detection.ValidTCPURL(raw) {
-			result := problem[WorkspaceSettings]("INVALID_INPUT", "延迟测试地址必须是 HTTPS 链接（本机回环可使用 HTTP），且不能包含查询参数。")
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-				Path: "detectionUrl", Code: "INVALID_URL", Message: result.Error.Message,
-			})
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.detection.targetUrl", nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("detectionUrl", "INVALID_URL", result.Error))
 			return result
 		}
 	}
 	var targets []DetectionTarget
 	if update.DetectionTargets != nil {
-		message := ""
-		targets, message = normalizeDetectionTargets(*update.DetectionTargets)
-		if message != "" {
-			result := problem[WorkspaceSettings]("INVALID_INPUT", message)
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-				Path: "detectionTargets", Code: "INVALID_TARGET", Message: message,
-			})
+		key := ""
+		targets, key = normalizeDetectionTargets(*update.DetectionTargets)
+		if key != "" {
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", key, nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("detectionTargets", "INVALID_TARGET", result.Error))
 			return result
 		}
 	}
@@ -141,18 +152,42 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		switch *update.CloseBehavior {
 		case "", "tray", "quit":
 		default:
-			result := problem[WorkspaceSettings]("INVALID_INPUT", "关闭主窗口时的行为无效。")
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-				Path: "closeBehavior", Code: "OUT_OF_RANGE", Message: result.Error.Message,
-			})
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.closeBehavior", nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("closeBehavior", "OUT_OF_RANGE", result.Error))
 			return result
 		}
+	}
+	if update.Language != nil && !locales.ValidLanguage(*update.Language) {
+		result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.language", nil)
+		result.Error.FieldIssues = append(result.Error.FieldIssues,
+			rekeyFieldIssue("language", "OUT_OF_RANGE", result.Error))
+		return result
+	}
+	var geoUpdate *generation.GeoSettings
+	if update.Geo != nil {
+		normalized, geoIssues := update.Geo.Validate()
+		if len(geoIssues) > 0 {
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", geoIssues[0].Key, geoIssues[0].Params)
+			for _, issue := range geoIssues {
+				code := "INVALID_URL"
+				if issue.Field == "geo.mihomoGeoUpdateInterval" {
+					code = "OUT_OF_RANGE"
+				}
+				result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
+					Path: issue.Field, Code: code, Message: locales.T(issue.Key, issue.Params),
+					MessageKey: issue.Key, Params: issue.Params,
+				})
+			}
+			return result
+		}
+		geoUpdate = &normalized
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.workspace.Settings(ctx)
 	if err != nil {
-		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取工作区设置。")
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable3", nil)
 	}
 	if current.Revision != revision {
 		return settingsConflict(current.Revision)
@@ -161,14 +196,15 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if update.SubscriptionPort != nil {
 		port = *update.SubscriptionPort
 		if port < 1024 || port > 65535 {
-			result := problem[WorkspaceSettings]("INVALID_INPUT", "订阅端口必须在 1024 到 65535 之间。")
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{Path: "subscriptionPort", Code: "OUT_OF_RANGE", Message: result.Error.Message})
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.subscriptionPort", nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("subscriptionPort", "OUT_OF_RANGE", result.Error))
 			return result
 		}
 	}
 	runtime, err := loadRuntimeSettings(ctx, s.workspace)
 	if err != nil {
-		return problem[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "无法读取运行配置。")
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable4", nil)
 	}
 	disabled := update.RefreshMinutes == 0
 	targetsChanged := update.DetectionTargets != nil || update.ActiveDetectionTargetID != nil
@@ -181,10 +217,9 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 			active = targets[0].ID
 		}
 		if !hasDetectionTarget(targets, active) {
-			result := problem[WorkspaceSettings]("INVALID_INPUT", "当前测速目标已不在列表中，请重新选择。")
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-				Path: "activeDetectionTargetId", Code: "NOT_FOUND", Message: result.Error.Message,
-			})
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.detection.activeTarget", nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("activeDetectionTargetId", "NOT_FOUND", result.Error))
 			return result
 		}
 		runtime.setTargets(targets, active)
@@ -195,10 +230,9 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 			active = current[0].ID
 		}
 		if !hasDetectionTarget(current, active) {
-			result := problem[WorkspaceSettings]("INVALID_INPUT", "当前测速目标已不在列表中，请重新选择。")
-			result.Error.FieldIssues = append(result.Error.FieldIssues, FieldIssue{
-				Path: "activeDetectionTargetId", Code: "NOT_FOUND", Message: result.Error.Message,
-			})
+			result := problemKey[WorkspaceSettings]("INVALID_INPUT", "err.settings.detection.activeTarget", nil)
+			result.Error.FieldIssues = append(result.Error.FieldIssues,
+				rekeyFieldIssue("activeDetectionTargetId", "NOT_FOUND", result.Error))
 			return result
 		}
 		runtime.setTargets(current, active)
@@ -211,14 +245,20 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 			runtime.CloseBehavior = defaultCloseBehavior
 		}
 	}
+	if update.Language != nil {
+		runtime.Language = *update.Language
+	}
 	wasDisabled := runtime.AutoRefreshDisabled
 	runtime.AutoRefreshDisabled = disabled
+	if geoUpdate != nil {
+		runtime.Geo = geoUpdate
+	}
 	var runtimePayload []byte
-	if update.DetectionURL != nil || targetsChanged || update.CloseBehavior != nil || wasDisabled != disabled {
+	if update.DetectionURL != nil || targetsChanged || update.CloseBehavior != nil || update.Language != nil || wasDisabled != disabled || geoUpdate != nil {
 		runtimePayload, err = json.Marshal(runtime)
 		defer clear(runtimePayload)
 		if err != nil {
-			return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存运行配置。")
+			return problemKey[WorkspaceSettings]("INTERNAL_ERROR", "err.workspace.internalError", nil)
 		}
 	}
 	// The legacy workspace table enforces CHECK (refresh_minutes>=15). Turning
@@ -239,20 +279,51 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 		return settingsConflict(current.Revision)
 	}
 	if err != nil {
-		return problem[WorkspaceSettings]("INTERNAL_ERROR", "无法保存工作区设置。")
+		return problemKey[WorkspaceSettings]("INTERNAL_ERROR", "err.workspace.internalError2", nil)
 	}
 	seq := strconv.FormatInt(nextRevision, 10)
 	if port != current.SubscriptionPort && s.rebindDelivery != nil {
 		s.rebindDelivery(port, seq)
+	}
+	if update.Language != nil {
+		// Backend-rendered text (tray, native dialogs, problem messages) follows
+		// the same locale the page renders, so both must switch together.
+		locale := locales.Resolve(runtime.language())
+		locales.SetActive(locale)
+		go s.notifyLanguage(locale)
 	}
 	emitWorkspaceChange(seq)
 	return success(settingsView(sqlite.Settings{RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: nextRevision}, runtime))
 }
 
 func settingsConflict(revision int64) Result[WorkspaceSettings] {
-	result := problem[WorkspaceSettings]("REVISION_CONFLICT", "设置已更新，请重新读取后保存。")
+	result := problemKey[WorkspaceSettings]("REVISION_CONFLICT", "err.workspace.revisionConflict", nil)
 	result.Error.CurrentRevision = strconv.FormatInt(revision, 10)
 	return result
+}
+
+// StartupLanguage resolves the stored preference and reports the locale the
+// application should render. It is a plain helper rather than a service method
+// so it never becomes an IPC endpoint; the page reads the same value through
+// GetSettings.
+func StartupLanguage(ctx context.Context, service *WorkspaceService) string {
+	return service.activeLanguage(ctx)
+}
+
+func (s *WorkspaceService) activeLanguage(ctx context.Context) string {
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		return locales.Default
+	}
+	locale := locales.Resolve(runtime.language())
+	locales.SetActive(locale)
+	return locale
+}
+
+func (s *WorkspaceService) notifyLanguage(locale string) {
+	if s.OnLanguageChanged != nil {
+		s.OnLanguageChanged(locale)
+	}
 }
 
 func (s *WorkspaceService) RequestQuit() Result[bool] {
@@ -262,23 +333,23 @@ func (s *WorkspaceService) RequestQuit() Result[bool] {
 
 func (s *WorkspaceService) Backup(ctx context.Context) Result[FileAction] {
 	path, err := application.Get().Dialog.SaveFile().
-		SetFilename("Relayloom.rlbk").AddFilter("Relayloom Backup", "*.rlbk").
+		SetFilename("Relayloom.rlbk").AddFilter(locales.T("dialog.backup", nil), "*.rlbk").
 		PromptForSingleSelection()
 	if err != nil {
-		return problem[FileAction]("FILE_DIALOG_FAILED", "无法选择备份位置。")
+		return problemKey[FileAction]("FILE_DIALOG_FAILED", "err.workspace.fileDialogFailed", nil)
 	}
 	if path == "" {
 		return success(FileAction{Cancelled: true})
 	}
 	if localSelectedPath(path) != nil || !strings.EqualFold(filepath.Ext(path), ".rlbk") {
-		return problem[FileAction]("INVALID_INPUT", "请选择本地 .rlbk 备份文件。")
+		return problemKey[FileAction]("INVALID_INPUT", "err.workspace.invalidInput", nil)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.writeBackup(ctx, path); err != nil {
-		return problem[FileAction]("BACKUP_FAILED", "无法创建备份，请选择可写位置和新文件名。")
+		return problemKey[FileAction]("BACKUP_FAILED", "err.workspace.backupFailed", nil)
 	}
-	s.recordActivity("info", "system", "工作区备份已创建", "备份文件已写入所选位置。", "", "")
+	s.recordActivityKey("info", "system", "activity.workspace.backupCreated", "activity.workspace.backupDetail", nil)
 	return success(FileAction{})
 }
 
@@ -308,17 +379,17 @@ func (s *WorkspaceService) writeBackup(ctx context.Context, path string) error {
 
 func (s *WorkspaceService) RestorePreview(ctx context.Context) Result[RestorePreview] {
 	path, err := application.Get().Dialog.OpenFile().
-		CanChooseFiles(true).CanChooseDirectories(false).AddFilter("Relayloom Backup", "*.rlbk").
+		CanChooseFiles(true).CanChooseDirectories(false).AddFilter(locales.T("dialog.backup", nil), "*.rlbk").
 		PromptForSingleSelection()
 	if err != nil {
-		return problem[RestorePreview]("FILE_DIALOG_FAILED", "无法选择备份文件。")
+		return problemKey[RestorePreview]("FILE_DIALOG_FAILED", "err.workspace.fileDialogFailed2", nil)
 	}
 	if path == "" {
 		return success(RestorePreview{Cancelled: true})
 	}
 	file, err := openSelectedFile(path)
 	if err != nil {
-		return problem[RestorePreview]("BACKUP_INVALID", "无法读取备份文件。")
+		return problemKey[RestorePreview]("BACKUP_INVALID", "err.workspace.backupInvalid", nil)
 	}
 	defer file.Close()
 	return s.prepareRestore(ctx, file)
@@ -329,16 +400,16 @@ func (s *WorkspaceService) prepareRestore(ctx context.Context, file *os.File) Re
 	defer s.mu.Unlock()
 	settings, err := s.workspace.Settings(ctx)
 	if err != nil {
-		return problem[RestorePreview]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
+		return problemKey[RestorePreview]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable5", nil)
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problem[RestorePreview]("INTERNAL_ERROR", "无法创建恢复确认。")
+		return problemKey[RestorePreview]("INTERNAL_ERROR", "err.workspace.internalError3", nil)
 	}
 	s.clearRestore()
 	backup, err := s.workspace.PrepareRestore(ctx, file)
 	if err != nil {
-		return problem[RestorePreview]("BACKUP_INVALID", "备份损坏、格式不支持或密钥无法在本机解封。")
+		return problemKey[RestorePreview]("BACKUP_INVALID", "err.workspace.backupInvalid2", nil)
 	}
 	expires := time.Now().Add(restoreLifetime)
 	s.pending = &pendingRestore{backup: backup, token: token.String(), revision: settings.Revision, expires: expires}
@@ -350,18 +421,18 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	defer s.mu.Unlock()
 	pending := s.pending
 	if pending == nil || pending.token != confirmation.Token {
-		return problem[WorkspaceStatus]("CONFIRMATION_REQUIRED", "请先预览要恢复的备份。")
+		return problemKey[WorkspaceStatus]("CONFIRMATION_REQUIRED", "err.workspace.confirmationRequired", nil)
 	}
 	defer s.clearRestore()
 	settings, err := s.workspace.Settings(ctx)
 	if err != nil {
-		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "无法读取当前工作区。")
+		return problemKey[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable6", nil)
 	}
 	if !time.Now().Before(pending.expires) || pending.revision != settings.Revision {
-		return problem[WorkspaceStatus]("STALE_CONFIRMATION", "工作区已更改或确认已过期，请重新预览。")
+		return problemKey[WorkspaceStatus]("STALE_CONFIRMATION", "err.workspace.staleConfirmation", nil)
 	}
 	if err := s.workspace.ApplyRestore(ctx, pending.backup); err != nil {
-		return problem[WorkspaceStatus]("RESTORE_FAILED", "无法恢复工作区，请重新打开应用以确认当前数据。")
+		return problemKey[WorkspaceStatus]("RESTORE_FAILED", "err.workspace.restoreFailed", nil)
 	}
 	s.generation++
 	if s.interruptDetection != nil {
@@ -369,13 +440,13 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	}
 	restored, err := s.workspace.Settings(context.WithoutCancel(ctx))
 	if err != nil {
-		return problem[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "恢复后无法读取工作区状态。")
+		return problemKey[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable7", nil)
 	}
 	seq := strconv.FormatInt(restored.Revision, 10)
 	if s.rebindDelivery != nil {
 		s.rebindDelivery(restored.SubscriptionPort, seq)
 	}
-	s.recordActivity("info", "system", "工作区已恢复", "已从备份恢复工作区并重新加载设置。", "", "")
+	s.recordActivityKey("info", "system", "activity.workspace.restored", "activity.workspace.restoredDetail", nil)
 	emitWorkspaceChange(seq)
 	return success(WorkspaceStatus{State: "ready", ChangeSeq: seq})
 }

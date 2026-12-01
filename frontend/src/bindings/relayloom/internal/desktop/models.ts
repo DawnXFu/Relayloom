@@ -9,11 +9,16 @@ import * as generation$0 from "../application/generation/models.js";
 import * as resources$0 from "../domain/resources/models.js";
 
 /**
- * ActivityLogDetail is one expandable line under a grouped log entry.
+ * ActivityLogDetail is one expandable line under a grouped log entry. LabelKey
+ * and ValueKey carry the dictionary keys so a language switch re-renders the
+ * line; Label and Value keep the text captured when the event happened.
  */
 export interface ActivityLogDetail {
     "label": string;
     "value": string;
+    "labelKey"?: string;
+    "valueKey"?: string;
+    "params"?: { [_ in string]?: string } | null;
 
     /**
      * "ok" | "warn" | "error" | "muted"
@@ -24,6 +29,9 @@ export interface ActivityLogDetail {
 /**
  * ActivityLogEntry is one redacted, user-facing runtime event. Entries that
  * share a GroupKey are merged in place instead of being appended twice.
+ * TitleKey/DetailKey/Params describe the same text as Title/Detail. An entry
+ * recorded before the dictionary existed simply has no key and keeps showing
+ * its saved text.
  */
 export interface ActivityLogEntry {
     "id": string;
@@ -35,6 +43,9 @@ export interface ActivityLogEntry {
     "category": string;
     "title": string;
     "detail": string;
+    "titleKey"?: string;
+    "detailKey"?: string;
+    "params"?: { [_ in string]?: string } | null;
     "code"?: string;
     "subjectId"?: string;
     "subject"?: string;
@@ -71,6 +82,14 @@ export interface BatchManualDraft {
     "position"?: string;
     "expectedRevision"?: string;
     "sourceId"?: string;
+}
+
+/**
+ * BatchRuleImpact is the confirmation payload for a multi-selection delete.
+ */
+export interface BatchRuleImpact {
+    "token": string;
+    "dependents": string[] | null;
 }
 
 export interface ChangeEvent {
@@ -188,10 +207,16 @@ export interface EntryUpdate {
     "expectedRevision": string;
 }
 
+/**
+ * FieldIssue points at one invalid input. MessageKey mirrors Problem.MessageKey
+ * so a validation row can be translated on its own.
+ */
 export interface FieldIssue {
     "path": string;
     "code": string;
     "message": string;
+    "messageKey"?: string;
+    "params"?: { [_ in string]?: string } | null;
 }
 
 export interface FileAction {
@@ -335,9 +360,18 @@ export interface PickedImportFile {
     "cancelled": boolean;
 }
 
+/**
+ * Problem is the one error shape every desktop call returns.
+ * Message is always populated: it carries the text for the locale that was
+ * active when the call ran, so old clients and copied log lines still read
+ * naturally. MessageKey plus Params let the frontend re-render the same failure
+ * in another language without repeating the request.
+ */
 export interface Problem {
     "code": string;
     "message": string;
+    "messageKey"?: string;
+    "params"?: { [_ in string]?: string } | null;
     "fieldIssues": FieldIssue[] | null;
     "diagnosticIds": string[] | null;
     "retryable": boolean;
@@ -410,7 +444,6 @@ export interface RoutingDraft {
 export interface RuleCopyRequest {
     "id": string;
     "name": string;
-    "owner"?: string;
     "expectedRevision": string;
 }
 
@@ -419,40 +452,42 @@ export interface RuleImpactRequest {
     "expectedRevision": string;
 }
 
-export interface RuleLibrary {
-    "nodes": RuleNodeSummary[] | null;
-    "sets": resources$0.RuleSet[] | null;
+export interface RulePackCommitRequest {
+    "builtinPackId"?: string;
+    "pack"?: resources$0.RulePack | null;
+    "selectedSetKeys"?: string[] | null;
+    "duplicateMode"?: string;
 }
 
-export interface RuleNodeDraft {
-    "id"?: string;
-    "name": string;
-    "sourceKind": string;
-    "atoms"?: resources$0.RuleAtom[] | null;
-    "remote"?: resources$0.RemoteRule | null;
-    "inputHandle"?: string;
-    "expectedRevision"?: string;
+export interface RulePackCommitResult {
+    "setIds": string[] | null;
+    "duplicateNames": string[] | null;
 }
 
-export interface RuleNodeSummary {
-    "id": string;
-    "name": string;
-    "sourceKind": string;
-    "revision": string;
-    "matchKind"?: string;
-    "format"?: string;
+export interface RulePackExport {
+    "cancelled": boolean;
+    "json"?: string;
 }
 
-export interface RuleNodeView {
-    "summary": RuleNodeSummary;
-    "atoms": resources$0.RuleAtom[] | null;
+export interface RulePackExportRequest {
+    "ruleSetIds": string[] | null;
+    "packMeta": resources$0.RulePackMeta;
+}
+
+export interface RulePackPreview {
+    "cancelled": boolean;
+    "pack"?: resources$0.RulePack | null;
 }
 
 export interface RuleSetDraft {
     "id"?: string;
     "name": string;
-    "owner"?: string;
-    "members": resources$0.Ref[] | null;
+    "sourceKind": string;
+    "atoms"?: resources$0.RuleAtom[] | null;
+    "remote"?: resources$0.RemoteRule | null;
+    "remoteVariants"?: resources$0.RemoteVariants | null;
+    "geo"?: resources$0.GeoRule | null;
+    "inputHandle"?: string;
     "expectedRevision"?: string;
 }
 
@@ -469,6 +504,8 @@ export interface SettingsUpdate {
     "detectionTargets"?: DetectionTarget[] | null;
     "activeDetectionTargetId"?: string | null;
     "closeBehavior"?: string | null;
+    "language"?: string | null;
+    "geo"?: generation$0.GeoSettings | null;
 }
 
 export interface SourceDeleteImpact {
@@ -564,6 +601,19 @@ export interface SubscriptionStatus {
     "diagnostic"?: Diagnostic | null;
 }
 
+/**
+ * TombstoneLabel is the saved display name of a deleted object.
+ */
+export interface TombstoneLabel {
+    "id": string;
+    "kind": string;
+    "name": string;
+}
+
+export interface TombstoneLabelList {
+    "items": TombstoneLabel[] | null;
+}
+
 export interface WorkspaceSettings {
     "refreshMinutes": number;
     "subscriptionPort": number;
@@ -572,6 +622,18 @@ export interface WorkspaceSettings {
     "detectionTargets": DetectionTarget[] | null;
     "activeDetectionTargetId": string;
     "closeBehavior": string;
+
+    /**
+     * Language is the stored preference: "auto", "zh-CN" or "en-US".
+     */
+    "language": string;
+
+    /**
+     * EffectiveLanguage is the locale actually rendered, with "auto" resolved
+     * against the Windows display language.
+     */
+    "effectiveLanguage": string;
+    "geo": generation$0.GeoSettings;
 }
 
 export interface WorkspaceStatus {

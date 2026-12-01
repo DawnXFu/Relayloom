@@ -47,21 +47,21 @@ func validSourceName(name string) bool {
 func (s *SourceService) Update(ctx context.Context, request SourceUpdate) Result[SourceSummary] {
 	name := strings.TrimSpace(request.Name)
 	if !validUUID(request.ID) || !validSourceName(name) {
-		return problem[SourceSummary]("INVALID_INPUT", "请填写有效的来源名称。")
+		return problemKey[SourceSummary]("INVALID_INPUT", "err.sourcelifecycle.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
 	row, err := w.ImportedSource(ctx, request.ID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return problem[SourceSummary]("NOT_FOUND", "找不到来源。")
+		return problemKey[SourceSummary]("NOT_FOUND", "err.sourcelifecycle.notFound", nil)
 	}
 	if err != nil {
-		return problem[SourceSummary]("SOURCE_READ_FAILED", "无法读取来源。")
+		return problemKey[SourceSummary]("SOURCE_READ_FAILED", "err.sourcelifecycle.sourceReadFailed", nil)
 	}
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[SourceSummary]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[SourceSummary]("WORKSPACE_UNAVAILABLE", "err.sourcelifecycle.workspaceUnavailable", nil)
 	}
 	revision := strconv.FormatInt(settings.Revision, 10)
 	if request.ExpectedRevision != revision {
@@ -70,7 +70,7 @@ func (s *SourceService) Update(ctx context.Context, request SourceUpdate) Result
 	if name != row.Name {
 		seq, err := w.RenameSource(ctx, row.ID, name, settings.Revision)
 		if err != nil {
-			return problem[SourceSummary]("SOURCE_SAVE_FAILED", "无法重命名来源。")
+			return problemKey[SourceSummary]("SOURCE_SAVE_FAILED", "err.sourcelifecycle.sourceSaveFailed", nil)
 		}
 		revision = strconv.FormatInt(seq, 10)
 		emitSourceDefinition(row.ID, revision)
@@ -81,31 +81,31 @@ func (s *SourceService) Update(ctx context.Context, request SourceUpdate) Result
 }
 
 func sourceRevisionConflict[T any](revision string) Result[T] {
-	result := problem[T]("REVISION_CONFLICT", "工作区已更新，请重新读取来源。")
+	result := problemKey[T]("REVISION_CONFLICT", "err.sourcelifecycle.revisionConflict", nil)
 	result.Error.CurrentRevision = revision
 	return result
 }
 
 func (s *SourceService) PreviewDelete(ctx context.Context, request SourceImpactRequest) Result[SourceDeleteImpact] {
 	if !validUUID(request.ID) {
-		return problem[SourceDeleteImpact]("INVALID_INPUT", "来源标识无效。")
+		return problemKey[SourceDeleteImpact]("INVALID_INPUT", "err.sourcelifecycle.invalidInput2", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[SourceDeleteImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[SourceDeleteImpact]("WORKSPACE_UNAVAILABLE", "err.sourcelifecycle.workspaceUnavailable2", nil)
 	}
 	if revision := strconv.FormatInt(settings.Revision, 10); request.ExpectedRevision != revision {
 		return sourceRevisionConflict[SourceDeleteImpact](revision)
 	}
 	graph, err := w.DependencyGraph(ctx)
 	if err != nil {
-		return problem[SourceDeleteImpact]("SOURCE_READ_FAILED", "无法读取来源引用。")
+		return problemKey[SourceDeleteImpact]("SOURCE_READ_FAILED", "err.sourcelifecycle.sourceReadFailed2", nil)
 	}
 	if identity := graph.Identities[request.ID]; identity.Kind != "source" || identity.Missing {
-		return problem[SourceDeleteImpact]("NOT_FOUND", "找不到来源。")
+		return problemKey[SourceDeleteImpact]("NOT_FOUND", "err.sourcelifecycle.notFound2", nil)
 	}
 	impact := graph.DeletionImpact(request.ID)
 	result := SourceDeleteImpact{GroupIDs: []string{}, ConfigurationIDs: []string{}}
@@ -127,7 +127,7 @@ func (s *SourceService) PreviewDelete(ctx context.Context, request SourceImpactR
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problem[SourceDeleteImpact]("INTERNAL_ERROR", "无法生成删除确认。")
+		return problemKey[SourceDeleteImpact]("INTERNAL_ERROR", "err.sourcelifecycle.internalError", nil)
 	}
 	result.Token = token.String()
 	s.sourceDeletion = &pendingSourceDeletion{id: request.ID, token: result.Token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
@@ -139,18 +139,18 @@ func (s *SourceService) Delete(ctx context.Context, confirmation GroupConfirmati
 	defer s.workspace.mu.Unlock()
 	pending := s.sourceDeletion
 	if pending == nil || pending.token != confirmation.Token {
-		return problem[string]("CONFIRMATION_REQUIRED", "请先预览删除影响。")
+		return problemKey[string]("CONFIRMATION_REQUIRED", "err.sourcelifecycle.confirmationRequired", nil)
 	}
 	s.sourceDeletion = nil
 	if !time.Now().Before(pending.expires) {
-		return problem[string]("STALE_CONFIRMATION", "删除确认已过期，请重新预览。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.sourcelifecycle.staleConfirmation", nil)
 	}
 	seq, err := s.workspace.workspace.DeleteOwnedObjects(ctx, pending.id, pending.seq, "source")
 	if errors.Is(err, sql.ErrNoRows) {
-		return problem[string]("STALE_CONFIRMATION", "工作区已更改，请重新预览删除影响。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.sourcelifecycle.staleConfirmation2", nil)
 	}
 	if err != nil {
-		return problem[string]("SOURCE_SAVE_FAILED", "无法删除来源。")
+		return problemKey[string]("SOURCE_SAVE_FAILED", "err.sourcelifecycle.sourceSaveFailed2", nil)
 	}
 	emitSourceDefinition(pending.id, seq)
 	return success(seq)

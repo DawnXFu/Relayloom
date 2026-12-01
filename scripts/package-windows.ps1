@@ -36,6 +36,11 @@ function Write-ThirdPartyLicenses([string]$Destination) {
     $licenses = [Collections.Generic.List[string]]::new()
     $licenses.Add((Get-Content -Raw -LiteralPath docs/implementation/I18-licenses.md).TrimEnd())
     $licenses.Add('')
+    $licenses.Add('## v2fly/domain-list-community domain snapshot (MIT)')
+    $licenses.Add('~~~text')
+    $licenses.Add((Get-Content -Raw -LiteralPath internal/domain/resources/offline_domains.LICENSE).TrimEnd())
+    $licenses.Add('~~~')
+    $licenses.Add('')
     $licenses.Add('## License and notice texts from the locked dependency set')
     $licenses.Add('')
 

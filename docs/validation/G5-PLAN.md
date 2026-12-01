@@ -6,9 +6,9 @@
 
 | 产物 | 路径（本地忽略目录） | G4/G5 固定候选摘要（SHA-256） | 说明 |
 |---|---|---|---|
-| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `62a892545266f903a90a7f93d328b25cf1343916989f169c7e8ba5d4caa0f516` | 2026-12-01 重打包（含 0033 来源编辑整合、居中确认卡片、Clash 风格日志与自定义测速目标，见 1.4） |
+| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `400ca6f64d98fb4b32081e91edddebcbe71fdd5ab1a8184fed46cb7dceabd5d5` | 2026-12-01 第五次重打包（含 0034/0035/0036 全量三阶段改动，见 1.6） |
 | 随包检测内核 | `build/candidate/relayloom-windows-x64/kernels/sing-box.exe` | `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419` | `sing-box v1.14.6`（GPL-3.0-or-later，随包附 `SING_BOX_LICENSE.txt`） |
-| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `be19e900d3b4072f8c594b5d97fa30357acb5cde7efdd5b11fe2b401e00b7307` | 随包使用与内核配置说明 |
+| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `c959c82d18f1c4d865d7929aa844163ec9d7002a5fcb950029aaa51a0237427e` | 随包使用与内核配置说明 |
 | 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `d6f51276e2e563403a6023ed8e856461ca5c68a00ed22e544f27fd288402ef05` | 对应 [I18 许可清单](../implementation/I18-licenses.md) 及 sing-box GPLv3 声明 |
 | 未签名 MSIX 候选 | `build/candidate/relayloom-windows-x64.msix` | `fe6fccdb6697efd8cee311cebc0076307de06550d892ce513366335b67b8d0e6` | 内部解包/测试用，正式签名归 G6；本次重打包未重建（本机无 makeappx），此摘要为上一版打包结果 |
 
@@ -55,6 +55,29 @@
   - 测速目标：新增 `DetectionTarget{ID,Name,URL}` 内置 Google / Cloudflare / Apple，`SettingsUpdate` 接受 `detectionTargets` / `activeDetectionTargetId`；旧 `TestURL` 无损迁移为 `custom-legacy`；`TestURL` 与 `DetectionURL` 始终同步。前端改为紧凑 `Select` + 管理弹窗（添加、移除、切换、恢复默认、直接保存）。
 - **验证**：`go vet ./...`、`go test -tags production ./...`（19 个包共 154 项）、`npm --prefix frontend test`（27 项）、`npm --prefix frontend run build`、`pwsh -NoProfile -File scripts/package-windows.ps1` 全部通过；打包脚本内 Wails 绑定 diff 检查通过（零 diff）。打包前需退出正在运行的候选程序，否则候选目录文件被占用会导致重打包失败。
 - **新候选摘要**：`build/candidate/relayloom-windows-x64/relayloom.exe` SHA-256 为 `62a892545266f903a90a7f93d328b25cf1343916989f169c7e8ba5d4caa0f516`（2026-12-01，`-tags=production -ldflags "-H windowsgui"`）。`kernels/sing-box.exe` 仍为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`，零内核二进制入库约束未变。
+
+### 1.5 2026-12-01 0034 范围修订（生命周期简化、模板解耦、缺失引用标签）
+
+- **依据**：[0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md)。属于 Phase 1 增量，Phase 2（GeoIP/GeoSite、Geo 数据 URL、`.rlpack.json`）与 Phase 3（全应用 i18n）未实施。
+- **功能改动**：
+  - 缺失引用：删除命名对象时以加密 `tombstone_label` 保存原名（JSON `{kind,name}`，按 `PayloadIdentity{ObjectID,Kind:"tombstone_label",Version:1}` 封装），覆盖规则节点/集合、策略、配置、代理组、来源、来源刷新移除的手工节点；桌面 `WorkspaceService.ListTombstoneLabels` 暴露 `{ID,Kind,Name}`。前端统一显示 `已缺失 · 原名「x」` 或按类型回退，不再出现原始 UUID；同名替换仅在存在同类型同名在用资源时显式提供按钮，绝不自动匹配或复活。
+  - 规则集所有权：策略不再拥有私有规则集；保存/校验拒绝非空 `Owner`，移除 `PreviewPublicizeRuleSet`/`PublicizeRuleSet` 与相应 UI。读取历史策略私有集合按公共资源呈现，保存时清空 `owner_id`，删除策略不级联删除历史集合。配置私有代理组及公共化能力保持不变。
+  - 批量操作：新增 `PreviewBatchDeleteRules` / `BatchDeleteRules`，单次事务删除、只推进一次序列、不级联共享子项与依赖；确认令牌一次性、绑定 `change_seq`、5 分钟过期。规则页支持多选、全选/取消、批量删除与合并新建规则集/父规则集。
+  - 模板与预置：移除启动时自动写入五套预置包；路由/DNS 模板只创建策略骨架并仅附加已存在的同名规则集，不创建规则节点或规则集。DNS 模板提供通用 Cloudflare DoH 与国内分流骨架。
+- **验证**：`go vet ./...`、`go test -tags production ./...`（19 个包共 160 项）、`npm --prefix frontend test`（29 项）、`npm --prefix frontend run build` 全部通过；Wails 绑定已按约定命令重新生成，`RuleSetDraft` 不再含 `owner`。
+- **候选状态**：当时未打包；现已并入 1.6 第五次重打包候选。
+
+### 1.6 2026-12-01 第五次重打包记录（0034 / 0035 / 0036 三阶段合流候选）
+
+- **依据**：[0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md)、[0035](../decisions/0035-geo-rules-and-rule-packs.md)、[0036](../decisions/0036-shared-dictionary-i18n.md)。
+- **功能改动**：覆盖 Phase 1（缺失引用加密原名 + 显式替换、取消策略私有规则集、规则批量操作、模板与开机预置解耦）、Phase 2（GeoIP/GeoSite 与 `.mrs`/双目标远程规则、设置页 Geo 数据源配置、`.rlpack.json` 纯数据包与通用/中国大陆预置分离）以及 Phase 3（Faction C 共享 `zh-CN`/`en-US` 词典、结构化报错/诊断/日志与托盘同步）。
+- **验证**：`node locales/merge.mjs`（15 分片 → 1838 键）、`go vet ./...`、`go test -tags production ./...`（20 个包 189 项）、`npm --prefix frontend test`（48 项）、`npm --prefix frontend run build`、`pwsh -NoProfile -File scripts/package-windows.ps1`（含 Wails 绑定零 diff 校验）全部通过。
+- **新候选摘要**：`build/candidate/relayloom-windows-x64/relayloom.exe` SHA-256 为 `400ca6f64d98fb4b32081e91edddebcbe71fdd5ab1a8184fed46cb7dceabd5d5`（2026-12-01，`-tags=production -ldflags "-H windowsgui"`）；`kernels/sing-box.exe` 仍为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`。
+
+### 1.7 2026-12-01 第六次重打包记录（0037）
+
+- 固定候选为 `build/candidate/relayloom-0037-windows-x64/relayloom.exe`，SHA-256 `bf0d8c366d7afa349f0a9b8ba2c791265b59ac439f0a810b78f406bd606e1ede`。随包内核 `sing-box v1.14.6` 的 SHA-256 为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`。
+- 使用隔离源码副本运行 Windows 打包脚本，避免替换被进程占用的旧候选。Wails 绑定零 diff，`SHA256SUMS.txt` 所列 5 个文件全通过，并核对了离线域名快照的 MIT 许可原文。Go 生产测试通过 199 项，前端单测通过 47 项。 [0037 验证记录](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md#6-实施与验证2026-12-01)
 
 ## 2. G5 分批执行与分工
 
@@ -118,7 +141,7 @@
 | M-AC-03 | C-04 | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I12-I13](../implementation/I12-I13.md) | 固定/手选/测速组在真实 Mihomo 与 sing-box 中的实际选择语义与去重顺序验证 | 协同（批次 D） |
 | M-AC-04 | C-02 | 部分验证（仅合成/静态） | [I07](../implementation/I07.md) · [I12-I13](../implementation/I12-I13.md) | 工作台关闭后真实客户端远程规则拉取、缓存与离线重启；许可核对 | 协同（批次 D） |
 | M-AC-05 | C-02/04 | 部分验证（仅合成/静态） | [I08](../implementation/I08.md) · [I12-I13](../implementation/I12-I13.md) | 域名/后缀/关键词/双栈 CIDR 真实 TCP/UDP 出口实测，确认无意外直连与兜底行为 | 协同（批次 D） |
-| M-AC-06 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I08](../implementation/I08.md) · [I10](../implementation/I10.md) | 固定候选桌面 UI 实测策略/组/DNS 复制独立性与共享引用传播（含 0019 空对象保护） | 协同（批次 C） |
+| M-AC-06 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I08](../implementation/I08.md) · [I10](../implementation/I10.md) | 固定候选桌面 UI 实测策略复制共享规则集、配置私有组/目标独立维护与共享引用传播（含 0019 空对象保护） | 协同（批次 C） |
 | M-AC-07 | — | 部分验证（仅合成/静态） | [I10](../implementation/I10.md) · [I15](../implementation/I15.md) | 固定候选实测单配置三目标独立增删、单目标不兼容隔离、文件与订阅字节一致 | Agent / 批次 C |
 | M-AC-08 | — | 部分验证（仅合成/静态） | [I10](../implementation/I10.md) · [I14](../implementation/I14.md) | 固定候选实测草稿不传播、保存后自动仅重生成受影响目标（含 0019） | Agent / 批次 C |
 | M-AC-09 | C-04 | 部分验证（仅合成/静态） | [I11](../implementation/I11.md) · [I14](../implementation/I14.md) | 固定候选实测失败隔离、旧有效产物保留与过时提示（最后成功时间）、修复自动恢复 | Agent / 批次 C |
@@ -132,7 +155,7 @@
 | M-AC-17 | C-01/04 | 部分验证（仅合成/静态） | [I05](../implementation/I05.md) · [I11](../implementation/I11.md) | 多连接定义自动稳定选择、手动指定不兼容时阻断不降级，在真实客户端验证 | 协同（批次 D） |
 | M-AC-18 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 已放行 sing-box 真实外网代理检测：TCP/UDP 独立结果、延迟、IP/Geo、汇总与无法确认区分 | 协同（批次 B/D） |
 | M-AC-19 | C-07 | 未执行 | [I16](../implementation/I16.md)（仅回环替身） | 真实内核检测取消/超时/并发 `KERNEL_BUSY`、检测不改变产物、测试前后系统代理/DNS/TUN 不变 | 协同（批次 B/D） |
-| M-AC-20 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I07](../implementation/I07.md) | 固定候选桌面 UI 实测私有→公共复制/转换、删除保护、非法公共化与循环拒绝 | Agent / 批次 C |
+| M-AC-20 | — | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I07](../implementation/I07.md) | 固定候选桌面 UI 实测私有组→公共复制/转换、删除保护、非法公共化与循环拒绝；规则集恒为公共且历史私有集合按公共读取 | Agent / 批次 C |
 | M-AC-21 | — | 部分验证（仅合成/静态） | [I08](../implementation/I08.md) · [I10](../implementation/I10.md) | 固定候选实测分类改名/重排/拆分/合并、策略更换仅按身份匹配、未绑定不落兜底 | Agent / 批次 C |
 | M-AC-22 | C-03 | 部分验证（仅合成/静态） | [I06](../implementation/I06.md) · [I10](../implementation/I10.md) · [I11](../implementation/I11.md) | 配置范围展开、私有组纳入、纯节点订阅完整去重且不受无关策略/检测结果过滤 | 协同（批次 C/D） |
 | M-AC-23 | C-02/04 | 部分验证（仅合成/静态） | [I09](../implementation/I09.md) · [I12-I13](../implementation/I12-I13.md) | 真实客户端验证 DNS 策略实际请求出口、引导链、解绑恢复原生默认（无擅自指定 DNS/直连） | 协同（批次 D） |

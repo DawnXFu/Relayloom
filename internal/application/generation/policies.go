@@ -12,7 +12,8 @@ type Route struct {
 	ID       string
 	Outbound resources.Ref
 	Atoms    []resources.RuleAtom
-	Remote   []resources.RuleNode
+	Remote   []resources.RuleSet
+	Geo      []resources.RuleSet
 	Final    bool
 }
 
@@ -24,7 +25,8 @@ type Resolver struct {
 type DNSMatch struct {
 	ResolverID string
 	Atoms      []resources.RuleAtom
-	Remote     []resources.RuleNode
+	Remote     []resources.RuleSet
+	Geo        []resources.RuleSet
 }
 
 type FullSnapshot struct {
@@ -34,6 +36,7 @@ type FullSnapshot struct {
 	Resolvers         []Resolver
 	DNSMatches        []DNSMatch
 	DefaultResolverID string
+	Geo               GeoSettings
 }
 
 func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope resources.Scope, groups resources.GroupGraph,
@@ -72,41 +75,43 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		return resources.Ref{}
 	}
 	var budget resources.ExpansionBudget
-	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleNode, bool) {
+	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleSet, []resources.RuleSet, bool) {
 		var atoms []resources.RuleAtom
-		var remote []resources.RuleNode
+		var remote []resources.RuleSet
+		var geo []resources.RuleSet
 		seen := make(map[string]bool)
 		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
 			scope := rules.ExpandWithBudget(id, &budget)
 			if scope.Limited {
 				report(resources.ExpansionLimit, id, "rules")
-				return nil, nil, false
+				return nil, nil, nil, false
 			}
-			if len(scope.Missing) > 0 {
-				for _, ref := range scope.Missing {
-					report("MISSING_REFERENCE", ref.ID, "rules")
-				}
+			if scope.Missing {
+				report("MISSING_REFERENCE", id, "rules")
 				continue
 			}
-			if forDNS && !scope.DNSApplicable {
+			set := scope.Set
+			if forDNS && !set.DNSApplicable() {
 				report("INVALID_RULE_SCOPE", id, "rules")
 				continue
 			}
-			for _, node := range scope.Nodes {
-				if seen[node.ID] {
-					continue
-				}
-				seen[node.ID] = true
-				atoms = append(atoms, node.Atoms...)
-				if node.Remote != nil {
-					remote = append(remote, node)
-				}
+			switch set.SourceKind {
+			case "manual", "file":
+				atoms = append(atoms, set.Atoms...)
+			case "remote":
+				remote = append(remote, set)
+			case "geo":
+				geo = append(geo, set)
 			}
 		}
-		if len(atoms) == 0 && len(remote) == 0 {
+		if len(atoms) == 0 && len(remote) == 0 && len(geo) == 0 {
 			report("EMPTY_RULE_SCOPE", subject, "rules")
 		}
-		return atoms, remote, true
+		return atoms, remote, geo, true
 	}
 	for _, id := range scope.Groups {
 		group := groups.Groups[id]
@@ -163,11 +168,11 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 	for _, row := range routing.Classifications {
 		route := Route{ID: row.ID, Final: row.Final, Outbound: binding(config.RoutingBindings, row.ID, "routingBindings")}
 		if !row.Final {
-			atoms, remote, expanded := conditions(row.RuleSetIDs, row.ID, false)
+			atoms, remote, geo, expanded := conditions(row.RuleSetIDs, row.ID, false)
 			if !expanded {
 				return FullSnapshot{Snapshot: snapshot}, issues
 			}
-			route.Atoms, route.Remote = atoms, remote
+			route.Atoms, route.Remote, route.Geo = atoms, remote, geo
 		}
 		out.Routes = append(out.Routes, route)
 	}
@@ -182,11 +187,11 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: binding(config.DNSBindings, item.RequirementID, "dnsBindings")})
 	}
 	for _, item := range dns.Matches {
-		atoms, remote, expanded := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
+		atoms, remote, geo, expanded := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
 		if !expanded {
 			return FullSnapshot{Snapshot: snapshot}, issues
 		}
-		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote})
+		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote, Geo: geo})
 	}
 	return out, issues
 }

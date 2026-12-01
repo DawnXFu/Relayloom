@@ -123,6 +123,10 @@ func initializeSchema(tx *sql.Tx) error {
 			tombstone INTEGER NOT NULL DEFAULT 0 CHECK (tombstone IN (0, 1)),
 			name_redacted TEXT
 		) STRICT;
+		CREATE TABLE tombstone_label (
+			id TEXT PRIMARY KEY REFERENCES object_identity(id),
+			payload BLOB NOT NULL
+		) STRICT;
 		PRAGMA application_id = %d;
 		PRAGMA user_version = %d;
 	`, applicationID, schemaVersion))

@@ -79,7 +79,7 @@ func (g RuleGraph) ValidateDNS(policy DNSPolicy, previous *DNSPolicy) string {
 		if previous != nil && slices.Contains(previous.Matches, item) {
 			previousIDs = []string{item.RuleSetID}
 		}
-		if code := g.ValidatePolicyRuleSets(policy.ID, []string{item.RuleSetID}, previousIDs, true); code != "" {
+		if code := g.ValidatePolicyRuleSets([]string{item.RuleSetID}, previousIDs, true); code != "" {
 			return code
 		}
 	}

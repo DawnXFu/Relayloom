@@ -3,6 +3,7 @@ import { Button, Tooltip } from 'antd';
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import { diagnosticLabel, latencyDisplay } from './presentation';
 import type { ProbeResultLike } from './presentation';
+import { t } from './i18nCore';
 
 /** Compact icon-only action button. Stops click propagation so it never toggles the card. */
 export function IconAction({ title, icon, onClick, danger, disabled, loading }: {
@@ -81,9 +82,9 @@ export function EntityCard({ title, status, meta, actions, count, countTitle, ex
       </div>
       <div className="entity-card-side" onClick={(event) => event.stopPropagation()}>
         {actions}
-        {typeof count === 'number' && <CountPill value={count} title={countTitle ?? '数量'} />}
-        {onToggle && <Tooltip title={expanded ? '收起' : '展开'}>
-          <Button type="text" size="small" aria-label={expanded ? '收起' : '展开'}
+        {typeof count === 'number' && <CountPill value={count} title={countTitle ?? t('common.quantity')} />}
+        {onToggle && <Tooltip title={expanded ? t('common.collapse') : t('common.expand')}>
+          <Button type="text" size="small" aria-label={expanded ? t('common.collapse') : t('common.expand')}
             icon={expanded ? <UpOutlined /> : <DownOutlined />} onClick={onToggle} />
         </Tooltip>}
       </div>
@@ -125,9 +126,14 @@ export function MiniItemCard({ title, pills, right, actions, onClick, highlight 
   </div>;
 }
 
-const probeStateLabels: Record<string, string> = {
-  pass: '通过', fail: '失败', indeterminate: '无法确认', not_tested: '未检测',
-};
+function probeStateLabel(state?: string) {
+  switch (state) {
+    case 'pass': return t('probe.state.pass');
+    case 'fail': return t('probe.state.fail');
+    case 'indeterminate': return t('probe.state.indeterminate');
+    default: return t('probe.state.notTested');
+  }
+}
 
 /**
  * Two-keyframe SVG spinner: the outer element rotates while the arc stretches
@@ -135,7 +141,7 @@ const probeStateLabels: Record<string, string> = {
  * renders so a parent refresh never restarts the animation.
  */
 export function ProbeSpinner() {
-  return <span className="probe-spinner" role="status" aria-label="正在检测">
+  return <span className="probe-spinner" role="status" aria-label={t('probe.testing')}>
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
       <circle cx="8" cy="8" r="6" fill="none" stroke="#e5eaf0" strokeWidth="2.4" />
       <circle className="probe-arc" cx="8" cy="8" r="6" fill="none" stroke="#216fae" strokeWidth="2.4"
@@ -159,14 +165,14 @@ export function ProbeResultBadge({ result, loading, endpointName }: {
     return <span className={'latency probe-result ' + view.tone}>{view.text}</span>;
   }
   const lines = [
-    `TCP：${probeStateLabels[result.tcpState] ?? result.tcpState}`,
-    `UDP：${probeStateLabels[result.udpState ?? 'not_tested'] ?? result.udpState ?? '未检测'}`,
-    result.tcpState === 'pass' && result.latencyMs != null ? `延迟：${Math.round(result.latencyMs)} ms` : '',
-    result.exitIp ? `出口 IP：${result.exitIp}` : '',
-    result.geo ? `地理位置：${result.geo}` : '',
-    endpointName ? `检测端点：${endpointName}` : '',
-    result.checkedAt ? `检测时间：${new Date(result.checkedAt).toLocaleString()}` : '',
-    result.reason ? `原因：${diagnosticLabel(result.reason)}` : '',
+    t('probe.detail.tcp', { value: probeStateLabel(result.tcpState) }),
+    t('probe.detail.udp', { value: probeStateLabel(result.udpState ?? 'not_tested') }),
+    result.tcpState === 'pass' && result.latencyMs != null ? t('probe.detail.latency', { value: Math.round(result.latencyMs) }) : '',
+    result.exitIp ? t('probe.detail.exitIp', { value: result.exitIp }) : '',
+    result.geo ? t('probe.detail.geo', { value: result.geo }) : '',
+    endpointName ? t('probe.detail.endpoint', { value: endpointName }) : '',
+    result.checkedAt ? t('probe.detail.checkedAt', { value: new Date(result.checkedAt).toLocaleString() }) : '',
+    result.reason ? t('probe.detail.reason', { value: diagnosticLabel(result.reason) }) : '',
   ].filter(Boolean);
   return <Tooltip title={<div className="probe-detail">{lines.map((line) => <div key={line}>{line}</div>)}</div>}>
     <span className={'latency probe-result ' + view.tone} tabIndex={0}>{view.text}</span>

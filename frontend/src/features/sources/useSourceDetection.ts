@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TasksService } from '../../bindings/relayloom/internal/desktop';
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
 import { failureMessage, read } from '../../shared/api';
+import { t } from '../../shared/i18nCore';
 
 const pendingMs = 60_000;
 
@@ -41,7 +42,7 @@ export function useSourceDetection() {
 
   async function startDetection(scope: DetectionScope, subjectId?: string) {
     if (activeTask(scope, subjectId)) {
-      message.info('此范围正在检测中，请等待完成或先取消。');
+      message.info(t('src.detect.alreadyRunning'));
       return false;
     }
     try {

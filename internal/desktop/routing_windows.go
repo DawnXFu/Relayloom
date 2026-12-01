@@ -37,7 +37,7 @@ func (s *PoliciesService) ListRouting(ctx context.Context) Result[[]resources.Ro
 	defer s.workspace.mu.Unlock()
 	items, err := s.workspace.workspace.RoutingPolicies(ctx)
 	if err != nil {
-		return problem[[]resources.RoutingPolicy]("POLICY_READ_FAILED", "无法读取分流策略。")
+		return problemKey[[]resources.RoutingPolicy]("POLICY_READ_FAILED", "err.routing.policyReadFailed", nil)
 	}
 	if items == nil {
 		items = []resources.RoutingPolicy{}
@@ -60,14 +60,14 @@ func (s *PoliciesService) routing(ctx context.Context, id string) (*resources.Ro
 
 func (s *PoliciesService) CreateRouting(ctx context.Context, draft RoutingDraft) Result[resources.RoutingPolicy] {
 	if draft.ID != "" || draft.ExpectedRevision != "" {
-		return problem[resources.RoutingPolicy]("INVALID_INPUT", "新策略无需提供标识或版本。")
+		return problemKey[resources.RoutingPolicy]("INVALID_INPUT", "err.routing.invalidInput", nil)
 	}
 	return s.saveRouting(ctx, draft)
 }
 
 func (s *PoliciesService) UpdateRouting(ctx context.Context, draft RoutingDraft) Result[resources.RoutingPolicy] {
 	if !validUUID(draft.ID) {
-		return problem[resources.RoutingPolicy]("INVALID_INPUT", "分流策略标识无效。")
+		return problemKey[resources.RoutingPolicy]("INVALID_INPUT", "err.routing.invalidInput2", nil)
 	}
 	return s.saveRouting(ctx, draft)
 }
@@ -80,14 +80,14 @@ func (s *PoliciesService) saveRouting(ctx context.Context, draft RoutingDraft) R
 	if draft.ID == "" {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.RoutingPolicy]("INTERNAL_ERROR", "无法分配策略标识。")
+			return problemKey[resources.RoutingPolicy]("INTERNAL_ERROR", "err.routing.internalError", nil)
 		}
 		policy.ID = id.String()
 	} else {
 		var err error
 		prior, err = s.routing(ctx, draft.ID)
 		if err != nil || prior == nil {
-			return problem[resources.RoutingPolicy]("NOT_FOUND", "找不到分流策略。")
+			return problemKey[resources.RoutingPolicy]("NOT_FOUND", "err.routing.notFound", nil)
 		}
 		if prior.Revision != draft.ExpectedRevision {
 			return routingConflict(prior.Revision)
@@ -103,21 +103,21 @@ func (s *PoliciesService) saveRouting(ctx context.Context, draft RoutingDraft) R
 		row := &policy.Classifications[index]
 		if row.ID != "" {
 			if !known[row.ID] {
-				return problem[resources.RoutingPolicy]("INVALID_CLASSIFICATION", "分类标识不属于当前策略。")
+				return problemKey[resources.RoutingPolicy]("INVALID_CLASSIFICATION", "err.routing.invalidClassification", nil)
 			}
 			continue
 		}
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.RoutingPolicy]("INTERNAL_ERROR", "无法分配分类标识。")
+			return problemKey[resources.RoutingPolicy]("INTERNAL_ERROR", "err.routing.internalError2", nil)
 		}
 		row.ID = id.String()
 	}
 	graph, err := s.workspace.workspace.RuleGraph(ctx)
 	if err != nil {
-		return problem[resources.RoutingPolicy]("RESOURCE_READ_FAILED", "无法读取规则集。")
+		return problemKey[resources.RoutingPolicy]("RESOURCE_READ_FAILED", "err.routing.resourceReadFailed", nil)
 	}
-	return s.persistRouting(ctx, graph, policy, prior, nil)
+	return s.persistRouting(ctx, graph, policy, prior)
 }
 
 func (s *PoliciesService) CopyRouting(ctx context.Context, request RuleCopyRequest) Result[resources.RoutingPolicy] {
@@ -125,74 +125,39 @@ func (s *PoliciesService) CopyRouting(ctx context.Context, request RuleCopyReque
 	defer s.workspace.mu.Unlock()
 	prior, err := s.routing(ctx, request.ID)
 	if err != nil || prior == nil {
-		return problem[resources.RoutingPolicy]("NOT_FOUND", "找不到分流策略。")
+		return problemKey[resources.RoutingPolicy]("NOT_FOUND", "err.routing.notFound2", nil)
 	}
 	if prior.Revision != request.ExpectedRevision {
 		return routingConflict(prior.Revision)
 	}
 	graph, err := s.workspace.workspace.RuleGraph(ctx)
 	if err != nil {
-		return problem[resources.RoutingPolicy]("RESOURCE_READ_FAILED", "无法读取规则集。")
+		return problemKey[resources.RoutingPolicy]("RESOURCE_READ_FAILED", "err.routing.resourceReadFailed2", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[resources.RoutingPolicy]("INTERNAL_ERROR", "无法分配策略标识。")
+		return problemKey[resources.RoutingPolicy]("INTERNAL_ERROR", "err.routing.internalError3", nil)
 	}
 	policy := resources.RoutingPolicy{ID: id.String(), Name: request.Name, Classifications: slices.Clone(prior.Classifications)}
-	mapping := make(map[string]string)
-	for key, set := range graph.Sets {
-		if set.Owner == prior.ID {
-			newID, err := uuid.NewRandom()
-			if err != nil {
-				return problem[resources.RoutingPolicy]("INTERNAL_ERROR", "无法分配规则集标识。")
-			}
-			mapping[key] = newID.String()
-		}
-	}
-	var copies []resources.RuleSet
-	for previousID, newID := range mapping {
-		set := graph.Sets[previousID]
-		set.ID, set.Owner = newID, policy.ID
-		set.Members = slices.Clone(set.Members)
-		for index, member := range set.Members {
-			if next := mapping[member.ID]; next != "" {
-				set.Members[index].ID = next
-			}
-		}
-		graph.Identities[newID] = resources.Identity{Kind: "rule_set", Owner: policy.ID}
-		graph.Sets[newID] = set
-		copies = append(copies, set)
-	}
 	for index := range policy.Classifications {
 		row := &policy.Classifications[index]
 		newID, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.RoutingPolicy]("INTERNAL_ERROR", "无法分配分类标识。")
+			return problemKey[resources.RoutingPolicy]("INTERNAL_ERROR", "err.routing.internalError4", nil)
 		}
 		row.ID = newID.String()
 		row.RuleSetIDs = slices.Clone(row.RuleSetIDs)
-		for index, ref := range row.RuleSetIDs {
-			if next := mapping[ref]; next != "" {
-				row.RuleSetIDs[index] = next
-			}
-		}
 	}
-	return s.persistRouting(ctx, graph, policy, nil, copies)
+	return s.persistRouting(ctx, graph, policy, nil)
 }
 
-func (s *PoliciesService) persistRouting(ctx context.Context, graph resources.RuleGraph, policy resources.RoutingPolicy, prior *resources.RoutingPolicy, copies []resources.RuleSet) Result[resources.RoutingPolicy] {
+func (s *PoliciesService) persistRouting(ctx context.Context, graph resources.RuleGraph, policy resources.RoutingPolicy, prior *resources.RoutingPolicy) Result[resources.RoutingPolicy] {
 	if code := graph.ValidateRouting(policy, prior); code != "" {
-		return problem[resources.RoutingPolicy](code, "请检查分类顺序、末尾兜底及规则集引用。")
+		return problemKey[resources.RoutingPolicy](code, "err.routing.code", nil)
 	}
-	for _, copy := range copies {
-		graph.Identities[policy.ID] = resources.Identity{Kind: "routing_policy"}
-		if code := graph.ValidateSet(copy, nil); code != "" {
-			return problem[resources.RoutingPolicy](code, "无法复制私有规则集。")
-		}
-	}
-	saved, err := s.workspace.workspace.SaveRoutingPolicy(ctx, policy, prior, copies)
+	saved, err := s.workspace.workspace.SaveRoutingPolicy(ctx, policy, prior)
 	if err != nil {
-		return problem[resources.RoutingPolicy]("POLICY_SAVE_FAILED", "无法保存分流策略。")
+		return problemKey[resources.RoutingPolicy]("POLICY_SAVE_FAILED", "err.routing.policySaveFailed", nil)
 	}
 	emitResourceDefinition("routing_policy", saved.ID, saved.Revision)
 	return success(saved)
@@ -203,22 +168,22 @@ func (s *PoliciesService) PreviewDeleteRouting(ctx context.Context, request Rule
 	defer s.workspace.mu.Unlock()
 	policy, err := s.routing(ctx, request.ID)
 	if err != nil || policy == nil {
-		return problem[GroupImpact]("NOT_FOUND", "找不到分流策略。")
+		return problemKey[GroupImpact]("NOT_FOUND", "err.routing.notFound3", nil)
 	}
 	if policy.Revision != request.ExpectedRevision {
-		return problem[GroupImpact]("REVISION_CONFLICT", "策略已更改。")
+		return problemKey[GroupImpact]("REVISION_CONFLICT", "err.routing.revisionConflict", nil)
 	}
 	dependents, err := s.workspace.deletionImpact(ctx, policy.ID)
 	if err != nil {
-		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+		return problemKey[GroupImpact]("RESOURCE_READ_FAILED", "err.routing.resourceReadFailed3", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[GroupImpact]("WORKSPACE_UNAVAILABLE", "err.routing.workspaceUnavailable", nil)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
+		return problemKey[GroupImpact]("INTERNAL_ERROR", "err.routing.internalError5", nil)
 	}
 	s.pending = &routingDelete{id: policy.ID, token: id.String(), seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
 	return success(GroupImpact{Token: id.String(), Dependents: dependencyIDs(dependents.Dependents)})
@@ -229,19 +194,19 @@ func (s *PoliciesService) DeleteRouting(ctx context.Context, confirm GroupConfir
 	defer s.workspace.mu.Unlock()
 	request := s.pending
 	if request == nil || request.token != confirm.Token || !time.Now().Before(request.expires) {
-		return problem[string]("STALE_CONFIRMATION", "请重新预览删除影响。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.routing.staleConfirmation", nil)
 	}
 	s.pending = nil
 	seq, err := s.workspace.workspace.DeleteRoutingPolicy(ctx, request.id, request.seq)
 	if err != nil {
-		return problem[string]("STALE_CONFIRMATION", "工作区已更改，请重新预览。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.routing.staleConfirmation2", nil)
 	}
 	emitResourceDefinition("routing_policy", request.id, seq)
 	return success(seq)
 }
 
 func routingConflict(revision string) Result[resources.RoutingPolicy] {
-	result := problem[resources.RoutingPolicy]("REVISION_CONFLICT", "策略已更改，请重新读取。")
+	result := problemKey[resources.RoutingPolicy]("REVISION_CONFLICT", "err.routing.revisionConflict2", nil)
 	result.Error.CurrentRevision = revision
 	return result
 }

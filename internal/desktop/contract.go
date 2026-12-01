@@ -1,24 +1,37 @@
 package desktop
 
+import "relayloom/locales"
+
 type Result[T any] struct {
 	OK    bool     `json:"ok"`
 	Data  *T       `json:"data,omitempty"`
 	Error *Problem `json:"error,omitempty"`
 }
 
+// Problem is the one error shape every desktop call returns.
+// Message is always populated: it carries the text for the locale that was
+// active when the call ran, so old clients and copied log lines still read
+// naturally. MessageKey plus Params let the frontend re-render the same failure
+// in another language without repeating the request.
 type Problem struct {
-	Code            string       `json:"code"`
-	Message         string       `json:"message"`
-	FieldIssues     []FieldIssue `json:"fieldIssues"`
-	DiagnosticIDs   []string     `json:"diagnosticIds"`
-	Retryable       bool         `json:"retryable"`
-	CurrentRevision string       `json:"currentRevision,omitempty"`
+	Code            string            `json:"code"`
+	Message         string            `json:"message"`
+	MessageKey      string            `json:"messageKey,omitempty"`
+	Params          map[string]string `json:"params,omitempty"`
+	FieldIssues     []FieldIssue      `json:"fieldIssues"`
+	DiagnosticIDs   []string          `json:"diagnosticIds"`
+	Retryable       bool              `json:"retryable"`
+	CurrentRevision string            `json:"currentRevision,omitempty"`
 }
 
+// FieldIssue points at one invalid input. MessageKey mirrors Problem.MessageKey
+// so a validation row can be translated on its own.
 type FieldIssue struct {
-	Path    string `json:"path"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Path       string            `json:"path"`
+	Code       string            `json:"code"`
+	Message    string            `json:"message"`
+	MessageKey string            `json:"messageKey,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
 }
 
 type ChangeEvent struct {
@@ -48,6 +61,41 @@ func success[T any](data T) Result[T] {
 	return Result[T]{OK: true, Data: &data}
 }
 
+// problem builds a failure whose message is already user-facing text in the
+// active locale. Prefer problemKey whenever the text comes from the shared
+// dictionary.
 func problem[T any](code, message string) Result[T] {
 	return Result[T]{Error: &Problem{Code: code, Message: message, FieldIssues: []FieldIssue{}, DiagnosticIDs: []string{}}}
+}
+
+// problemKey builds a failure from a dictionary key. The message is rendered
+// for the active locale and the key plus parameters travel with it so the
+// frontend can re-render the failure after a language switch.
+func problemKey[T any](code, key string, params map[string]string) Result[T] {
+	if params == nil {
+		params = map[string]string{}
+	}
+	return Result[T]{Error: &Problem{
+		Code: code, Message: locales.T(key, params), MessageKey: key, Params: params,
+		FieldIssues: []FieldIssue{}, DiagnosticIDs: []string{},
+	}}
+}
+
+// fieldIssue attaches one invalid input to a problem, keeping the translated
+// text and the dictionary key in step.
+func fieldIssue(path, code, key string, params map[string]string) FieldIssue {
+	if params == nil {
+		params = map[string]string{}
+	}
+	return FieldIssue{Path: path, Code: code, Message: locales.T(key, params), MessageKey: key, Params: params}
+}
+
+// rekeyFieldIssue rebuilds a field issue from an existing problem so callers
+// that already know the message key do not repeat it.
+func rekeyFieldIssue(path, code string, source *Problem) FieldIssue {
+	issue := FieldIssue{Path: path, Code: code, Message: source.Message, MessageKey: source.MessageKey}
+	if len(source.Params) > 0 {
+		issue.Params = source.Params
+	}
+	return issue
 }

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import {
   defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged,
   formatDiagnosticLocation, formatDuration, formatLogTime, latencyDisplay, leaveDecision, logMatches,
-  logMatcher, refreshSummary, subjectStatus, targetStatus, validDetectionTargetName, validDetectionTargetUrl,
+  logMatcher, missingKindLabel, missingReferenceLabel, refreshSummary, sameNameReplacement, subjectStatus,
+  targetStatus, validDetectionTargetName, validDetectionTargetUrl,
 } from '../src/shared/presentation.ts';
 
 test('a draft detects ordered changes and becomes clean when an edit is undone', () => {
@@ -27,6 +28,26 @@ test('diagnostic labels explain known errors and retain unknown codes', () => {
   equal(diagnosticLabel('KERNEL_UNAPPROVED'), '内置检测组件校验未通过');
   equal(diagnosticLabel('NON_SUBSCRIPTION_PAGE').includes('网页内容'), true);
   equal(diagnosticLabel('NEW_DIAGNOSTIC'), 'NEW_DIAGNOSTIC');
+});
+
+test('missing references show the saved name or a kind label, never the raw id', () => {
+  equal(missingReferenceLabel('rule_set', { kind: 'rule_set', name: 'AI 服务' }), '已缺失 · 原名「AI 服务」');
+  equal(missingReferenceLabel('rule_set', { kind: 'rule_set', name: 'AI 服务' }, { prefix: false }), '原名「AI 服务」');
+  equal(missingReferenceLabel('rule_set', undefined), '已删除的规则集');
+  equal(missingReferenceLabel(undefined, { kind: 'proxy_group' }), '已删除的代理组');
+  const label = missingReferenceLabel('rule_set', { kind: 'rule_set', name: '' });
+  equal(label.includes('56bb74da'), false);
+  equal(label, '已删除的规则集');
+  equal(missingKindLabel('proxy_node'), '节点');
+  equal(missingKindLabel('unknown_kind'), '资源');
+});
+
+test('same-name replacement requires a matching live kind and name', () => {
+  const tombstones = { kind: 'rule_set', name: 'AI 服务' };
+  equal(sameNameReplacement(tombstones, [{ kind: 'rule_set', label: 'AI 服务' }])?.label, 'AI 服务');
+  equal(sameNameReplacement(tombstones, [{ kind: 'proxy_node', label: 'AI 服务' }]), undefined);
+  equal(sameNameReplacement(tombstones, [{ kind: 'rule_set', label: '国内直连' }]), undefined);
+  equal(sameNameReplacement(undefined, [{ kind: 'rule_set', label: 'AI 服务' }]), undefined);
 });
 
 test('subject status surfaces missing references and errors on main list rows', () => {

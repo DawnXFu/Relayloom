@@ -16,7 +16,7 @@ G1～G4 已关闭，G5 正式验收与 G6 发布各需用户单独授权。 [G4 
 
 PRD/MVP 定义目标需求。产品与技术设计按门禁批准，G4 代码和开发证据用于核对现行行为。历史决策 0001～0012 保留，0013 补充治理。
 
-G4 开发基线为 `daf20be`。源码入口包括 [Go/Wails 桌面宿主](../cmd/relayloom/)、[Go 业务与基础设施](../internal/)、[React 前端](../frontend/) 和 [Windows 打包脚本](../scripts/package-windows.ps1)。
+G4 开发基线为 `daf20be`。源码入口包括 [Go/Wails 桌面宿主](../cmd/relayloom/)、[Go 业务与基础设施](../internal/)、[React 前端](../frontend/)、[共享词典与托盘文案](../locales/) 和 [Windows 打包脚本](../scripts/package-windows.ps1)。
 
 历史实现可从 [a3adc4c 基线](technical-design/current/implementation-baseline.md)、[Python 后端](../backend/src/relayloom/)、[Electron 桌面](../desktop/src/) 和 [HTTP OpenAPI](../contracts/openapi.yaml) 追溯。旧仓库只读，不承担迁移义务。
 

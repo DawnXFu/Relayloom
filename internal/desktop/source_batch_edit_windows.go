@@ -53,10 +53,10 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 		position = "append"
 	}
 	if position != "append" && position != "prepend" {
-		return problem[ManualImportResult]("INVALID_INPUT", "请选择追加或前置。")
+		return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.invalidInput", nil)
 	}
 	if len(draft.Text) > sourceinput.MaxInputBytes {
-		return problem[ManualImportResult]("INPUT_LIMIT", "输入超过 8 MiB。")
+		return problemKey[ManualImportResult]("INPUT_LIMIT", "err.sourcebatchedit.inputLimit", nil)
 	}
 	candidates, issues := parseManualBatch(draft.Text)
 	if len(candidates) == 0 {
@@ -70,7 +70,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[ManualImportResult]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable", nil)
 	}
 	if draft.ExpectedRevision != "" && draft.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(settings.Revision, 10))
@@ -81,7 +81,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problem[ManualImportResult]("WORKSPACE_UNAVAILABLE", "无法读取工作区密钥。")
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable2", nil)
 	}
 	defer clear(key)
 	next, accepted, mergeIssues := buildManualInput(collection.input, collection.graph, candidates, position, key)
@@ -90,7 +90,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 		revision := strconv.FormatInt(settings.Revision, 10)
 		return success(collection.importResult(revision, issues))
 	}
-	result := s.saveEditableList(ctx, collection, next, settings.Revision, issues, "无法保存自建节点。")
+	result := s.saveEditableList(ctx, collection, next, settings.Revision, issues, "err.source.saveManual")
 	if !result.OK {
 		return result
 	}
@@ -107,7 +107,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 
 func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft ManualReplaceDraft) Result[ManualImportResult] {
 	if len(draft.Text) > sourceinput.MaxInputBytes {
-		return problem[ManualImportResult]("INPUT_LIMIT", "输入超过 8 MiB。")
+		return problemKey[ManualImportResult]("INPUT_LIMIT", "err.sourcebatchedit.inputLimit2", nil)
 	}
 	candidates, issues := parseManualBatch(draft.Text)
 	if len(candidates) == 0 {
@@ -126,7 +126,7 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[ManualImportResult]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable3", nil)
 	}
 	if draft.ExpectedRevision != "" && draft.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(settings.Revision, 10))
@@ -137,7 +137,7 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problem[ManualImportResult]("WORKSPACE_UNAVAILABLE", "无法读取工作区密钥。")
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable4", nil)
 	}
 	defer clear(key)
 	next, accepted, mergeIssues := buildManualInput(storedSourceInput{Manual: collection.input.Manual}, source.Reconciliation{}, candidates, "append", key)
@@ -152,7 +152,7 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 			priorDefinitions[definition.ID] = true
 		}
 	}
-	result := s.saveEditableList(ctx, collection, next, settings.Revision, issues, "无法保存自建节点。")
+	result := s.saveEditableList(ctx, collection, next, settings.Revision, issues, "err.source.saveManual")
 	if !result.OK {
 		return result
 	}
@@ -168,12 +168,12 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 
 func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft ManualReorderDraft) Result[ManualImportResult] {
 	if len(draft.DefinitionIDs) == 0 {
-		return problem[ManualImportResult]("INVALID_INPUT", "请提供要排序的连接。")
+		return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.invalidInput2", nil)
 	}
 	seen := make(map[string]bool)
 	for _, id := range draft.DefinitionIDs {
 		if !validUUID(id) || seen[id] {
-			return problem[ManualImportResult]("INVALID_INPUT", "连接标识无效或重复。")
+			return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.invalidInput3", nil)
 		}
 		seen[id] = true
 	}
@@ -182,7 +182,7 @@ func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft Manu
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problem[ManualImportResult]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable5", nil)
 	}
 	if draft.ExpectedRevision != "" && draft.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(settings.Revision, 10))
@@ -204,7 +204,7 @@ func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft Manu
 	for _, id := range draft.DefinitionIDs {
 		index, found := byDefinition[id]
 		if !found || index <= 0 || index > len(collection.input.Input.Records) {
-			return problem[ManualImportResult]("NOT_FOUND", "找不到要排序的连接。")
+			return problemKey[ManualImportResult]("NOT_FOUND", "err.sourcebatchedit.notFound", nil)
 		}
 		order = append(order, index)
 		used[index] = true
@@ -219,16 +219,16 @@ func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft Manu
 		records = append(records, collection.input.Input.Records[index-1])
 	}
 	next := normalizeManualInput(records, collection.input.Manual)
-	return s.saveEditableList(ctx, collection, next, settings.Revision, []ManualImportIssue{}, "无法保存节点顺序。")
+	return s.saveEditableList(ctx, collection, next, settings.Revision, []ManualImportIssue{}, "err.source.saveOrder")
 }
 
-func (s *SourceService) saveEditableList(ctx context.Context, collection editableSource, next storedSourceInput, expected int64, issues []ManualImportIssue, failureMessage string) Result[ManualImportResult] {
+func (s *SourceService) saveEditableList(ctx context.Context, collection editableSource, next storedSourceInput, expected int64, issues []ManualImportIssue, failureKey string) Result[ManualImportResult] {
 	seq, reconciled, err := s.commitManualInput(ctx, collection, next, expected)
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(expected, 10))
 	}
 	if err != nil {
-		return problem[ManualImportResult]("SOURCE_SAVE_FAILED", failureMessage)
+		return problemKey[ManualImportResult]("SOURCE_SAVE_FAILED", failureKey, nil)
 	}
 	revision := s.notifyEditedSource(ctx, collection.id, seq, collection.graph.State, reconciled.State)
 	collection.input, collection.graph = next, reconciled

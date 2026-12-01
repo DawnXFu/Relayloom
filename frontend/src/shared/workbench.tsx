@@ -5,6 +5,7 @@ import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, ExclamationCircleFil
 import { useQueryClient } from '@tanstack/react-query';
 import { failureMessage, ServiceError } from './api';
 import { draftChanged, leaveDecision } from './presentation';
+import { t } from './i18nCore';
 
 type ActiveDraft = { save: () => Promise<boolean>; discard: () => void };
 type Location = { title: string; close: () => void } | undefined;
@@ -66,12 +67,12 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       keyboard zIndex={1060} destroyOnHidden>
       {drawer?.content}
     </Drawer>
-    <Modal title="还有未保存的更改" open={Boolean(pending)} onCancel={() => void resolve('stay')} zIndex={1100}
+    <Modal title={t('app.unsaved.title')} open={Boolean(pending)} onCancel={() => void resolve('stay')} zIndex={1100}
       closable={!saving} keyboard={!saving} mask={{ closable: false }}
-      footer={<Space><Button disabled={saving} onClick={() => void resolve('stay')}>继续编辑</Button>
-        <Button disabled={saving} onClick={() => void resolve('discard')}>放弃更改</Button>
-        <Button type="primary" loading={saving} onClick={() => void resolve('save')}>保存并离开</Button></Space>}>
-      <p>离开前可以保存或放弃当前草稿。</p>
+      footer={<Space><Button disabled={saving} onClick={() => void resolve('stay')}>{t('app.unsaved.stay')}</Button>
+        <Button disabled={saving} onClick={() => void resolve('discard')}>{t('app.unsaved.discard')}</Button>
+        <Button type="primary" loading={saving} onClick={() => void resolve('save')}>{t('app.unsaved.save')}</Button></Space>}>
+      <p>{t('app.unsaved.description')}</p>
     </Modal>
   </WorkbenchContext.Provider>;
 }
@@ -86,7 +87,7 @@ export function useDraftGuard(dirty: boolean, save: () => Promise<boolean>, disc
   }, [dirty]);
 }
 
-export function DetailModal<T>({ title, initial, save, close, okText = '保存', children }: {
+export function DetailModal<T>({ title, initial, save, close, okText = t('common.save'), children }: {
   title: string; initial: T; save: (value: T) => Promise<void>; close: () => void; okText?: string;
   children: (value: T, update: (value: T) => void) => ReactNode;
 }) {
@@ -111,12 +112,12 @@ export function DetailModal<T>({ title, initial, save, close, okText = '保存',
     }
   }
   useDraftGuard(dirty, commit, close);
-  return <Modal title={title} open centered width={920} okText={okText} cancelText="取消" confirmLoading={busy}
+  return <Modal title={title} open centered width={920} okText={okText} cancelText={t('common.cancel')} confirmLoading={busy}
     mask={{ closable: false }} onOk={() => void commit()} onCancel={() => { if (!busy) wb.guard(close); }}
     styles={{ body: { maxHeight: 'min(64vh, 640px)', overflowY: 'auto', paddingInlineEnd: 6 } }}>
     <div className="editor-grid">
       {error != null && <Alert showIcon type="error" title={failureMessage(error)}
-        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => issue.message).join('、')} />}
+        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => issue.message).join(t('workbench.fieldIssueSeparator'))} />}
       {children(value, setValue)}
     </div>
   </Modal>;
@@ -166,9 +167,9 @@ export function ConfirmCardModal({ card, close }: { card?: ConfirmCard; close: (
       {card?.title}
     </span>}
     footer={<Space>
-      <Button disabled={busy} onClick={close}>取消</Button>
+      <Button disabled={busy} onClick={close}>{t('common.cancel')}</Button>
       <Button danger={tone === 'danger'} type="primary" loading={busy} onClick={() => void confirm()}>
-        {card?.confirmText ?? (tone === 'danger' ? '确认删除' : '确认')}
+        {card?.confirmText ?? (tone === 'danger' ? t('common.confirmDelete') : t('common.confirm'))}
       </Button>
     </Space>}>
     <div className="confirm-card">
@@ -188,10 +189,10 @@ export function DataState({ error, loading, empty, text, subtext, action, childr
   error?: unknown; loading?: boolean; empty?: boolean; text?: string; subtext?: string; action?: ReactNode; children: ReactNode;
 }) {
   if (error) return <Alert showIcon type="error" title={failureMessage(error)} />;
-  if (loading) return <div className="feedback"><Spin aria-label="正在读取" /></div>;
+  if (loading) return <div className="feedback"><Spin aria-label={t('app.loading')} /></div>;
   if (empty) return <div className="empty-state">
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
-    <div className="empty-state-title">{text || '暂无数据'}</div>
+    <div className="empty-state-title">{text || t('app.empty')}</div>
     {subtext && <div className="empty-state-subtext">{subtext}</div>}
     {action && <div className="empty-state-action">{action}</div>}
   </div>;
@@ -217,9 +218,10 @@ export function useAction() {
 export type PickOption<T> = { key: string; value: T; label: string; description?: string; kind?: string; disabled?: boolean };
 
 const pickerKinds = [
-  { value: 'all', label: '全部' }, { value: 'source', label: '订阅来源' }, { value: 'node', label: '单个节点' },
-  { value: 'group', label: '代理组' }, { value: 'builtin', label: '内置出口' },
-];
+  { value: 'all', label: 'common.all' }, { value: 'source', label: 'workbench.pick.source' },
+  { value: 'node', label: 'workbench.pick.node' }, { value: 'group', label: 'workbench.pick.group' },
+  { value: 'builtin', label: 'workbench.pick.builtin' },
+] as const;
 
 export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
   options: PickOption<T>[]; selected: string[]; onPick: (value: T) => void; onClose: () => void;
@@ -230,13 +232,13 @@ export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
   const shown = options.filter((row) => (category === 'all' || row.kind === category) &&
     (!search || (row.label + ' ' + (row.description ?? '')).toLocaleLowerCase().includes(search.toLocaleLowerCase())));
   return <div className="editor-grid">
-    <Input.Search aria-label="搜索资源" placeholder="搜索资源" value={search} onChange={(e) => setSearch(e.target.value)} />
-    {categorised && <Segmented value={category} options={pickerKinds} onChange={(value) => setCategory(String(value))} />}
-    <DataState empty={!shown.length} text="没有匹配的资源">
+    <Input.Search aria-label={t('workbench.searchResource')} placeholder={t('workbench.searchResource')} value={search} onChange={(e) => setSearch(e.target.value)} />
+    {categorised && <Segmented value={category} options={pickerKinds.map((kind) => ({ value: kind.value, label: t(kind.label) }))} onChange={(value) => setCategory(String(value))} />}
+    <DataState empty={!shown.length} text={t('workbench.noMatch')}>
       {shown.map((row) => <div className="picker-row" key={row.key}>
         <span><strong>{row.label}</strong>{row.description && <small>{row.description}</small>}</span>
         <Button disabled={row.disabled || selected.includes(row.key)} onClick={() => { onPick(row.value); onClose(); }}>
-          {selected.includes(row.key) ? '已选择' : row.disabled ? '不可引用' : '选择'}
+          {selected.includes(row.key) ? t('common.chosen') : row.disabled ? t('common.unavailable') : t('common.choose')}
         </Button>
       </div>)}
     </DataState>
@@ -245,9 +247,9 @@ export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
 
 export function Reorder({ index, count, move, remove }: { index: number; count: number; move: (to: number) => void; remove?: () => void }) {
   return <Space size={4}>
-    <Tooltip title="上移"><Button size="small" aria-label="上移" icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => move(index - 1)} /></Tooltip>
-    <Tooltip title="下移"><Button size="small" aria-label="下移" icon={<ArrowDownOutlined />} disabled={index >= count - 1} onClick={() => move(index + 1)} /></Tooltip>
-    {remove && <Tooltip title="移除"><Button size="small" aria-label="移除" icon={<CloseOutlined />} onClick={remove} /></Tooltip>}
+    <Tooltip title={t('common.moveUp')}><Button size="small" aria-label={t('common.moveUp')} icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => move(index - 1)} /></Tooltip>
+    <Tooltip title={t('common.moveDown')}><Button size="small" aria-label={t('common.moveDown')} icon={<ArrowDownOutlined />} disabled={index >= count - 1} onClick={() => move(index + 1)} /></Tooltip>
+    {remove && <Tooltip title={t('common.remove')}><Button size="small" aria-label={t('common.remove')} icon={<CloseOutlined />} onClick={remove} /></Tooltip>}
   </Space>;
 }
 
@@ -258,5 +260,5 @@ export function moved<T>(values: T[], from: number, to: number): T[] {
 }
 
 export function ScopeTags({ items }: { items: string[] }) {
-  return items.length ? <Space wrap>{items.map((value) => <Tag key={value}>{value}</Tag>)}</Space> : <span className="muted">暂无直接引用</span>;
+  return items.length ? <Space wrap>{items.map((value) => <Tag key={value}>{value}</Tag>)}</Space> : <span className="muted">{t('common.none')}</span>;
 }

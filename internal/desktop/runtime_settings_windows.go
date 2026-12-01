@@ -11,9 +11,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
+	"relayloom/locales"
 )
 
 const (
@@ -22,10 +24,9 @@ const (
 
 	// defaultTestURL is the built-in latency-test target used when nothing else
 	// is configured.
-	defaultTestURL        = "https://www.gstatic.com/generate_204"
-	defaultCloseBehavior  = "tray"
-	defaultEndpointID     = "default"
-	defaultEndpointPrefix = "延迟测试 · "
+	defaultTestURL       = "https://www.gstatic.com/generate_204"
+	defaultCloseBehavior = "tray"
+	defaultEndpointID    = "default"
 	// legacyTestTargetID carries a TestURL saved before selectable targets
 	// existed so it survives the migration instead of being dropped.
 	legacyTestTargetID = "custom-legacy"
@@ -78,10 +79,13 @@ func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
 	if behavior != "quit" {
 		behavior = defaultCloseBehavior
 	}
+	language := r.language()
 	return WorkspaceSettings{
 		RefreshMinutes: refresh, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
 		DetectionURL: r.testURL(), CloseBehavior: behavior,
 		DetectionTargets: r.targets(), ActiveDetectionTargetID: r.activeTargetID(),
+		Language: language, EffectiveLanguage: locales.Resolve(language),
+		Geo: r.geoSettings(),
 	}
 }
 
@@ -100,6 +104,25 @@ type runtimeSettings struct {
 	ActiveTestTargetID  string            `json:"activeTestTargetId,omitempty"`
 	AutoRefreshDisabled bool              `json:"autoRefreshDisabled,omitempty"`
 	CloseBehavior       string            `json:"closeBehavior,omitempty"`
+	// Language stores the preference ("auto" or a concrete locale). Workspaces
+	// saved before the setting existed default to following the system.
+	Language string                  `json:"language,omitempty"`
+	Geo      *generation.GeoSettings `json:"geo,omitempty"`
+}
+
+// language returns the stored preference, defaulting to "auto".
+func (r runtimeSettings) language() string {
+	if locales.ValidLanguage(r.Language) {
+		return r.Language
+	}
+	return locales.Auto
+}
+
+func (r runtimeSettings) geoSettings() generation.GeoSettings {
+	if r.Geo != nil {
+		return r.Geo.Normalized()
+	}
+	return generation.DefaultGeoSettings()
 }
 
 func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runtimeSettings, error) {
@@ -146,7 +169,7 @@ func (r runtimeSettings) targets() []DetectionTarget {
 			return list
 		}
 	}
-	return append(list, DetectionTarget{ID: legacyTestTargetID, Name: "自定义", URL: raw})
+	return append(list, DetectionTarget{ID: legacyTestTargetID, Name: locales.T("settings.detection.customTarget", nil), URL: raw})
 }
 
 func (r runtimeSettings) activeTargetID() string {
@@ -208,12 +231,12 @@ func (r *runtimeSettings) setLegacyTestURL(raw string) {
 	for i, target := range r.TestTargets {
 		if target.ID == legacyTestTargetID {
 			r.TestTargets[i].URL = raw
-			r.TestTargets[i].Name = "自定义"
+			r.TestTargets[i].Name = locales.T("settings.detection.customTarget", nil)
 			r.ActiveTestTargetID = legacyTestTargetID
 			return
 		}
 	}
-	r.TestTargets = append(r.TestTargets, DetectionTarget{ID: legacyTestTargetID, Name: "自定义", URL: raw})
+	r.TestTargets = append(r.TestTargets, DetectionTarget{ID: legacyTestTargetID, Name: locales.T("settings.detection.customTarget", nil), URL: raw})
 	r.ActiveTestTargetID = legacyTestTargetID
 }
 
@@ -230,25 +253,25 @@ func hasDetectionTarget(targets []DetectionTarget, id string) bool {
 // the stored form never contains blank names, non-HTTPS URLs or duplicate IDs.
 func normalizeDetectionTargets(input []DetectionTarget) ([]DetectionTarget, string) {
 	if len(input) < 1 || len(input) > 32 {
-		return nil, "延迟测试地址需保留 1 到 32 项。"
+		return nil, "err.settings.detection.targetCount"
 	}
 	list := make([]DetectionTarget, 0, len(input))
 	seen := make(map[string]bool, len(input))
 	for _, item := range input {
 		name := strings.TrimSpace(item.Name)
 		if name == "" || utf8.RuneCountInString(name) > 48 {
-			return nil, "每一项都需要名称，且不超过 48 个字符。"
+			return nil, "err.settings.detection.targetName"
 		}
 		raw := strings.TrimSpace(item.URL)
 		if !detection.ValidTCPURL(raw) {
-			return nil, "延迟测试地址必须是 HTTPS 链接（本机回环可使用 HTTP），且不能包含查询参数。"
+			return nil, "err.settings.detection.targetUrl"
 		}
 		id := strings.TrimSpace(item.ID)
 		if id == "" {
 			id = "target-" + uuid.NewString()
 		}
 		if seen[id] {
-			return nil, "测试地址标识重复，请删除重复项后重试。"
+			return nil, "err.settings.detection.targetDuplicate"
 		}
 		seen[id] = true
 		list = append(list, DetectionTarget{ID: id, Name: name, URL: raw})

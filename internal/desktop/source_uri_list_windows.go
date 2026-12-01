@@ -1,13 +1,14 @@
 package desktop
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
 	"relayloom/internal/adapters/sourceinput"
 	"relayloom/internal/domain/source"
+	"relayloom/locales"
 )
 
 // parseManual returns the parsed URI record or the precise parse error code so the
@@ -45,30 +46,31 @@ func validManualName(name string) bool {
 }
 
 func manualParseMessage(code string) string {
+	key := "err.manual.invalidInput"
 	switch code {
 	case "", "INVALID_INPUT":
-		return "请输入有效的名称和单条节点链接。"
 	case "UNSUPPORTED_ANYTLS_OPTIONS":
-		return "该 anytls 链接包含暂不支持的参数。"
+		key = "err.manual.unsupportedAnytls"
 	case "INVALID_ANYTLS_OPTIONS":
-		return "anytls 参数无效，请检查 udp 与空闲会话设置。"
+		key = "err.manual.invalidAnytls"
 	case "INVALID_TLS_OPTIONS":
-		return "TLS 参数无效，请检查 insecure、alpn 与 sni。"
+		key = "err.manual.invalidTls"
 	case "INVALID_ENDPOINT":
-		return "节点地址或端口无效。"
+		key = "err.manual.invalidEndpoint"
 	case "INVALID_URI":
-		return "节点链接格式不正确。"
+		key = "err.manual.invalidUri"
 	case "UNSUPPORTED_PROTOCOL":
-		return "暂不支持该节点协议。"
+		key = "err.manual.unsupportedProtocol"
 	case "DUPLICATE_DEFINITION":
-		return "该连接已存在于手动节点列表中。"
+		key = "err.manual.duplicate"
 	case "EMPTY_INPUT":
-		return "请提供至少一条节点链接。"
+		key = "err.manual.empty"
+	default:
+		if reason, _, _ := diagnosticMessage(code); reason != "" {
+			return reason
+		}
 	}
-	if reason, _, _ := diagnosticMessage(code); reason != "" {
-		return reason
-	}
-	return "请输入有效的名称和单条节点链接。"
+	return locales.T(key, nil)
 }
 
 type manualCandidate struct {
@@ -154,7 +156,7 @@ func buildManualInput(existing storedSourceInput, graph source.Reconciliation, c
 		if name == "" {
 			for {
 				ordinal++
-				name = fmt.Sprintf("手动节点 %d", ordinal)
+				name = locales.T("name.manualNode", map[string]string{"index": strconv.Itoa(ordinal)})
 				if !names[name] {
 					break
 				}
@@ -162,7 +164,7 @@ func buildManualInput(existing storedSourceInput, graph source.Reconciliation, c
 		}
 		fingerprint, err := source.ConnectionFingerprint(key, *candidate.record.Connection)
 		if err != nil {
-			issues = append(issues, ManualImportIssue{Line: candidate.line, Code: "INTERNAL_ERROR", Message: "无法计算连接参数。"})
+			issues = append(issues, ManualImportIssue{Line: candidate.line, Code: "INTERNAL_ERROR", Message: locales.T("err.manual.connectionParams", nil)})
 			continue
 		}
 		if known[fingerprint] {

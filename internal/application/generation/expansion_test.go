@@ -12,10 +12,7 @@ func TestRuleExpansionBudgetAppliesAcrossClassifications(t *testing.T) {
 		atoms[i] = resources.RuleAtom{Kind: "suffix", Value: "fixture.example"}
 	}
 	graph := resources.RuleGraph{
-		Sets: map[string]resources.RuleSet{"set": {Members: []resources.Ref{{Kind: "rule_node", ID: "node"}}}},
-		Nodes: map[string]resources.RuleNode{
-			"node": {ID: "node", Atoms: atoms},
-		},
+		Sets: map[string]resources.RuleSet{"set": {ID: "set", SourceKind: "manual", Atoms: atoms}},
 	}
 	outbound := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	config := resources.Configuration{RoutingPolicyID: "policy"}

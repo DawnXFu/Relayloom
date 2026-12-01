@@ -96,11 +96,8 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 	fixedRef := resources.Ref{Kind: "group", ID: fixed.ID}
 	loopback := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	reject := resources.Ref{Kind: "builtin", ID: "REJECT"}
-	localNode := requireGenerationResult(t, library.SaveRuleNode(ctx, RuleNodeDraft{
-		Name: "Inline DNS match", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},
-	}))
 	localSet := requireGenerationResult(t, library.SaveRuleSet(ctx, RuleSetDraft{
-		Name: "Inline rule set", Members: []resources.Ref{{Kind: "rule_node", ID: localNode.ID}},
+		Name: "Inline DNS match", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},
 	}))
 	dns := requireGenerationResult(t, policies.CreateDNS(ctx, DNSDraft{Policy: resources.DNSPolicy{
 		Name: "Synthetic DNS", DefaultResolverID: "https",
@@ -120,13 +117,10 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 		{"singbox", "singbox_source", "outbounds", "outbounds", "outbounds", json.Unmarshal},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
-			remote := requireGenerationResult(t, library.SaveRuleNode(ctx, RuleNodeDraft{
+			remoteSet := requireGenerationResult(t, library.SaveRuleSet(ctx, RuleSetDraft{
 				Name: "Remote " + tc.format, SourceKind: "remote", Remote: &resources.RemoteRule{
 					URL: "http://127.0.0.1:8765/rules", Format: tc.remoteFormat, MatchKind: "domain",
 				},
-			}))
-			remoteSet := requireGenerationResult(t, library.SaveRuleSet(ctx, RuleSetDraft{
-				Name: "Remote set " + tc.format, Members: []resources.Ref{{Kind: "rule_node", ID: remote.ID}},
 			}))
 			routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{
 				Name: "Policy " + tc.format, Classifications: []resources.Classification{
@@ -193,7 +187,7 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 				!reflect.DeepEqual(groups["group-"+fixed.ID][tc.memberKey], []any{"group-" + selected.ID}) {
 				t.Fatal("dynamic expansion, deduplication or fixed group changed")
 			}
-			assertFullTargetPolicies(t, tc.format, artifact, fixed.ID, remote.ID, dns)
+			assertFullTargetPolicies(t, tc.format, artifact, fixed.ID, remoteSet.ID, dns)
 		})
 	}
 }

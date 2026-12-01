@@ -14,7 +14,6 @@ import (
 // are maintained by the corresponding save operations in the same transaction.
 var dependencyIndexes = []struct{ table, dependent, target string }{
 	{"proxy_group_member", "group_id", "ref_id"},
-	{"rule_member", "set_id", "ref_id"},
 	{"routing_rule_reference", "policy_id", "rule_set_id"},
 	{"dns_rule_reference", "policy_id", "rule_set_id"},
 	{"configuration_reference", "config_id", "ref_id"},
@@ -94,9 +93,57 @@ func (w *Workspace) DeleteOwnedObjects(ctx context.Context, id string, expectedS
 		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
 			return err
 		}
-		return deleteOwnership(ctx, tx, id, kinds...)
+		return w.deleteOwnership(ctx, tx, id, kinds...)
 	})
 	return strconv.FormatInt(seq, 10), err
+}
+
+// BatchDeleteRules removes selected rule sets in one transaction and preserves incoming references.
+func (w *Workspace) BatchDeleteRules(ctx context.Context, ids []string, expectedSeq int64) (string, error) {
+	if len(ids) == 0 {
+		return "", sql.ErrNoRows
+	}
+	var seq int64
+	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
+		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			identity, err := readIdentity(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if identity.Missing || identity.Kind != "rule_set" {
+				return sql.ErrNoRows
+			}
+			if err := w.recordTombstoneLabel(ctx, tx, id, "rule_set", w.ruleResourceName(ctx, tx, id)); err != nil {
+				return err
+			}
+		}
+		selection, err := json.Marshal(ids)
+		if err != nil {
+			return err
+		}
+		exists, err := dependencyTableExists(ctx, tx, "rule_resource")
+		if err != nil {
+			return err
+		}
+		if exists {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM rule_resource WHERE id IN (SELECT value FROM json_each(?))`, string(selection)); err != nil {
+				return err
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id IN (SELECT value FROM json_each(?))`, string(selection))
+		return err
+	})
+	return strconv.FormatInt(seq, 10), err
+}
+
+func readIdentity(ctx context.Context, tx *sql.Tx, id string) (resources.Identity, error) {
+	var identity resources.Identity
+	err := tx.QueryRowContext(ctx, `SELECT kind,COALESCE(owner_id,''),tombstone FROM object_identity WHERE id=?`, id).
+		Scan(&identity.Kind, &identity.Owner, &identity.Missing)
+	return identity, err
 }
 
 func advanceConfirmedChange(ctx context.Context, tx *sql.Tx, expectedSeq int64, seq *int64) error {
@@ -104,7 +151,7 @@ func advanceConfirmedChange(ctx context.Context, tx *sql.Tx, expectedSeq int64, 
 		WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(seq)
 }
 
-func deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string) error {
+func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string) error {
 	identities, err := readIdentities(ctx, tx)
 	if err != nil {
 		return err
@@ -114,6 +161,9 @@ func deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string
 		return sql.ErrNoRows
 	}
 	owned := (resources.DependencyGraph{Identities: identities}).OwnershipCascade(id)
+	if err := w.recordOwnedTombstones(ctx, tx, identities, owned); err != nil {
+		return err
+	}
 	ids := make([]string, 0, len(owned))
 	ownedKinds := make(map[string]bool)
 	for _, item := range owned {
@@ -131,7 +181,6 @@ func deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string
 		{"source", "manual_source", "source_id"},
 		{"source", "source_graph", "source_id"},
 		{"source", "proxy_source", "id"},
-		{"rule_node", "rule_resource", "id"},
 		{"rule_set", "rule_resource", "id"},
 		{"routing_policy", "routing_policy", "id"},
 		{"dns_policy", "dns_policy", "id"},

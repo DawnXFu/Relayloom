@@ -1,18 +1,46 @@
+import { useEffect, useState } from 'react';
 import { App, ConfigProvider } from 'antd';
+import enUS from 'antd/locale/en_US';
 import zhCN from 'antd/locale/zh_CN';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { AppShell } from './AppShell';
+import { WorkspaceService } from './bindings/relayloom/internal/desktop';
+import { read } from './shared/api';
 import { relayloomTheme } from './shared/antdTheme';
+import { I18nProvider, isLocale, resolveLanguage } from './shared/i18n';
+import type { Locale } from './shared/i18n';
 import { WorkbenchProvider } from './shared/workbench';
 import './style.css';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+/**
+ * The workspace preference is the source of truth for the rendered language:
+ * `effectiveLanguage` already resolves `auto` against the Windows display
+ * language, so the page and the tray menu cannot disagree. The browser tag only
+ * covers the first frame, before the settings query settles.
+ */
+function Root() {
+  const settings = useQuery({
+    queryKey: ['workspace', 'settings'],
+    queryFn: () => read(WorkspaceService.GetSettings()),
+  });
+  const [locale, setLocale] = useState<Locale>(() => resolveLanguage());
+  const effective = settings.data?.effectiveLanguage;
+  useEffect(() => {
+    if (isLocale(effective)) setLocale(effective);
+  }, [effective]);  return <ConfigProvider theme={relayloomTheme} locale={locale === 'zh-CN' ? zhCN : enUS}>
+    <App>
+      <I18nProvider locale={locale} onChange={setLocale}>
+        <WorkbenchProvider><AppShell /></WorkbenchProvider>
+      </I18nProvider>
+    </App>
+  </ConfigProvider>;
+}
+
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
-    <ConfigProvider theme={relayloomTheme} locale={zhCN}>
-      <App><WorkbenchProvider><AppShell /></WorkbenchProvider></App>
-    </ConfigProvider>
+    <Root />
   </QueryClientProvider>,
 );

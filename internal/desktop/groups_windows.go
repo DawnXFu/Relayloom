@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
+	"relayloom/locales"
 )
 
 type GroupDraft struct {
@@ -71,10 +72,11 @@ type groupConfirmation struct {
 	expires time.Time
 }
 type ResourcesService struct {
-	workspace   *WorkspaceService
-	pending     *groupConfirmation
-	ruleFiles   FileHandles
-	pendingRule *ruleConfirmation
+	workspace    *WorkspaceService
+	pending      *groupConfirmation
+	ruleFiles    FileHandles
+	pendingRule  *ruleConfirmation
+	pendingBatch *batchRuleConfirmation
 }
 
 func NewResourcesService(workspace *WorkspaceService) *ResourcesService {
@@ -86,11 +88,11 @@ func (s *ResourcesService) ListGroups(ctx context.Context) Result[GroupList] {
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[GroupList]("RESOURCE_READ_FAILED", "无法读取代理组。")
+		return problemKey[GroupList]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[GroupList]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[GroupList]("WORKSPACE_UNAVAILABLE", "err.groups.workspaceUnavailable", nil)
 	}
 	items := make([]resources.Group, 0)
 	for _, group := range graph.Groups {
@@ -105,7 +107,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取代理资源。")
+		return problemKey[GroupCandidates]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed2", nil)
 	}
 	sourceNames := make(map[string]string)
 	nodeNames := make(map[string]string)
@@ -117,7 +119,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 		if src, err := s.workspace.workspace.ImportedSource(ctx, id); err == nil {
 			sourceNames[id] = src.Name
 		} else if !errors.Is(err, sql.ErrNoRows) {
-			return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取来源名称。")
+			return problemKey[GroupCandidates]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed3", nil)
 		}
 		// A source made only of manually added nodes is represented by those
 		// nodes; offering the source itself duplicates the same choice.
@@ -141,14 +143,14 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 		}
 		raw, err := s.workspace.workspace.ReadSourceGraph(ctx, id)
 		if err != nil {
-			return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法读取节点名称。")
+			return problemKey[GroupCandidates]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed4", nil)
 		}
 		if len(raw) > 0 {
 			var rec source.Reconciliation
 			unmarshalErr := json.Unmarshal(raw, &rec)
 			clear(raw)
 			if unmarshalErr != nil {
-				return problem[GroupCandidates]("RESOURCE_READ_FAILED", "无法解析节点名称。")
+				return problemKey[GroupCandidates]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed5", nil)
 			}
 			for _, node := range rec.State.Nodes {
 				if !node.Present {
@@ -162,7 +164,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 					}
 				}
 				if name == "" {
-					name = "未命名节点"
+					name = locales.T("name.untitledNode", nil)
 				}
 				nodeNames[node.ID] = name
 			}
@@ -182,7 +184,7 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 			kind = "node"
 			nodeName := nodeNames[id]
 			if nodeName == "" {
-				nodeName = "未命名节点"
+				nodeName = locales.T("name.untitledNode", nil)
 			}
 			if srcName := sourceNames[identity.Owner]; srcName != "" && srcName != nodeName && !manualSources[identity.Owner] {
 				name = srcName + " / " + nodeName
@@ -218,35 +220,35 @@ func (s *ResourcesService) GetGroupCandidates(ctx context.Context, request Group
 
 func (s *ResourcesService) getGroup(ctx context.Context, request GroupRequest) Result[GroupView] {
 	if !validUUID(request.ID) {
-		return problem[GroupView]("INVALID_INPUT", "代理组标识无效。")
+		return problemKey[GroupView]("INVALID_INPUT", "err.groups.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[GroupView]("RESOURCE_READ_FAILED", "无法读取代理组。")
+		return problemKey[GroupView]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed6", nil)
 	}
 	group, found := graph.Groups[request.ID]
 	if !found {
-		return problem[GroupView]("NOT_FOUND", "找不到代理组。")
+		return problemKey[GroupView]("NOT_FOUND", "err.groups.notFound", nil)
 	}
 	scope := graph.Expand([]resources.Ref{{Kind: "group", ID: group.ID}})
 	if scope.Limited {
-		return problem[GroupView](resources.ExpansionLimit, "代理组展开超出工作量上限。")
+		return problemKey[GroupView](resources.ExpansionLimit, "err.groups.expansionLimit", nil)
 	}
 	return success(GroupView{Group: group, Missing: scope.Missing, Empty: scope.Empty})
 }
 
 func (s *ResourcesService) CreateGroup(ctx context.Context, draft GroupDraft) Result[resources.Group] {
 	if draft.ID != "" || draft.ExpectedRevision != "" {
-		return problem[resources.Group]("INVALID_INPUT", "新代理组无需提供标识或版本。")
+		return problemKey[resources.Group]("INVALID_INPUT", "err.groups.invalidInput2", nil)
 	}
 	return s.saveGroup(ctx, draft, true)
 }
 
 func (s *ResourcesService) UpdateGroup(ctx context.Context, draft GroupDraft) Result[resources.Group] {
 	if !validUUID(draft.ID) {
-		return problem[resources.Group]("INVALID_INPUT", "代理组标识无效。")
+		return problemKey[resources.Group]("INVALID_INPUT", "err.groups.invalidInput3", nil)
 	}
 	return s.saveGroup(ctx, draft, false)
 }
@@ -256,26 +258,26 @@ func (s *ResourcesService) saveGroup(ctx context.Context, draft GroupDraft, crea
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Group]("RESOURCE_READ_FAILED", "无法读取代理资源。")
+		return problemKey[resources.Group]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed7", nil)
 	}
 	group := resources.Group{ID: draft.ID, Owner: draft.Owner, Name: draft.Name, Mode: draft.Mode, Members: draft.Members, Selected: draft.Selected}
 	var previous *resources.Group
 	if create {
 		id, err := uuid.NewRandom()
 		if err != nil {
-			return problem[resources.Group]("INTERNAL_ERROR", "无法创建代理组标识。")
+			return problemKey[resources.Group]("INTERNAL_ERROR", "err.groups.internalError", nil)
 		}
 		group.ID = id.String()
 	} else {
 		current, found := graph.Groups[group.ID]
 		if !found {
-			return problem[resources.Group]("NOT_FOUND", "找不到代理组。")
+			return problemKey[resources.Group]("NOT_FOUND", "err.groups.notFound2", nil)
 		}
 		if current.Revision != draft.ExpectedRevision {
 			return groupConflict(current.Revision)
 		}
 		if group.Owner != current.Owner {
-			return problem[resources.Group]("OWNERSHIP_VIOLATION", "请通过公共化操作更改所属关系。")
+			return problemKey[resources.Group]("OWNERSHIP_VIOLATION", "err.groups.ownershipViolation", nil)
 		}
 		previous = &current
 	}
@@ -287,18 +289,18 @@ func (s *ResourcesService) CopyGroup(ctx context.Context, request GroupEdit) Res
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Group]("RESOURCE_READ_FAILED", "无法读取代理组。")
+		return problemKey[resources.Group]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed8", nil)
 	}
 	group, found := graph.Groups[request.ID]
 	if !found {
-		return problem[resources.Group]("NOT_FOUND", "找不到代理组。")
+		return problemKey[resources.Group]("NOT_FOUND", "err.groups.notFound3", nil)
 	}
 	if group.Revision != request.ExpectedRevision {
 		return groupConflict(group.Revision)
 	}
 	id, err := uuid.NewRandom()
 	if err != nil {
-		return problem[resources.Group]("INTERNAL_ERROR", "无法创建副本标识。")
+		return problemKey[resources.Group]("INTERNAL_ERROR", "err.groups.internalError2", nil)
 	}
 	group.ID, group.Owner, group.Name = id.String(), request.Owner, request.Name
 	return s.persistGroup(ctx, graph, group, nil, true)
@@ -317,36 +319,36 @@ func (s *ResourcesService) previewGroup(ctx context.Context, request GroupEdit, 
 	defer s.workspace.mu.Unlock()
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取代理资源。")
+		return problemKey[GroupImpact]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed9", nil)
 	}
 	group, found := graph.Groups[request.ID]
 	if !found {
-		return problem[GroupImpact]("NOT_FOUND", "找不到代理组。")
+		return problemKey[GroupImpact]("NOT_FOUND", "err.groups.notFound4", nil)
 	}
 	if group.Revision != request.ExpectedRevision {
-		return problem[GroupImpact]("REVISION_CONFLICT", "代理组已更改，请重新读取。")
+		return problemKey[GroupImpact]("REVISION_CONFLICT", "err.groups.revisionConflict", nil)
 	}
 	if action == "publicize" {
 		if group.Owner == "" {
-			return problem[GroupImpact]("INVALID_INPUT", "请选择私有代理组。")
+			return problemKey[GroupImpact]("INVALID_INPUT", "err.groups.invalidInput4", nil)
 		}
 		current := group
 		group.Owner = ""
 		if issue := graph.Validate(group, &current); issue != nil {
-			return problem[GroupImpact](issue.Code, "代理组的引用当前无法公共化。")
+			return problemKey[GroupImpact](issue.Code, "err.groups.publicizeBlocked", nil)
 		}
 	}
 	dependents, err := s.workspace.deletionImpact(ctx, group.ID)
 	if err != nil {
-		return problem[GroupImpact]("RESOURCE_READ_FAILED", "无法读取配置引用。")
+		return problemKey[GroupImpact]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed10", nil)
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problem[GroupImpact]("WORKSPACE_UNAVAILABLE", "无法读取工作区版本。")
+		return problemKey[GroupImpact]("WORKSPACE_UNAVAILABLE", "err.groups.workspaceUnavailable2", nil)
 	}
 	var random [32]byte
 	if _, err := rand.Read(random[:]); err != nil {
-		return problem[GroupImpact]("INTERNAL_ERROR", "无法生成确认凭据。")
+		return problemKey[GroupImpact]("INTERNAL_ERROR", "err.groups.internalError3", nil)
 	}
 	token := hex.EncodeToString(random[:])
 	s.pending = &groupConfirmation{group: group, action: action, token: token, seq: settings.Revision, expires: time.Now().Add(5 * time.Minute)}
@@ -358,11 +360,11 @@ func (s *ResourcesService) DeleteGroup(ctx context.Context, confirm GroupConfirm
 	defer s.workspace.mu.Unlock()
 	pending := s.confirmGroup(ctx, confirm, "delete")
 	if pending == nil {
-		return problem[string]("STALE_CONFIRMATION", "请重新预览删除影响。")
+		return problemKey[string]("STALE_CONFIRMATION", "err.groups.staleConfirmation", nil)
 	}
 	seq, err := s.workspace.workspace.DeleteGroup(ctx, pending.group.ID, pending.seq)
 	if err != nil {
-		return problem[string]("RESOURCE_SAVE_FAILED", "无法删除代理组。")
+		return problemKey[string]("RESOURCE_SAVE_FAILED", "err.groups.resourceSaveFailed", nil)
 	}
 	emitGroupDefinition(pending.group.ID, seq)
 	return success(seq)
@@ -373,11 +375,11 @@ func (s *ResourcesService) PublicizeGroup(ctx context.Context, confirm GroupConf
 	defer s.workspace.mu.Unlock()
 	pending := s.confirmGroup(ctx, confirm, "publicize")
 	if pending == nil {
-		return problem[resources.Group]("STALE_CONFIRMATION", "请重新预览公共化。")
+		return problemKey[resources.Group]("STALE_CONFIRMATION", "err.groups.staleConfirmation2", nil)
 	}
 	graph, err := s.workspace.workspace.GroupGraph(ctx)
 	if err != nil {
-		return problem[resources.Group]("RESOURCE_READ_FAILED", "无法读取代理资源。")
+		return problemKey[resources.Group]("RESOURCE_READ_FAILED", "err.groups.resourceReadFailed11", nil)
 	}
 	current := graph.Groups[pending.group.ID]
 	return s.persistGroup(ctx, graph, pending.group, &current, false)
@@ -398,18 +400,18 @@ func (s *ResourcesService) confirmGroup(ctx context.Context, confirm GroupConfir
 
 func (s *ResourcesService) persistGroup(ctx context.Context, graph resources.GroupGraph, group resources.Group, prior *resources.Group, create bool) Result[resources.Group] {
 	if issue := graph.Validate(group, prior); issue != nil {
-		return problem[resources.Group](issue.Code, "请检查代理组的成员、选择方式与所属关系。")
+		return problemKey[resources.Group](issue.Code, "err.groups.invalidMembers", nil)
 	}
 	result, err := s.workspace.workspace.SaveGroup(ctx, group, create)
 	if err != nil {
-		return problem[resources.Group]("RESOURCE_SAVE_FAILED", "无法保存代理组。")
+		return problemKey[resources.Group]("RESOURCE_SAVE_FAILED", "err.groups.resourceSaveFailed2", nil)
 	}
 	emitGroupDefinition(result.ID, result.Revision)
 	return success(result)
 }
 
 func groupConflict(revision string) Result[resources.Group] {
-	result := problem[resources.Group]("REVISION_CONFLICT", "代理组已更改，请重新读取。")
+	result := problemKey[resources.Group]("REVISION_CONFLICT", "err.groups.revisionConflict2", nil)
 	result.Error.CurrentRevision = revision
 	return result
 }

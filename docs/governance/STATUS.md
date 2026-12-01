@@ -14,9 +14,17 @@ G4 回归复核通过。Go production tests 119 项（含子用例），Go vet �
 
 2026-12-01：用户在产品走查后批准并实施 [0033](../decisions/0033-unified-source-editor-clash-logs-and-custom-probe-targets.md)。代理来源统一为“编辑来源”入口：静态 `text` / `file` / `manual` 来源可按 `sourceId` 批量导入、仅改名、排序与删除，且保持 `Manual=false`；远程 `url` 订阅拒绝原地编辑，只允许改名称与订阅地址。检测指示器改为 16×16 SVG 双关键帧并消除卡片残留焦点框；全站删除/危险操作迁移到居中确认卡片，Drawer 仅保留长列表浏览；日志页改为 Clash Verge 风格浅色双行列表与单行过滤条（含大小写/正则开关与非法正则降级）；延迟测试支持 1..32 项自定义目标，旧 `TestURL` 无损迁移为 `custom-legacy` 目标。Go production tests 154 项、Go vet、前端单测 27 项、TypeScript 检查与生产构建通过；Windows 便携候选已重打包（摘要见 [G5 验收计划](../validation/G5-PLAN.md) 1.4），打包前需先退出正在运行的候选程序。
 
+2026-12-01：用户批准并实施 [0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md)（Phase 1）。规则集一律公共，移除策略私有规则集及其公共化接口，历史私有集合按公共读取且删除策略不级联；缺失引用以加密 `tombstone_label` 保存原名并经 `ListTombstoneLabels` 暴露，界面不再显示原始 UUID，同名替换只作显式按钮；规则页新增批量删除与合并新建，确认令牌一次性、绑定 `change_seq`、5 分钟过期；移除启动预置写入，路由/DNS 模板只创建策略骨架并附加已有规则集，不再自动创建规则资源；配置私有代理组及公共化保持不变。Go production tests 160 项、Go vet、前端单测 29 项、TypeScript 检查与生产构建通过，Wails 绑定已重新生成。本次未重打包，G5 固定候选仍为 1.4 摘要；正式验收前须从当前源码重打包。Phase 2（GeoIP/GeoSite、Geo 数据 URL、`.rlpack.json`）与 Phase 3（Faction-C 共享字典 i18n）仅记录路线，未实施、未授权。
+
+2026-12-01：用户批准并实施 [0035](../decisions/0035-geo-rules-and-rule-packs.md)（Phase 2）。规则节点新增 `geo` 来源（GeoSite/GeoIP，严格分类代码校验）与按目标区分的远程规则（Mihomo YAML/Text/MRS、sing-box source/binary，MRS 拒绝 `mixed`），历史 `Remote` 保持兼容；设置页新增“Geo 规则源配置”，Geo 地址与 sing-box `{name}.srs` 模板写入运行时设置 JSON（不改变 `schemaVersion = 1`，空值表示不下发），修改后自动触发配置再生成；Mihomo 编译 `GEOSITE`/`GEOIP` 并下发 `geodata-mode`/`geo-auto-update`/`geox-url`，sing-box 将 Geo 展开为远程 `.srs` 规则集，地址缺失报 `TARGET_RULE_INCOMPATIBLE`/`TARGET_DNS_INCOMPATIBLE`，不静默丢弃；新增 `.rlpack.json` v1 规则包与四个按通用/中国大陆分组的内置纯数据包，规则页以“导入规则包”（预览、逐项勾选、自动补齐依赖）和“导出规则包”（单项/批量、剥离工作区 ID 与修订号）取代“恢复默认规则集”，启动仍不写入任何预置资源。Relayloom 不下载、不内置 Geo 数据库。Go production tests 179 项（19 个包）、Go vet、前端单测 38 项、TypeScript 检查与生产构建通过，Wails 绑定已重新生成。Phase 3 全应用 i18n 仍未授权；本次未重打包，G5 固定候选仍为 1.4 摘要。
+
+2026-12-01：用户批准并实施 [0036](../decisions/0036-shared-dictionary-i18n.md)（Phase 3，Faction C 共享字典 i18n）。`locales/parts/*.json` 15 个分片合并为 1838 键的 `zh-CN` / `en-US` 单一词典（`err.*` 423、`diag.*` 448、`activity.*` 53），Go 端 `//go:embed` 内嵌、前端直接 JSON 导入，`node locales/merge.mjs` 校验键集合与占位符集合一致。运行时设置新增 `Language`（`auto` / `zh-CN` / `en-US`），`auto` 按 Windows 显示语言解析，保存后同步托盘菜单并在页面内即时重渲染，不重载、不丢草稿。`Problem` / `FieldIssue` 新增 `messageKey` + `params`（`internal/desktop` 共 398 处 `problemKey`），`ParseRuleFile` 改为结构化 `RuleFileError` 并由 `err.rule.invalidLine|invalidFamily` 渲染行号；诊断全部走 `diag.<CODE>.*`，活动日志写入 `titleKey` / `detailKey` / `labelKey` / `valueKey` 与参数、旧条目按保存文本回退，日志级别在筛选、行内与复制文本中统一。前端页面、弹窗、分栏编辑器与共享辅助模块全部迁入词典，内置规则包按 `pack.id` 展示并在导入时按当前语言命名，`toggleDual` 修正为把 `singbox_*` 共用格式填入 sing-box 一侧，日志与编辑器固定宽度改为最小宽度避免英文截断。`go vet ./...`、`go test -tags production ./...` 189 项（20 个包）、`npm --prefix frontend test` 48 项、`npm --prefix frontend run build`（含 `tsc --noEmit`）及 `pwsh -NoProfile -File scripts/package-windows.ps1`（含 Wails 绑定零 diff 检查）全部通过；Windows 便携候选已重打包（摘要见 [G5 验收计划](../validation/G5-PLAN.md) 1.6）。
+
+2026-12-01 已实施 [0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md)。统一单层规则集及四种来源，提供远程、Geo、离线三个纯规则包，支持同名跳过或创建副本。Windows 单实例唤醒在打开 SQLite 前生效，独立工作区原生测试确认第二进程退出码为 `0`、主窗口从托盘恢复并聚焦。词典合并为 1,760 键。Go vet、15 个测试包的 199 项用例、47 项前端单测、TypeScript、Vite 与隔离 Windows 打包通过，Wails 绑定零 diff。新便携候选已核验，G5 真实客户端及干净 Windows 验收仍待执行。 [候选记录](../validation/G5-PLAN.md#17-2026-12-01-第六次重打包记录0037)
+
 ## 下一步
 
-按 [G5 验收计划与矩阵](../validation/G5-PLAN.md) 对固定候选逐项执行 24 项 M-AC、C-01～07 真实场景验证、干净 Windows 安装与真机走查以及真实客户端验收。外部内核接入真实对端前须先完成版本安全放行。G6 发布另行授权。
+按 [G5 验收计划](../validation/G5-PLAN.md) 对最新固定候选逐项执行 24 项 M-AC、C-01～07 真实场景验证、干净 Windows 安装与真机走查以及真实客户端验收。外部内核接入真实对端前须先完成版本安全放行。G6 发布另行授权。
 
 ## 历史阶段状态（2026-11-26）
 
