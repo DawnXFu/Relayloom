@@ -34,65 +34,31 @@ type Runner struct {
 	Timeout time.Duration
 }
 
-func (r Runner) Probe(ctx context.Context, connection source.Connection, endpoint detection.Endpoint) detection.Result {
-	return r.ProbeBatch(ctx, []detectionapp.ProbeTarget{{Connection: connection, Endpoint: endpoint}}, nil)[0]
-}
-
 // ProbeBatch stages and verifies the kernel once, then runs each probe in its
-// own isolated kernel process. Results are returned in input order; entries
-// abandoned because the context ended carry the not-tested default.
-func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarget, each func(int, detection.Result)) []detection.Result {
-	results := make([]detection.Result, len(targets))
-	for i := range results {
-		results[i] = detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
-	}
-	issue := func(index int, code string) {
-		endpoint := targets[index].Endpoint
-		results[index].Reason = code
-		if endpoint.TCPURL != "" || endpoint.UDPAddress == "" {
-			results[index].TCPState = detection.Indeterminate
-		}
-		if endpoint.UDPAddress != "" {
-			results[index].UDPState = detection.Indeterminate
-		}
-	}
+// own isolated process. A staging failure is reported for each remaining target.
+func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarget, report func(int, detection.Result)) string {
 	if len(targets) == 0 {
-		return results
+		return ""
+	}
+	next := 0
+	reportRemaining := func(code string) string {
+		for i := next; i < len(targets) && ctx.Err() == nil; i++ {
+			result := detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
+			markProbeIndeterminate(&result, targets[i].Endpoint, code)
+			report(i, result)
+		}
+		return code
 	}
 	if r.Validator == nil {
-		for i := range targets {
-			issue(i, "KERNEL_NOT_CONFIGURED")
-			if each != nil {
-				each(i, results[i])
-			}
-		}
-		return results
+		return reportRemaining("KERNEL_NOT_CONFIGURED")
 	}
 	run := func(ctx context.Context, home, executable string) error {
 		for i, target := range targets {
 			if ctx.Err() != nil {
 				break
 			}
-			if target.Endpoint.TCPURL == "" && target.Endpoint.UDPAddress == "" {
-				issue(i, "PROBE_ENDPOINT_NOT_CONFIGURED")
-				if each != nil {
-					each(i, results[i])
-				}
-				continue
-			}
-			if !targetsingbox.Compatible(target.Connection) {
-				issue(i, "PROBE_CONNECTION_INCOMPATIBLE")
-				if each != nil {
-					each(i, results[i])
-				}
-				continue
-			}
-			if err := runKernelProbe(ctx, home, executable, target.Connection, target.Endpoint, &results[i]); err != nil {
-				issue(i, "PROBE_START_FAILED")
-			}
-			if each != nil {
-				each(i, results[i])
-			}
+			report(i, probeTarget(ctx, home, executable, target))
+			next = i + 1
 		}
 		return nil
 	}
@@ -103,16 +69,34 @@ func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarg
 		diagnostics = r.Validator.WithApprovedBinary(ctx, run)
 	}
 	if len(diagnostics) > 0 {
-		for i := range targets {
-			if results[i].Reason == "" {
-				issue(i, diagnostics[0].Code)
-				if each != nil {
-					each(i, results[i])
-				}
-			}
+		return reportRemaining(diagnostics[0].Code)
+	}
+	return ""
+}
+
+func probeTarget(ctx context.Context, home, executable string, target detectionapp.ProbeTarget) detection.Result {
+	result := detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
+	switch {
+	case target.Endpoint.TCPURL == "" && target.Endpoint.UDPAddress == "":
+		markProbeIndeterminate(&result, target.Endpoint, "PROBE_ENDPOINT_NOT_CONFIGURED")
+	case !targetsingbox.Compatible(target.Connection):
+		markProbeIndeterminate(&result, target.Endpoint, "PROBE_CONNECTION_INCOMPATIBLE")
+	default:
+		if err := runKernelProbe(ctx, home, executable, target.Connection, target.Endpoint, &result); err != nil {
+			markProbeIndeterminate(&result, target.Endpoint, "PROBE_START_FAILED")
 		}
 	}
-	return results
+	return result
+}
+
+func markProbeIndeterminate(result *detection.Result, endpoint detection.Endpoint, code string) {
+	result.Reason = code
+	if endpoint.TCPURL != "" || endpoint.UDPAddress == "" {
+		result.TCPState = detection.Indeterminate
+	}
+	if endpoint.UDPAddress != "" {
+		result.UDPState = detection.Indeterminate
+	}
 }
 
 func runKernelProbe(ctx context.Context, home, executable string, connection source.Connection, endpoint detection.Endpoint, out *detection.Result) error {

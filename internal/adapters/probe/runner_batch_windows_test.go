@@ -14,31 +14,17 @@ func TestProbeBatchReportsEveryInputWithoutKernel(t *testing.T) {
 		{Connection: source.Connection{Protocol: "ss", Port: 8001}, Endpoint: detection.Endpoint{ID: "a", TCPURL: "https://example.invalid"}},
 		{Connection: source.Connection{Protocol: "ss", Port: 8002}, Endpoint: detection.Endpoint{ID: "b", TCPURL: "https://example.invalid"}},
 	}
-	var streamed []int
-	var streamedResults []detection.Result
-	results := (Runner{}).ProbeBatch(context.Background(), targets, func(index int, result detection.Result) {
-		streamed = append(streamed, index)
-		streamedResults = append(streamedResults, result)
+	var reported int
+	issue := (Runner{}).ProbeBatch(context.Background(), targets, func(index int, result detection.Result) {
+		if index != reported || result.Reason != "KERNEL_NOT_CONFIGURED" || result.TCPState != detection.Indeterminate {
+			t.Errorf("unexpected result for target %d: %+v", index, result)
+		}
+		reported++
 	})
-	if len(results) != len(targets) {
-		t.Fatalf("got %d results for %d targets", len(results), len(targets))
+	if issue != "KERNEL_NOT_CONFIGURED" || reported != len(targets) {
+		t.Fatalf("issue %q, reported %d of %d targets", issue, reported, len(targets))
 	}
-	if len(streamed) != len(targets) {
-		t.Fatalf("callback saw %d of %d results", len(streamed), len(targets))
-	}
-	for i, result := range results {
-		if result.Reason != "KERNEL_NOT_CONFIGURED" || result.TCPState != detection.Indeterminate {
-			t.Fatalf("target %d was not marked missing-kernel: %+v", i, result)
-		}
-		if streamed[i] != i || streamedResults[i].Reason != "KERNEL_NOT_CONFIGURED" {
-			t.Fatalf("target %d was not streamed with its missing-kernel result: %+v", i, streamedResults[i])
-		}
-	}
-	single := (Runner{}).Probe(context.Background(), targets[0].Connection, targets[0].Endpoint)
-	if single.Reason != "KERNEL_NOT_CONFIGURED" {
-		t.Fatalf("single probe changed behavior: %+v", single)
-	}
-	if empty := (Runner{}).ProbeBatch(context.Background(), nil, nil); len(empty) != 0 {
-		t.Fatalf("empty batch returned %d results", len(empty))
+	if issue := (Runner{}).ProbeBatch(context.Background(), nil, nil); issue != "" {
+		t.Fatalf("empty batch reported %q", issue)
 	}
 }

@@ -12,14 +12,18 @@ import (
 	"testing"
 	"time"
 
+	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
-	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/kernel"
 )
 
 func TestProbeRequiresApprovedKernel(t *testing.T) {
 	runner := Runner{Validator: kernel.NewValidator(kernel.KernelConfig{})}
-	out := runner.Probe(t.Context(), source.Connection{}, detection.Endpoint{ID: "local", TCPURL: "http://127.0.0.1:1", UDPAddress: "127.0.0.1:2"})
+	targets := []detectionapp.ProbeTarget{{Endpoint: detection.Endpoint{
+		ID: "local", TCPURL: "http://127.0.0.1:1", UDPAddress: "127.0.0.1:2",
+	}}}
+	var out detection.Result
+	runner.ProbeBatch(t.Context(), targets, func(_ int, result detection.Result) { out = result })
 	if out.Reason != "KERNEL_NOT_CONFIGURED" || out.TCPState != detection.Indeterminate || out.UDPState != detection.Indeterminate {
 		t.Fatalf("unexpected result %v", out)
 	}

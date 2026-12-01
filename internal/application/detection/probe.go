@@ -7,23 +7,17 @@ import (
 	"relayloom/internal/domain/source"
 )
 
-type ProbeRunner interface {
-	Probe(context.Context, source.Connection, detection.Endpoint) detection.Result
-}
-
 // ProbeTarget is one connection/endpoint pair inside a detection task.
 type ProbeTarget struct {
 	Connection source.Connection
 	Endpoint   detection.Endpoint
 }
 
-// BatchProbeRunner is an optional extension. A runner that implements it can
-// validate and stage the external kernel once for the whole task instead of
-// copying and hashing it for every single probe.
-type BatchProbeRunner interface {
-	// ProbeBatch runs targets in order and calls each as soon as one probe
-	// finishes (each may be nil), so callers can persist progress live.
-	ProbeBatch(context.Context, []ProbeTarget, func(int, detection.Result)) []detection.Result
+type ProbeRunner interface {
+	// ProbeBatch reports each completed target synchronously, once, in input
+	// order. Cancellation may leave targets unreported. A non-empty return
+	// value describes a batch-level failure such as kernel validation.
+	ProbeBatch(ctx context.Context, targets []ProbeTarget, report func(int, detection.Result)) string
 }
 
 type Task struct {

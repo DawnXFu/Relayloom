@@ -24,8 +24,14 @@ import (
 
 type syntheticProbe func(context.Context, source.Connection, detection.Endpoint) detection.Result
 
-func (p syntheticProbe) Probe(ctx context.Context, conn source.Connection, e detection.Endpoint) detection.Result {
-	return p(ctx, conn, e)
+func (p syntheticProbe) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarget, report func(int, detection.Result)) string {
+	for i, target := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		report(i, p(ctx, target.Connection, target.Endpoint))
+	}
+	return ""
 }
 
 func TestDetectionAutoImportAndRefreshDelta(t *testing.T) {
