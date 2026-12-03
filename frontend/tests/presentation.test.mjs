@@ -1,5 +1,7 @@
-import { deepEqual, equal, notEqual } from 'node:assert/strict';
+import { deepEqual, equal, notEqual, ok } from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { getLocale, setLocale } from '../src/shared/i18nCore.ts';
 import {
   defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged,
   formatDiagnosticLocation, formatDuration, formatLogTime, latencyDisplay, leaveDecision, logMatches,
@@ -78,6 +80,13 @@ test('diagnostic locations become readable Chinese instead of internal paths', (
   equal(formatDiagnosticLocation(undefined, 's1', names), '当前对象');
   equal(formatDiagnosticLocation('scope/unknown', 'cfg', names), '配置范围');
   equal(formatDiagnosticLocation('tasks/t1', 'unknown', names), '订阅来源的连通性检测');
+  equal(formatDiagnosticLocation('groups/g1', 'cfg1', names), '代理组「主代理组」');
+  equal(formatDiagnosticLocation('groups/g1/members', 'edge1', names), '「主代理组」的组成员');
+  equal(formatDiagnosticLocation('groups/unknown', 'cfg1', names), '代理组');
+  const withConfig = new Map([...names, ['cfg1', '主力配置'], ['t1', 'Mihomo']]);
+  equal(formatDiagnosticLocation('targets', 'cfg1', withConfig), '「主力配置」的交付目标');
+  equal(formatDiagnosticLocation('targets/t1', 'cfg1', withConfig), '「Mihomo」的交付目标');
+  equal(formatDiagnosticLocation('targets', 'unknown', names), '交付目标');
 });
 
 test('target rendering distinguishes current, stale, and missing artifacts', () => {
@@ -113,6 +122,9 @@ test('failed and unconfirmed probes never render a zero latency', () => {
   equal(latencyDisplay({ tcpState: 'indeterminate', latencyMs: 0, reason: 'TCP_PROBE_INDETERMINATE' }).text, '✕ 不可达');
   equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'DETECTION_TIMEOUT' }).text, '✕ 超时');
   equal(latencyDisplay({ tcpState: 'indeterminate', latencyMs: 0, reason: 'PROBE_CONNECTION_INCOMPATIBLE' }).text, '✕ 不支持');
+  equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'PROBE_KERNEL_UNSUPPORTED_PROTOCOL' }).text, '✕ 不支持');
+  equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'KERNEL_NOT_CONFIGURED' }).text, '✕ 内核未就绪');
+  equal(latencyDisplay({ tcpState: 'fail', latencyMs: 0, reason: 'KERNEL_UNAPPROVED' }).text, '✕ 内核未就绪');
 });
 
 test('refresh interval and single detection URL read naturally', () => {
@@ -165,4 +177,55 @@ test('detection targets validate names and HTTPS addresses', () => {
   equal(validDetectionTargetUrl('http://example.com/generate_204'), false);
   equal(validDetectionTargetUrl('https://example.com/x?a=1'), false);
   equal(validDetectionTargetUrl('not a url'), false);
+});
+
+test('0039 diagnostic codes translate in both locales and keep dictionary parity', () => {
+  const zh = JSON.parse(readFileSync(new URL('../../locales/zh-CN.json', import.meta.url), 'utf8'));
+  const en = JSON.parse(readFileSync(new URL('../../locales/en-US.json', import.meta.url), 'utf8'));
+  const placeholders = (text) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+  const zhKeys = Object.keys(zh).sort();
+  const enKeys = Object.keys(en).sort();
+  deepEqual(zhKeys, enKeys);
+  for (const key of zhKeys) {
+    deepEqual(placeholders(zh[key]), placeholders(en[key]), `placeholder mismatch for ${key}`);
+    if (!key.endsWith('.action')) {
+      notEqual(zh[key].trim(), '', `${key} is empty in zh-CN`);
+      notEqual(en[key].trim(), '', `${key} is empty in en-US`);
+    }
+  }
+
+  const codes = [
+    'MIHOMO_TOP_LEVEL_FIELD_RETAINED',
+    'MIHOMO_UNUSED_PROVIDER',
+    'AMBIGUOUS_MIHOMO_REFERENCE',
+    'UNSUPPORTED_MIHOMO_FIELD',
+    'MIHOMO_FINAL_RULE_REQUIRED',
+    'MIHOMO_RULES_REQUIRED',
+    'INVALID_RULE_FILE',
+    'CONFIGURATION_UPDATING',
+    'UPSTREAM_OBJECT_NOT_FOUND',
+  ];
+  const previous = getLocale();
+  try {
+    for (const code of codes) {
+      for (const field of ['label', 'reason', 'impact', 'action']) {
+        const key = `diag.${code}.${field}`;
+        ok(zh[key]?.trim(), `missing zh-CN ${key}`);
+        ok(en[key]?.trim(), `missing en-US ${key}`);
+      }
+      setLocale('zh-CN');
+      const zhLabel = diagnosticLabel(code);
+      notEqual(zhLabel, code);
+      equal(zhLabel, zh[`diag.${code}.label`]);
+
+      setLocale('en-US');
+      const enLabel = diagnosticLabel(code);
+      notEqual(enLabel, code);
+      equal(enLabel, en[`diag.${code}.label`]);
+      notEqual(zhLabel, enLabel);
+    }
+  } finally {
+    setLocale(previous);
+  }
 });

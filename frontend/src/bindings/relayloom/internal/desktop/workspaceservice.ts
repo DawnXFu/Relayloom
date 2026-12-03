@@ -13,6 +13,10 @@ export function Backup(): $CancellablePromise<$models.Result<$models.FileAction>
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.Backup");
 }
 
+export function CancelKernelInstall(adapterID: string): $CancellablePromise<$models.Result<boolean>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.CancelKernelInstall", adapterID);
+}
+
 /**
  * ClearLogs empties only the in-memory view. Business objects, diagnostics and
  * persisted detection results are untouched.
@@ -42,6 +46,14 @@ export function GetSettings(): $CancellablePromise<$models.Result<$models.Worksp
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetSettings");
 }
 
+export function InstallOfficialKernel(req: $models.InstallKernelRequest): $CancellablePromise<$models.Result<$models.KernelAdapterStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.InstallOfficialKernel", req);
+}
+
+export function ListKernelAdapters(): $CancellablePromise<$models.Result<$models.KernelAdapterStatus[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.ListKernelAdapters");
+}
+
 /**
  * ListLogs returns newest first. It never touches workspace state.
  */
@@ -50,18 +62,14 @@ export function ListLogs(query: $models.ActivityLogQuery): $CancellablePromise<$
 }
 
 /**
- * ListTombstoneLabels exposes deletion labels so the interface can describe a
- * missing reference by its original name instead of a raw identifier.
- */
-export function ListTombstoneLabels(): $CancellablePromise<$models.Result<$models.TombstoneLabelList>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.ListTombstoneLabels");
-}
-
-/**
  * OpenDataDir reveals the application data directory in Explorer.
  */
 export function OpenDataDir(): $CancellablePromise<$models.Result<boolean>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.OpenDataDir");
+}
+
+export function PickLocalKernel(adapterID: string): $CancellablePromise<$models.Result<$models.LocalKernelPreview>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.PickLocalKernel", adapterID);
 }
 
 export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
@@ -74,6 +82,18 @@ export function RestoreConfirm(confirmation: $models.RestoreConfirmation): $Canc
 
 export function RestorePreview(): $CancellablePromise<$models.Result<$models.RestorePreview>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.RestorePreview");
+}
+
+export function SetActiveKernel(adapterID: string): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetActiveKernel", adapterID);
+}
+
+export function TrustLocalKernel(req: $models.TrustLocalKernelRequest): $CancellablePromise<$models.Result<$models.KernelAdapterStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.TrustLocalKernel", req);
+}
+
+export function UninstallKernel(adapterID: string): $CancellablePromise<$models.Result<$models.KernelAdapterStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.UninstallKernel", adapterID);
 }
 
 export function UpdateSettings(update: $models.SettingsUpdate): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {

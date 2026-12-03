@@ -57,19 +57,45 @@ func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configu
 }
 
 func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string, compatible func(source.Connection) bool) (generation.Snapshot, []generation.Diagnostic, error) {
+	if config.Snapshot != nil {
+		catalog := config.Snapshot.Catalog()
+		config, invalid := projectConfigurationMembers(config, target)
+		scope := resources.ExpandScope(catalog, config)
+		if target.Format == "uri_base64" {
+			scope.Missing = nil
+			invalid = nil
+		}
+		nodes := make(map[string]generation.Node)
+		wanted := make(map[string]bool, len(scope.Nodes))
+		for _, id := range scope.Nodes {
+			wanted[id] = true
+		}
+		for _, item := range config.Snapshot.Sources {
+			for _, node := range item.Nodes {
+				id := string(node.ID)
+				if wanted[id] {
+					nodes[id] = generation.Node{Definitions: []generation.Definition{{
+						ID: node.DefinitionID, Name: node.Name, Connection: node.Connection,
+					}}}
+				}
+			}
+		}
+		resolved, issues := generation.Resolve(config, target, scope, nodes, previous, compatible)
+		return resolved, append(issues, invalid...), nil
+	}
 	workspace := s.workspace.workspace
-	graph, err := workspace.GroupGraph(ctx)
+	catalog, err := workspace.WorkspaceCatalog(ctx)
 	if err != nil {
 		return generation.Snapshot{}, nil, err
 	}
-	scope := graph.ConfigurationScope(config)
+	scope := resources.ExpandScope(catalog, config)
 	if scope.Limited {
 		snapshot, issues := generation.Resolve(config, target, scope, nil, previous, compatible)
 		return snapshot, issues, nil
 	}
 	owners := make(map[string][]string)
 	for _, id := range scope.Nodes {
-		owner := graph.Identities[id].Owner
+		owner := catalog.Identities[id].Owner
 		owners[owner] = append(owners[owner], id)
 	}
 	for _, id := range scope.Sources {
@@ -99,7 +125,7 @@ func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Confi
 		}
 	}
 	for _, preference := range config.ConnectionPreferences {
-		if preference.TargetID == target.ID && graph.Identities[preference.DefinitionID].Missing {
+		if preference.TargetID == target.ID && catalog.Identities[preference.DefinitionID].Missing {
 			issues = append(issues, generation.Diagnostic{Code: "MISSING_REFERENCE", SubjectID: preference.DefinitionID, TargetID: target.ID, Field: "connectionPreferences"})
 		}
 	}
@@ -144,47 +170,48 @@ func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Conf
 		return full, issues, err
 	}
 	workspace := s.workspace.workspace
-	groups, err := workspace.GroupGraph(ctx)
+	catalog, err := s.configurationCatalog(ctx, config)
 	if err != nil {
 		return full, nil, err
 	}
-	rules, err := workspace.RuleGraph(ctx)
-	if err != nil {
-		return full, nil, err
+	if config.Snapshot != nil {
+		config, _ = projectConfigurationMembers(config, target)
 	}
-	var routing resources.RoutingPolicy
-	if config.RoutingPolicyID != "" {
-		policies, err := workspace.RoutingPolicies(ctx)
-		if err != nil {
-			return full, nil, err
-		}
-		for _, policy := range policies {
-			if policy.ID == config.RoutingPolicyID {
-				routing = policy
-				break
-			}
-		}
-	}
-	var dns resources.DNSPolicy
-	if config.DNSPolicyID != "" {
-		policies, err := workspace.DNSPolicies(ctx)
-		if err != nil {
-			return full, nil, err
-		}
-		for _, policy := range policies {
-			if policy.ID == config.DNSPolicyID {
-				dns = policy
-				break
-			}
-		}
-	}
-	full, policyIssues := generation.ResolvePolicies(config, snapshot, groups.ConfigurationScope(config), groups, rules, routing, dns)
+	full, policyIssues := generation.ResolvePolicies(config, snapshot, resources.ExpandScope(catalog, config), catalog)
 	runtime, err := loadRuntimeSettings(ctx, workspace)
 	if err != nil {
 		return full, nil, err
 	}
 	full.Geo = runtime.geoSettings()
 	return full, append(issues, policyIssues...), nil
+}
+
+func projectConfigurationMembers(config resources.Configuration, target resources.Target) (resources.Configuration, []generation.Diagnostic) {
+	type edgeKey struct {
+		groupID string
+		ref     resources.Ref
+	}
+	missing := make(map[edgeKey]bool)
+	var issues []generation.Diagnostic
+	for _, edge := range config.Snapshot.Edges {
+		if edge.InvalidatedAt != "" {
+			missing[edgeKey{edge.GroupID, edge.Target}] = true
+			issues = append(issues, generation.Diagnostic{
+				Code: "MISSING_REFERENCE", SubjectID: string(edge.ID), TargetID: target.ID, Field: "groups/" + edge.GroupID + "/members",
+			})
+		}
+	}
+	if len(missing) == 0 {
+		return config, issues
+	}
+	config.Groups = slices.Clone(config.Groups)
+	for i := range config.Groups {
+		group := &config.Groups[i]
+		group.Members = slices.DeleteFunc(slices.Clone(group.Members), func(ref resources.Ref) bool {
+			return missing[edgeKey{group.ID, ref}]
+		})
+	}
+	return config, issues
 }
 
 func (s *ConfigService) readTargetNodes(ctx context.Context, sourceID string, ids []string, nodes map[string]generation.Node) (bool, error) {

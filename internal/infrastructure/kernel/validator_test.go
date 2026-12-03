@@ -20,6 +20,9 @@ func TestMain(m *testing.M) {
 	case slices.Equal(args, []string{"version"}):
 		fmt.Println("sing-box version 1.2.3")
 		os.Exit(0)
+	case slices.Equal(args, []string{"-v"}):
+		fmt.Println("Mihomo Meta v1.19.34 windows amd64 with_gvisor")
+		os.Exit(0)
 	case len(args) == 3 && args[0] == "check" && args[1] == "-c":
 		runStub(args[2], filepath.Dir(args[2]), "config.json")
 	}

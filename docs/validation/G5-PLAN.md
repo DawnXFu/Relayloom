@@ -6,11 +6,11 @@
 
 | 产物 | 路径（本地忽略目录） | G4/G5 固定候选摘要（SHA-256） | 说明 |
 |---|---|---|---|
-| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `400ca6f64d98fb4b32081e91edddebcbe71fdd5ab1a8184fed46cb7dceabd5d5` | 2026-12-01 第五次重打包（含 0034/0035/0036 全量三阶段改动，见 1.6） |
-| 随包检测内核 | `build/candidate/relayloom-windows-x64/kernels/sing-box.exe` | `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419` | `sing-box v1.14.6`（GPL-3.0-or-later，随包附 `SING_BOX_LICENSE.txt`） |
-| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `c959c82d18f1c4d865d7929aa844163ec9d7002a5fcb950029aaa51a0237427e` | 随包使用与内核配置说明 |
-| 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `d6f51276e2e563403a6023ed8e856461ca5c68a00ed22e544f27fd288402ef05` | 对应 [I18 许可清单](../implementation/I18-licenses.md) 及 sing-box GPLv3 声明 |
-| 未签名 MSIX 候选 | `build/candidate/relayloom-windows-x64.msix` | `fe6fccdb6697efd8cee311cebc0076307de06550d892ce513366335b67b8d0e6` | 内部解包/测试用，正式签名归 G6；本次重打包未重建（本机无 makeappx），此摘要为上一版打包结果 |
+| Windows x64 便携 EXE | `build/candidate/relayloom-windows-x64/relayloom.exe` | `087d58f4dccca975d1ed7af829a5907ddcce12b4b83c4a96864635ddf87c7971` | 2026-12-03 `0039` 配置后端与 UI 收敛候选（纯 `MPL-2.0`，`30,023,680 B`，schema v3，零随包内核） |
+| 项目开源许可 | `build/candidate/relayloom-windows-x64/LICENSE` | `4e0ffbf6a427340a7337145fec6e0b1e209d5174b6dd01d05f843126df85b712` | `MPL-2.0` 官方许可原文 |
+| 便携包说明 | `build/candidate/relayloom-windows-x64/README.txt` | `58bcd7ca302ef580450b8a888267eef3569386b6fae3ef89c960e87a00110dc4` | 随包使用与按需内核获取说明 |
+| 第三方许可汇总 | `build/candidate/relayloom-windows-x64/THIRD_PARTY_LICENSES.md` | `9d193c6f7b6e98bd93b6d310085d31ceccba8676c1adb390455aec623b3fa7a5` | 对应 [I18 许可清单](../implementation/I18-licenses.md) 与 `v2fly` MIT 快照声明 |
+| 未签名 MSIX 候选 | — | — | 本机无 `makeappx.exe`；正式签名与 MSIX 归 G6 |
 
 ### 1.1 2026-11-29 重打包记录（启动 UX 修复）
 
@@ -76,8 +76,15 @@
 
 ### 1.7 2026-12-01 第六次重打包记录（0037）
 
-- 固定候选为 `build/candidate/relayloom-0037-windows-x64/relayloom.exe`，SHA-256 `bf0d8c366d7afa349f0a9b8ba2c791265b59ac439f0a810b78f406bd606e1ede`。随包内核 `sing-box v1.14.6` 的 SHA-256 为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`。
+- 固定候选原打包于 `build/candidate/relayloom-0037-windows-x64/relayloom.exe`，SHA-256 `bf0d8c366d7afa349f0a9b8ba2c791265b59ac439f0a810b78f406bd606e1ede`；2026-12-01 清理旧版候选后已归一至标准候选路径 `build/candidate/relayloom-windows-x64/relayloom.exe`（字节完全一致）。随包内核 `sing-box v1.14.6` 的 SHA-256 为 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`。
 - 使用隔离源码副本运行 Windows 打包脚本，避免替换被进程占用的旧候选。Wails 绑定零 diff，`SHA256SUMS.txt` 所列 5 个文件全通过，并核对了离线域名快照的 MIT 许可原文。Go 生产测试通过 199 项，前端单测通过 47 项。 [0037 验证记录](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md#6-实施与验证2026-12-01)
+
+### 1.8 2026-12-03 第七次重打包与 0039 验收记录（AC-0039-01～07）
+
+- **依据**：[0039 决策](../decisions/0039-configuration-import-and-local-policy.md) 与 [配置后端规格](../technical-design/CONFIGURATION-BACKEND-SPEC.md)。
+- **实施与修复摘要**：完成完整 Mihomo YAML + HTTP 提供者原子导入、配置私有快照与树定位、无指纹去重创建、配置内节点链接/规则集导入、配置级写锁与工作区代次拦截、上游身份匹配/抑制/粘滞失效与 `Reselect`、本地分流叠加/替换与 DNS 分层、前端配置工作台修复与 1,943 键双语词典同步，以及现有 demo 工作区从 schema 1 到 schema 3 的备份、转换与启用。
+- **真实客户端切换节点（`AC-0039-06`）**：已由 `Test0039MihomoLiveSelectorAfterSourceReplacement` 使用 `Mihomo Meta v1.19.34 Windows amd64`（SHA-256 `5a0231811a80b27477ebdee15684b41946d01afbd2114534e9a4b256125ca147`）验证：更换来源后保持代理组 ID、分流规则与本机订阅地址一致（sing-box 目标因 Mihomo 专用远程规则保持隔离），并通过控制接口在运行期切换候选节点，实际穿过两个回环 Shadowsocks 节点收到 `new-airport-a` 与 `new-airport-b`。 [0039 完整证据](0039-EVIDENCE.md)
+- **回归与重打包**：`go vet -tags production ./...`、15 个 Go 包 166 项测试、`internal/desktop` 60/60 项测试（含 `AC-0039-01`～`06`）、`node locales/merge.mjs --check`（1,943 键）、`npm --prefix frontend test`（52/52）、`npm --prefix frontend run build` 与 `pwsh -NoProfile -File scripts/package-windows.ps1`（Wails 绑定零 diff）全部通过；新候选 `relayloom.exe`（`30,023,680 B`）SHA-256 为 `087d58f4dccca975d1ed7af829a5907ddcce12b4b83c4a96864635ddf87c7971`。
 
 ## 2. G5 分批执行与分工
 
@@ -113,8 +120,8 @@
 - 已可进入批次 C（真机桌面走查）与批次 D（真实订阅/检测/客户端流量验收）。
 
 ### 批次 C · 真实桌面运行与干净 Windows 验收（清单已就绪，待用户真机执行）
-- 走查清单见 [G5 批次 C/D 真机桌面走查清单](G5-DESKTOP-CHECKLIST.md)。
-- 可勾选执行表（含状态下拉、实际结果、证据路径、进度汇总）：[G5 批次 C/D 走查表](G5-CD-Walkthrough-Checklist.xlsx)。
+- 现行真机走查清单见 [G5 批次 C/D 真机桌面走查清单](G5-DESKTOP-CHECKLIST.md)（已同步对齐 `0037` 候选与 `0030`～`0037` 交互）。
+- 历史可勾选表格 [G5 批次 C/D 走查表](G5-CD-Walkthrough-Checklist.xlsx) 停留在 2026-11-29 早期基线，不再作为现行步骤依据。
 - 干净 Windows 11 x64（实体机或干净虚拟机）安装/启动候选包，核验 WebView2 运行时发现与渲染、系统托盘（关窗驻留、双击/菜单恢复、显式退出释放监听）、原生打开/保存对话框（含 `.exe` 选择与备份/恢复）。
 - 记录整机与全进程资源占用（空闲内存、导入/刷新/生成峰值 CPU 与内存、重启恢复完整性）。
 
@@ -165,4 +172,4 @@
 
 - 全部 24 项 M-AC 均有可追溯证据并达成 `PASS`（或经用户明确批准的有限豁免与支持矩阵修订）。
 - C-01～07 的 G5 真实场景项均完成并关闭或记录剩余风险。
-- 形成 G5 验收总结报告与闭合决策文档（`0029`），经用户审核批准后关闭 G5；G6 发布需另行授权。
+- 形成 G5 验收总结报告与闭合决策文档（独立编号），经用户审核批准后关闭 G5；G6 发布需另行授权。

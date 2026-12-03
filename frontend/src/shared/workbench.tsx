@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Alert, Button, Drawer, Empty, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from 'antd';
 import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, ExclamationCircleFilled } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
-import { failureMessage, ServiceError } from './api';
+import { failureMessage, fieldIssueText, ServiceError } from './api';
 import { draftChanged, leaveDecision } from './presentation';
 import { t } from './i18nCore';
 
@@ -117,7 +117,7 @@ export function DetailModal<T>({ title, initial, save, close, okText = t('common
     styles={{ body: { maxHeight: 'min(64vh, 640px)', overflowY: 'auto', paddingInlineEnd: 6 } }}>
     <div className="editor-grid">
       {error != null && <Alert showIcon type="error" title={failureMessage(error)}
-        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => issue.message).join(t('workbench.fieldIssueSeparator'))} />}
+        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => `${issue.path} · ${fieldIssueText(issue)}`).join(t('workbench.fieldIssueSeparator'))} />}
       {children(value, setValue)}
     </div>
   </Modal>;

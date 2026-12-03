@@ -61,15 +61,15 @@ func detectionSubjectName(ctx context.Context, w *sqlite.Workspace, scope Detect
 		}
 		return locales.T("activity.detection.scopeSource", nil)
 	case "node", "definition":
-		graph, err := w.GroupGraph(ctx)
+		catalog, err := w.WorkspaceCatalog(ctx)
 		if err != nil {
 			break
 		}
 		owner := scope.SubjectID
 		if scope.Scope == "definition" {
-			owner = graph.Identities[scope.SubjectID].Owner
+			owner = catalog.Identities[scope.SubjectID].Owner
 		}
-		sourceID := graph.Identities[owner].Owner
+		sourceID := catalog.Identities[owner].Owner
 		if sourceID == "" {
 			break
 		}

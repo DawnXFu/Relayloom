@@ -22,9 +22,13 @@ G4 回归复核通过。Go production tests 119 项（含子用例），Go vet �
 
 2026-12-01 已实施 [0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md)。统一单层规则集及四种来源，提供远程、Geo、离线三个纯规则包，支持同名跳过或创建副本。Windows 单实例唤醒在打开 SQLite 前生效，独立工作区原生测试确认第二进程退出码为 `0`、主窗口从托盘恢复并聚焦。词典合并为 1,760 键。Go vet、15 个测试包的 199 项用例、47 项前端单测、TypeScript、Vite 与隔离 Windows 打包通过，Wails 绑定零 diff。新便携候选已核验，G5 真实客户端及干净 Windows 验收仍待执行。 [候选记录](../validation/G5-PLAN.md#17-2026-12-01-第六次重打包记录0037)
 
+2026-12-01 G5 真机走查暴露 `C2-1/C2-2/C2-4/C3-2/C4-1/C4-2` 缺陷及产品/许可边界问题，用户正式批准 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md)：确立 `MPL-2.0` 开源协议、移除随包内核改用按需下载/本地导入的 `sing-box`/`Mihomo`/`Xray-core` 三适配器、并将代理组/规则集/分流/DNS 合并入配置工作台（4 入口架构），已拆解为 `R01`～`R05` 推进重构（见 [计划书](../implementation/PLAN.md)）。
+
 ## 下一步
 
-按 [G5 验收计划](../validation/G5-PLAN.md) 对最新固定候选逐项执行 24 项 M-AC、C-01～07 真实场景验证、干净 Windows 安装与真机走查以及真实客户端验收。外部内核接入真实对端前须先完成版本安全放行。G6 发布另行授权。
+2026-12-03 已完成 [0039 配置后端规格](../technical-design/CONFIGURATION-BACKEND-SPEC.md) 全部实施、前端配置工作台与双语词典对齐（1,943 键）、`AC-0039-01`～`07` 验收（含真实 `Mihomo Meta v1.19.34` 换源切换节点与现有 demo 工作区备份/转换/启用），并完成单文件便携包重打包（SHA-256 `087d58f4dccca975d1ed7af829a5907ddcce12b4b83c4a96864635ddf87c7971`）。证据见 [0039 验收证据](../validation/0039-EVIDENCE.md) 与 [计划书](../implementation/PLAN.md)。
+
+按 [G5 验收计划](../validation/G5-PLAN.md) 与走查清单继续完成剩余人工/真实外网场景项后，形成 G5 闭合决策；G6 发布及合入/推送另行授权。
 
 ## 历史阶段状态（2026-11-26）
 

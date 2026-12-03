@@ -17,6 +17,7 @@ import { defaultDetectionTargets, draftChanged, validDetectionTargetName, validD
 import { DataState, DetailModal, Field, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
 import { isLocale, resolveLanguage, t, useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n';
+import { KernelManagerCard } from './KernelManagerCard';
 
 const settingsKey = ['workspace', 'settings'] as const;
 const deliveryKey = ['subscription', 'server'] as const;
@@ -175,6 +176,7 @@ export function WorkspaceSettingsPanel() {
           <h2>{t('settings.general.title')}</h2>
           <SettingRow label={t('language.label')} description={t('language.description')}>
             <Select style={{ minWidth: 180 }} value={value.language ?? 'auto'}
+              getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
               options={[
                 { value: 'auto', label: t('language.auto') },
                 { value: 'zh-CN', label: t('language.zhCN') },
@@ -187,15 +189,19 @@ export function WorkspaceSettingsPanel() {
           </SettingRow>
           <SettingRow label={t('settings.closeBehavior.label')} description={t('settings.closeBehavior.description')}>
             <Select style={{ minWidth: 180 }} value={value.closeBehavior ?? 'tray'}
+              getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
               options={[{ value: 'tray', label: t('settings.closeBehavior.tray') }, { value: 'quit', label: t('settings.closeBehavior.quit') }]}
               onChange={(next) => draft.update({ ...value, closeBehavior: next })} />
           </SettingRow>
         </section>
 
+        <KernelManagerCard />
+
         <section className="settings-card">
           <h2>{t('settings.subscription.title')}</h2>
           <SettingRow label={t('settings.refresh.label')} description={t('settings.refresh.description')}>
             <Select style={{ minWidth: 140 }} value={refreshPreset}
+              getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
               options={[...refreshPresets.map((item) => ({ value: item.value, label: t(item.label) })), { value: 'custom', label: t('settings.detection.customTarget') }]}
               onChange={(next) => draft.update({
                 ...value,
@@ -225,6 +231,7 @@ export function WorkspaceSettingsPanel() {
           </div>}
           <SettingRow label={t('settings.detection.label')} description={t('settings.detection.description')}>
             <Select style={{ width: 240 }} value={activeTargetId || undefined} aria-label={t('settings.detection.targetAria')}
+              getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
               options={targets.map((target) => ({ value: target.id, label: target.name }))}
               optionRender={(option) => {
                 const target = targets.find((item) => item.id === option.value);

@@ -19,7 +19,7 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	}
 	defer w.Close()
 	host := NewWorkspaceService(w)
-	sources, groups, configs := NewSourceService(host), NewResourcesService(host), NewConfigService(host)
+	sources, configs := NewSourceService(host), NewConfigService(host)
 	first := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Regular source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8100#first"}))
 	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: first.Token}))
@@ -28,14 +28,17 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	second := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Second source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8101#second"}))
 	secondImport := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: second.Token}))
-	leaf := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Leaf", Mode: "select", Members: []resources.Ref{
-		{Kind: "source", ID: imported.SourceID},
-	}}))
-	parent := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Parent", Mode: "select", Members: []resources.Ref{
-		{Kind: "group", ID: leaf.ID},
-	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name: "Surviving config", Scope: []resources.Ref{{Kind: "group", ID: parent.ID}},
+		Name:  "Surviving config",
+		Scope: []resources.Ref{{Kind: "source", ID: imported.SourceID}},
+		Groups: []resources.Group{
+			{ID: "leaf", Name: "Leaf", Mode: "select", Members: []resources.Ref{{Kind: "source", ID: imported.SourceID}}},
+		},
+		Routing: resources.EmbeddedRouting{
+			Rules: []resources.RoutingRule{
+				{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "group", ID: "leaf"}, Final: true},
+			},
+		},
 		Targets: []resources.Target{{Format: "uri_base64"}},
 	}}))
 	configs.generatePending(ctx)
@@ -62,7 +65,6 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 		t.Helper()
 		impact := requireGenerationResult(t, sources.PreviewDelete(ctx, request))
 		if impact.EntryCount != 1 || impact.NodeCount != 1 ||
-			len(impact.GroupIDs) != 2 || !slices.Contains(impact.GroupIDs, leaf.ID) || !slices.Contains(impact.GroupIDs, parent.ID) ||
 			!slices.Equal(impact.ConfigurationIDs, []string{cfg.ID}) {
 			t.Fatalf("incomplete source deletion impact: %+v", impact)
 		}
@@ -84,13 +86,13 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 		t.Fatal("renamed source regenerated unrelated output")
 	}
 
-	graph, err := w.DependencyGraph(ctx)
+	catalog, err := w.WorkspaceCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	owned := graph.OwnershipCascade(current.ID)
-	if len(owned) != 4 {
-		t.Fatalf("unexpected ownership subtree: %v", owned)
+	nodeIDs := catalog.SourceNodes[current.ID]
+	if len(nodeIDs) != 1 {
+		t.Fatalf("unexpected source nodes: %v", nodeIDs)
 	}
 	request.ExpectedRevision = renamed.Revision
 	confirmed := checkImpact()
@@ -98,24 +100,18 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	if replay := sources.Delete(ctx, GroupConfirmation{Token: confirmed.Token}); replay.OK {
 		t.Fatal("source confirmation was reusable")
 	}
-	graph, err = w.DependencyGraph(ctx)
+	catalog, err = w.WorkspaceCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range owned {
-		if !graph.Identities[row.ID].Missing {
-			t.Fatalf("owned object was not tombstoned: %s", row.ID)
-		}
+	if !catalog.Identities[current.ID].Missing || !catalog.Identities[nodeIDs[0]].Missing {
+		t.Fatal("source or node was not tombstoned")
 	}
 	if listed := requireGenerationResult(t, sources.List(ctx, PageRequest{})); len(listed.Items) != 1 || listed.Items[0].ID != secondImport.SourceID {
 		t.Fatal("deleted source remains visible or an independent source was removed")
 	}
 	if payload, err := w.ReadSourceGraph(ctx, current.ID); err != nil || len(payload) != 0 {
 		t.Fatal("deleted source graph payload remains")
-	}
-	group := requireGenerationResult(t, groups.getGroup(ctx, GroupRequest{ID: leaf.ID}))
-	if len(group.Missing) != 1 || group.Missing[0].ID != current.ID {
-		t.Fatalf("surviving group's missing reference was lost: %+v", group)
 	}
 	configs.generatePending(ctx)
 	stale, err := w.GenerationState(ctx, target)
@@ -141,11 +137,11 @@ func TestSourceDeleteUsesSameOwnershipForManualConnections(t *testing.T) {
 		t.Fatalf("manual source ownership was incomplete: %+v", impact)
 	}
 	_ = requireGenerationResult(t, sources.Delete(ctx, GroupConfirmation{Token: impact.Token}))
-	graph, err := w.DependencyGraph(ctx)
+	catalog, err := w.WorkspaceCatalog(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !graph.Identities[manual.SourceID].Missing || !graph.Identities[manual.NodeID].Missing || !graph.Identities[manual.ID].Missing {
+	if !catalog.Identities[manual.SourceID].Missing || !catalog.Identities[manual.NodeID].Missing || !catalog.Identities[manual.ID].Missing {
 		t.Fatal("manual source, node and definition must share deletion semantics")
 	}
 }

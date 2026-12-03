@@ -18,7 +18,8 @@ import (
 )
 
 type BinaryConfig struct {
-	Path string
+	AdapterID string
+	Path      string
 	// Approved maps lowercase SHA-256 digests to exact reported versions.
 	// An empty policy permits no executable, including a version check.
 	Approved map[string][]string
@@ -117,10 +118,10 @@ func (v *Validator) withApprovedBinary(ctx context.Context, timeout time.Duratio
 		return fail("KERNEL_UNAPPROVED")
 	}
 	output := &versionOutput{}
-	if err := run(ctx, home, executable, output, "version"); err != nil {
+	if err := run(ctx, home, executable, output, VersionArgs(binary.AdapterID)...); err != nil {
 		return fail("KERNEL_VALIDATION_FAILED")
 	}
-	version := parseVersion(output.buffer.Bytes())
+	version := ParseAdapterVersion(binary.AdapterID, output.buffer.Bytes())
 	if output.truncated || version == "" || !slices.Contains(versions, version) {
 		return fail("KERNEL_UNAPPROVED")
 	}
@@ -179,6 +180,43 @@ func (b *versionOutput) Write(p []byte) (int, error) {
 	b.truncated = b.truncated || n < len(p)
 	b.buffer.Write(p[:n])
 	return len(p), nil
+}
+
+// VersionArgs returns the CLI arguments used to query the kernel's version.
+func VersionArgs(adapterID string) []string {
+	if adapterID == "mihomo" {
+		return []string{"-v"}
+	}
+	return []string{"version"}
+}
+
+// ParseAdapterVersion extracts the canonical version string (without leading 'v')
+// from the stdout of the specified adapter's version command.
+func ParseAdapterVersion(adapterID string, output []byte) string {
+	first, _, _ := strings.Cut(string(output), "\n")
+	fields := strings.Fields(first)
+	switch adapterID {
+	case "mihomo":
+		if len(fields) >= 2 && (fields[0] == "Mihomo" || fields[0] == "Clash") {
+			for _, f := range fields[1:] {
+				v := strings.TrimPrefix(f, "v")
+				if len(v) > 0 && v[0] >= '0' && v[0] <= '9' {
+					return v
+				}
+			}
+		}
+		return ""
+	case "xray":
+		if len(fields) >= 2 && fields[0] == "Xray" {
+			v := strings.TrimPrefix(fields[1], "v")
+			if len(v) > 0 && v[0] >= '0' && v[0] <= '9' {
+				return v
+			}
+		}
+		return ""
+	default:
+		return parseVersion(output)
+	}
 }
 
 func parseVersion(output []byte) string {

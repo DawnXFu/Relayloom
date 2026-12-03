@@ -1,7 +1,9 @@
 # Relayloom · MVP 交付规格 v2.2
 
+2026-12-03 · [0039](../decisions/0039-configuration-import-and-local-policy.md) 增补完整导入、配置内资源生命周期、原子刷新和 demo 转换。受影响的验收 [AC-0039-01～07](../technical-design/CONFIGURATION-BACKEND-SPEC.md#7-下一会话执行与验收) 已完成验证，证据见 [0039 验收证据](../validation/0039-EVIDENCE.md)。
+
 日期：2026-11-27。状态：G1 正式批准基线（2026-11-27），见 [0018](../decisions/0018-g1-requirements-freeze.md)；不作为开发授权。
-2026-12-01 用户批准 [0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md) 与 [0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md)：规则资源统一为单层公共「规则集」（取消独立规则集节点、嵌套与 `preset` 来源），纯规则包内置远程/Geo/离线三版；模板不再自动创建规则资源，启动不再写入预置；代理组私有与公共化语义不变。
+2026-12-01 用户批准 [0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md)、[0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md) 与 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md)：确立 `MPL-2.0` 零内核二进制单文件分发与按需多内核检测适配器机制；代理组、单层规则集、分流（与出口绑定合一）及可选 DNS 收敛入配置工作台四入口架构，不再维护跨配置公共策略/墓碑模型。
 依据：[PRD v2.2](PRD-v2.2.md)、[决策 0014](../decisions/0014-resource-policy-config-separation.md)、[0015](../decisions/0015-failure-protection-and-research-pause.md)、[0016](../decisions/0016-source-entry-node-and-compatibility.md)、[0017](../decisions/0017-lifecycle-policy-configuration-delivery.md)。[v2.1 MVP](MVP.md) 保留历史批准基线。DNS 方案 B 已明确确认，其他首版细节由用户授权按产品原则自主裁定，已获用户整体批准。
 
 ## 1. 首版目标与完整场景

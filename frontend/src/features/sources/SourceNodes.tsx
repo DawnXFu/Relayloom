@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Button, Table } from 'antd';
-import { DeleteOutlined, EditOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DefinitionSummary, SourceNodeSummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
@@ -13,12 +13,13 @@ import { detectionUrlHost, diagnosticLabel } from '../../shared/presentation';
 import { DataState } from '../../shared/workbench';
 import { isActiveDetection } from './useSourceDetection';
 
-export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect, onEdit, onDelete }: {
+export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect, onCancel, onEdit, onDelete }: {
   source: SourceSummary;
   tasks: DetectionTask[];
   pendingDefs: Record<string, number>;
   scopePending: boolean;
   onDetect: (definition: DefinitionSummary) => void;
+  onCancel: (taskId: string) => void;
   onEdit: (definition: DefinitionSummary) => void;
   onDelete: (definition: DefinitionSummary) => void;
 }) {
@@ -74,7 +75,9 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
             endpointName={result ? endpointName : undefined} />}
           actions={<>
             {loading
-              ? <IconAction title={t('src.action.detecting')} icon={<ThunderboltOutlined />} disabled onClick={() => {}} />
+              ? (task
+                ? <IconAction title={t('src.action.cancelDetection')} danger icon={<StopOutlined />} onClick={() => onCancel(task.id)} />
+                : <IconAction title={t('src.action.detecting')} icon={<ThunderboltOutlined />} disabled onClick={() => {}} />)
               : <IconAction title={t('src.action.detect')} icon={<ThunderboltOutlined />} onClick={() => onDetect(definition)} />}
             {editable && <IconAction title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => onEdit(definition)} />}
             {editable && <IconAction title={t('src.action.deleteNode')} danger icon={<DeleteOutlined />} onClick={() => onDelete(definition)} />}

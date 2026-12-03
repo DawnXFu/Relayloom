@@ -26,13 +26,12 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
+	configs, sources := NewConfigService(host), NewSourceService(host)
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Test", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
-	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Routing", Classifications: []resources.Classification{{Name: "兜底", Final: true}}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Test", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyID: routing.ID, RoutingBindings: []resources.Binding{{RequirementID: routing.Classifications[0].ID, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
+		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
 		Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)
@@ -50,10 +49,10 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 		}
 		plans[target.ID] = plan
 	}
-	_ = requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Unrelated", Classifications: []resources.Classification{{Name: "兜底", Final: true}}}))
-	_ = requireGenerationResult(t, policies.CreateDNS(ctx, DNSDraft{Policy: resources.DNSPolicy{
-		Name: "Unrelated DNS", DefaultResolverID: "r", Requirements: []resources.DNSRequirement{{ID: "q", Name: "requirement"}},
-		Resolvers: []resources.DNSResolver{{ID: "r", Name: "resolver", Address: "127.0.0.1:5300", Protocol: "udp", RequirementID: "q"}},
+	// Unrelated configuration edit should not invalidate existing target artifacts.
+	_ = requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
+		Name:    "Unrelated",
+		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true}}},
 	}}))
 	configs.generatePending(ctx)
 	for _, target := range cfg.Targets {
@@ -84,7 +83,9 @@ func TestGenerationCASDiscardsResolvedOlderSnapshot(t *testing.T) {
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Fixture", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	config := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name: "Fixture", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}}, Targets: []resources.Target{{Format: "uri_base64"}},
+		Name: "Fixture", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
+		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true}}},
+		Targets: []resources.Target{{Format: "uri_base64"}},
 	}}))
 	jobs, retry := configs.generationJobs(ctx, nil)
 	if retry || len(jobs) != 1 {
@@ -113,20 +114,19 @@ func TestGenerationWorkerWakesAndPublishesLatestEdits(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
+	configs, sources := NewConfigService(host), NewSourceService(host)
 	var worker sync.WaitGroup
 	worker.Go(func() { configs.generationLoop(ctx) })
 	defer func() { cancel(); worker.Wait() }()
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Worker", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
-	routing := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Route", Classifications: []resources.Classification{{Name: "兜底", Final: true}}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Worker", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyID: routing.ID, RoutingBindings: []resources.Binding{{RequirementID: routing.Classifications[0].ID, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
+		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
 		Targets: []resources.Target{{Format: "mihomo"}},
 	}}))
 	for _, selection := range []string{"DIRECT", "REJECT", "DIRECT"} {
-		cfg.RoutingBindings[0].Outbound.ID = selection
+		cfg.Routing.Rules[0].Outbound.ID = selection
 		cfg = requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
 	}
 	ticks := time.NewTicker(20 * time.Millisecond)

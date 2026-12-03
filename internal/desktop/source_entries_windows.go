@@ -130,9 +130,13 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 			roots = append(roots, definition.ID)
 		}
 	}
-	impact, err := s.workspace.deletionImpact(ctx, roots...)
+	configIDs, err := s.workspace.workspace.ReferencingConfigurations(ctx, roots...)
 	if err != nil {
 		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.sourceentries.sourceReadFailed2", nil)
+	}
+	dependents := make([]resources.Ref, 0, len(configIDs))
+	for _, id := range configIDs {
+		dependents = append(dependents, resources.Ref{Kind: "configuration", ID: id})
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
@@ -147,7 +151,7 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 			SourceID: entry.SourceID, EntryID: entry.ID, Revision: settings.Revision, Graph: graph, Identity: result.State,
 		},
 	}
-	return success(EntryRemovalPreview{Token: s.removal.token, MissingNodes: result.Removed, Dependents: impact.Dependents})
+	return success(EntryRemovalPreview{Token: s.removal.token, MissingNodes: result.Removed, Dependents: dependents})
 }
 
 func (s *SourceService) RemoveEntry(ctx context.Context, confirmation EntryRemovalConfirmation) Result[ImportedSourceChange] {

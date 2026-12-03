@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button, Checkbox, Divider, Input, Modal, Space } from 'antd';
 import { ImportOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { ResourcesService } from '../../bindings/relayloom/internal/desktop';
+import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { RulePackPreview } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
@@ -10,13 +10,18 @@ import { packDescription, packImportOutcome, packImportRequest, packName, packSe
 import type { DuplicateMode, PackSource } from '../../shared/rulePack';
 import { DataState, ScopeTags, useAction } from '../../shared/workbench';
 
-export function RulePackImport({ close, onDone }: { close: () => void; onDone: (notice: string) => void }) {
+export function RulePackImport({ configId, expectedRevision, close, onDone }: {
+  configId: string;
+  expectedRevision: string;
+  close: () => void;
+  onDone: (notice: string) => void;
+}) {
   const [preview, setPreview] = useState<PackSource>();
   const [packText, setPackText] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [conflict, setConflict] = useState<{ source: PackSource; names: string[] }>();
   const action = useAction();
-  const builtins = useQuery({ queryKey: ['rule-packs', 'builtin'], queryFn: () => read(ResourcesService.ListBuiltinPacks()) });
+  const builtins = useQuery({ queryKey: ['rule-packs', 'builtin'], queryFn: () => read(ConfigService.ListBuiltinPacks()) });
 
   function showExternal(result: RulePackPreview) {
     if (result.cancelled || !result.pack) return;
@@ -26,7 +31,7 @@ export function RulePackImport({ close, onDone }: { close: () => void; onDone: (
 
   function commit(source: PackSource, mode?: DuplicateMode) {
     action.run(async () => {
-      const data = await read(ResourcesService.CommitImportPack(packImportRequest(source, selected, mode)));
+      const data = await read(ConfigService.CommitImportPack({ ...packImportRequest(configId, source, selected, mode), expectedRevision }));
       const result = packImportOutcome(data);
       if (result.kind === 'duplicates') {
         setConflict({ source, names: result.names });
@@ -97,7 +102,7 @@ export function RulePackImport({ close, onDone }: { close: () => void; onDone: (
                   <strong>{packName(source)}</strong>
                   <p className="muted">{packDescription(source)}</p>
                 </div>
-                <Space wrap>
+                <Space className="pack-row-actions" wrap={false}>
                   <Button disabled={action.busy} onClick={() => setPreview(source)}>{t('res.pack.details')}</Button>
                   <Button type="primary" disabled={action.busy} onClick={() => commit(source)}>{t('res.pack.import')}</Button>
                 </Space>
@@ -108,12 +113,12 @@ export function RulePackImport({ close, onDone }: { close: () => void; onDone: (
         <Divider titlePlacement="start" plain>{t('res.import.fromFile')}</Divider>
         <Space wrap>
           <Button icon={<ImportOutlined />} disabled={action.busy}
-            onClick={() => action.run(async () => showExternal(await read(ResourcesService.PreviewImportPackFromFile())))}>{t('res.import.pickFile')}</Button>
+            onClick={() => action.run(async () => showExternal(await read(ConfigService.PreviewImportPackFromFile())))}>{t('res.import.pickFile')}</Button>
         </Space>
         <Input.TextArea rows={4} value={packText} placeholder={t('res.import.paste')} disabled={action.busy}
           onChange={(e) => setPackText(e.target.value)} />
         <Button disabled={!packText.trim() || action.busy}
-          onClick={() => action.run(async () => showExternal(await read(ResourcesService.PreviewImportPackJSON(packText))))}>{t('res.import.parse')}</Button>
+          onClick={() => action.run(async () => showExternal(await read(ConfigService.PreviewImportPackJSON(packText))))}>{t('res.import.parse')}</Button>
       </>}
     </div>
   </Modal>;

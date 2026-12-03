@@ -1,6 +1,11 @@
 package desktop
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -17,51 +22,42 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, groups, policies := NewConfigService(host), NewResourcesService(host), NewPoliciesService(host)
-	policy := policies.CreateRouting(ctx, RoutingDraft{Name: "Base", Classifications: []resources.Classification{{Name: "Final", Final: true}}})
-	if !policy.OK {
-		t.Fatal(policy.Error)
-	}
-	created := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{Name: "Main", RoutingPolicyID: policy.Data.ID, Targets: []resources.Target{{Format: "uri_base64"}}}})
+	configs := NewConfigService(host)
+
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	childRef := resources.Ref{Kind: "group", ID: "child"}
+	parentRef := resources.Ref{Kind: "group", ID: "parent"}
+
+	created := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
+		Name: "Main",
+		Groups: []resources.Group{
+			{ID: "child", Name: "Child", Mode: "select", Members: []resources.Ref{direct}},
+			{ID: "parent", Name: "Parent", Mode: "fixed", Members: []resources.Ref{childRef}, Selected: &childRef},
+		},
+		Routing: resources.EmbeddedRouting{
+			Rules: []resources.RoutingRule{
+				{ID: "final", Name: "Final", Outbound: parentRef, Final: true},
+			},
+		},
+		Targets: []resources.Target{{Format: "uri_base64"}},
+	}})
 	if !created.OK {
 		t.Fatal(created.Error)
 	}
 	config := *created.Data
-	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
-	child := groups.CreateGroup(ctx, GroupDraft{Name: "Child", Owner: config.ID, Mode: "select", Members: []resources.Ref{direct}})
-	if !child.OK {
-		t.Fatal(child.Error)
+
+	copied := configs.Copy(ctx, GroupEdit{ID: config.ID, Name: "Copy", ExpectedRevision: config.Revision})
+	if !copied.OK {
+		t.Fatal(copied.Error)
 	}
-	childRef := resources.Ref{Kind: "group", ID: child.Data.ID}
-	parent := groups.CreateGroup(ctx, GroupDraft{Name: "Parent", Owner: config.ID, Mode: "fixed", Members: []resources.Ref{childRef}, Selected: &childRef})
-	if !parent.OK {
-		t.Fatal(parent.Error)
-	}
-	config.RoutingBindings = []resources.Binding{{RequirementID: policy.Data.Classifications[0].ID, Outbound: resources.Ref{Kind: "group", ID: parent.Data.ID}}}
-	updated := configs.Update(ctx, ConfigDraft{Definition: config, ExpectedRevision: config.Revision})
-	if !updated.OK {
-		t.Fatal(updated.Error)
-	}
-	copy := configs.Copy(ctx, GroupEdit{ID: config.ID, Name: "Copy", ExpectedRevision: updated.Data.Revision})
-	if !copy.OK {
-		t.Fatal(copy.Error)
-	}
-	if copy.Data.ID == config.ID || copy.Data.RoutingPolicyID != config.RoutingPolicyID || copy.Data.Targets[0].ID == config.Targets[0].ID {
+	if copied.Data.ID == config.ID || copied.Data.Targets[0].ID == config.Targets[0].ID {
 		t.Fatal("copy did not isolate configuration and target identities")
 	}
-	graph, err := workspace.GroupGraph(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if len(copied.Data.Groups) != 2 || copied.Data.Groups[0].ID == "child" ||
+		copied.Data.Groups[1].Selected == nil || *copied.Data.Groups[1].Selected != (resources.Ref{Kind: "group", ID: copied.Data.Groups[0].ID}) {
+		t.Fatal("copy did not preserve and isolate embedded groups")
 	}
-	copiedParent := graph.Groups[copy.Data.RoutingBindings[0].Outbound.ID]
-	if copiedParent.Owner != copy.Data.ID || copiedParent.ID == parent.Data.ID || copiedParent.Selected == nil || *copiedParent.Selected != copiedParent.Members[0] || copiedParent.Selected.ID == child.Data.ID || graph.Groups[copiedParent.Selected.ID].Owner != copy.Data.ID {
-		t.Fatal("copy did not remap owned groups and selected member")
-	}
-	impact := policies.PreviewDeleteRouting(ctx, RuleImpactRequest{ID: policy.Data.ID, ExpectedRevision: policy.Data.Revision})
-	if !impact.OK || !slices.Contains(impact.Data.Dependents, config.ID) || !slices.Contains(impact.Data.Dependents, copy.Data.ID) {
-		t.Fatal("shared policy impact omits configurations")
-	}
-	config = *updated.Data
+
 	targetID := config.Targets[0].ID
 	config.Targets = nil
 	draft := ConfigDraft{Definition: config, ExpectedRevision: config.Revision}
@@ -84,7 +80,7 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 	}
 }
 
-func TestBindingPreviewUsesUnsavedScopeAndPrivateGroups(t *testing.T) {
+func TestBindingPreviewUsesUnsavedScopeAndEmbeddedGroups(t *testing.T) {
 	ctx := t.Context()
 	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
@@ -92,27 +88,43 @@ func TestBindingPreviewUsesUnsavedScopeAndPrivateGroups(t *testing.T) {
 	}
 	defer w.Close()
 	host := NewWorkspaceService(w)
-	configs, sources, groups := NewConfigService(host), NewSourceService(host), NewResourcesService(host)
-	manual := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
-		Name: "New node", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8000",
-	}))
-	route := requireGenerationResult(t, NewPoliciesService(host).CreateRouting(ctx, RoutingDraft{
-		Name: "Route", Classifications: []resources.Classification{{Name: "Final", Final: true}},
-	}))
-	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{Name: "Unsaved scope", RoutingPolicyID: route.ID}}))
-	node := resources.Ref{Kind: "node", ID: manual.NodeID}
+	configs := NewConfigService(host)
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
-	private := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Private", Owner: cfg.ID, Mode: "select", Members: []resources.Ref{direct}}))
-	empty := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Empty", Mode: "select"}))
-	outer := requireGenerationResult(t, groups.CreateGroup(ctx, GroupDraft{Name: "Nested empty", Mode: "select", Members: []resources.Ref{{Kind: "group", ID: empty.ID}}}))
-	before := requireGenerationResult(t, configs.ListBindingCandidates(ctx, GroupRequest{ID: cfg.ID}))
+	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
+		Name: "Unsaved scope",
+		Groups: []resources.Group{
+			{ID: "private", Name: "Private", Mode: "select", Members: []resources.Ref{direct}},
+			{ID: "empty", Name: "Empty", Mode: "select"},
+			{ID: "outer", Name: "Nested empty", Mode: "select", Members: []resources.Ref{{Kind: "group", ID: "empty"}}},
+		},
+		Routing: resources.EmbeddedRouting{
+			Rules: []resources.RoutingRule{
+				{ID: "final", Name: "Final", Outbound: direct, Final: true},
+			},
+		},
+	}}))
+	imported := requireGenerationResult(t, configs.ImportNodeLinks(ctx, ConfigurationResourceImport{
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Name: "New node",
+		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8000#NewNode",
+	}))
+	tree := requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{
+		ConfigID: cfg.ID, Path: []resources.Ref{{Kind: "source", ID: imported.ID}},
+	}))
+	if len(tree.Sources) != 1 || len(tree.Sources[0].Nodes) != 1 {
+		t.Fatalf("unexpected imported source tree: %+v", tree.Sources)
+	}
+	node := resources.Ref{Kind: "node", ID: tree.Sources[0].Nodes[0].ID}
+	cleared := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: imported.Revision, Kind: "set-scope", Scope: nil,
+	}))
+	before := requireGenerationResult(t, configs.ListBindingCandidates(ctx, GroupRequest{ID: cleared.ID}))
 	if slices.Contains(*before, node) {
 		t.Fatal("saved candidates already included an out-of-scope node")
 	}
-	cfg.Scope = []resources.Ref{{Kind: "source", ID: manual.SourceID}, {Kind: "group", ID: outer.ID}}
+	cfg.Scope = []resources.Ref{{Kind: "source", ID: imported.ID}}
 	want := append(slices.Clone(*before), node)
 	preview := requireGenerationResult(t, configs.PreviewBindingCandidates(ctx, ScopePreviewRequest{ConfigID: cfg.ID, Scope: cfg.Scope}))
-	if len(*preview) != len(want) || !slices.Contains(*preview, resources.Ref{Kind: "group", ID: private.ID}) {
+	if len(*preview) != len(want) || !slices.Contains(*preview, resources.Ref{Kind: "group", ID: "private"}) {
 		t.Fatalf("unexpected draft candidates: %v", *preview)
 	}
 	for _, candidate := range want {
@@ -120,13 +132,273 @@ func TestBindingPreviewUsesUnsavedScopeAndPrivateGroups(t *testing.T) {
 			t.Fatalf("draft candidates omitted %v", candidate)
 		}
 	}
-	saved := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: cfg.ID}))
-	if len(saved.Scope) != 0 || saved.Revision != cfg.Revision {
-		t.Fatal("preview changed saved scope")
+}
+
+func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
+	ctx := t.Context()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	cfg.RoutingBindings = []resources.Binding{{RequirementID: route.Classifications[0].ID, Outbound: node}}
-	updated := requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
-	if !slices.Equal(updated.Scope, cfg.Scope) || !slices.Equal(updated.RoutingBindings, cfg.RoutingBindings) {
-		t.Fatal("single save lost the draft scope or binding")
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	configs := NewConfigService(host)
+
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	cfg := resources.Configuration{
+		ID:   "cfg-snap",
+		Name: "Snapshot Config",
+		Scope: []resources.Ref{
+			{Kind: "source", ID: "src-1"},
+			{Kind: "source", ID: "src-2"},
+		},
+		Groups: []resources.Group{
+			{ID: "grp-1", Name: "Primary", Mode: "select", Members: []resources.Ref{{Kind: "node", ID: "n-1"}, direct}},
+		},
+		RuleSets: []resources.RuleSet{
+			{ID: "rs-1", Name: "Domains", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example.com"}}},
+		},
+		Routing: resources.EmbeddedRouting{
+			Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: direct, Final: true}},
+		},
+		Targets: []resources.Target{{ID: "tgt-1", Format: "mihomo"}},
+		Snapshot: &resources.ConfigurationSnapshot{
+			Origin: &resources.InputOrigin{ID: "orig-1", URL: "https://sub.example/config"},
+			Sources: []resources.OwnedSource{
+				{
+					ID: "src-1", Name: "Source One", URL: "https://provider.example/1", UpstreamKey: "provider:One",
+					Nodes: []resources.OwnedNode{
+						{ID: "n-1", DefinitionID: "d-1", Name: "Node 1", Managed: true},
+						{ID: "n-sup", DefinitionID: "d-sup", Name: "Suppressed Node", Suppressed: true},
+					},
+				},
+				{
+					ID: "src-2", Name: "Source Two",
+					Nodes: []resources.OwnedNode{{ID: "n-2", DefinitionID: "d-2", Name: "Node 2"}},
+				},
+			},
+			Bindings: []resources.UpstreamBinding{
+				{Kind: "group", LocalID: "grp-1", UpstreamKey: "group:Primary", Managed: false},
+			},
+			Policy: resources.LocalPolicy{
+				RoutingMode: resources.PolicyFollow,
+				SubscriptionRouting: resources.EmbeddedRouting{
+					Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: direct, Final: true}},
+				},
+				LocalRouting: resources.EmbeddedRouting{
+					Rules: []resources.RoutingRule{{ID: "local-r", Name: "Local", RuleSetIDs: []string{"rs-1"}, Outbound: resources.Ref{Kind: "group", ID: "grp-1"}}},
+				},
+				DNSMode: resources.PolicyFollow,
+				LocalDNS: resources.EmbeddedDNS{
+					Enabled:           true,
+					DefaultResolverID: "local-dns",
+					Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1", Outbound: resources.Ref{Kind: "group", ID: "grp-1"}}},
+					Matches:           []resources.DNSMatch{{RuleSetID: "rs-1", ResolverID: "local-dns"}},
+				},
+			},
+		},
+	}
+	cfg.Snapshot.SyncMemberEdges(cfg.Groups, "", func() string { return "edge-" + cfg.ID })
+	saved, err := w.SaveConfiguration(ctx, cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Snapshot-owned configuration diagnostics must not emit false MISSING_REFERENCE.
+	diags := requireGenerationResult(t, configs.ListDiagnostics(ctx, DiagnosticQuery{SubjectID: saved.ID}))
+	for _, d := range *diags {
+		if d.Code == "MISSING_REFERENCE" {
+			t.Fatalf("unexpected false MISSING_REFERENCE diagnostic: %+v", d)
+		}
+	}
+
+	// validConfigurationPath rejects suppressed child nodes.
+	badPath := configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{
+		ConfigID: saved.ID,
+		Path:     []resources.Ref{{Kind: "source", ID: "src-1"}, {Kind: "node", ID: "n-sup"}},
+	})
+	if badPath.OK || badPath.Error.Code != "OBJECT_OUT_OF_SCOPE" {
+		t.Fatalf("expected OBJECT_OUT_OF_SCOPE for suppressed child node, got %+v", badPath)
+	}
+
+	// GetConfigurationTree scopes Sources and Members when Path is provided.
+	scopedSource := requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{
+		ConfigID: saved.ID,
+		Path:     []resources.Ref{{Kind: "source", ID: "src-1"}},
+	}))
+	if len(scopedSource.Sources) != 1 || scopedSource.Sources[0].ID != "src-1" || len(scopedSource.Members) != 0 {
+		t.Fatalf("source path scoping failed: %+v", scopedSource)
+	}
+	scopedNode := requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{
+		ConfigID: saved.ID,
+		Path:     []resources.Ref{{Kind: "source", ID: "src-1"}, {Kind: "node", ID: "n-1"}},
+	}))
+	if len(scopedNode.Sources) != 1 || len(scopedNode.Sources[0].Nodes) != 1 || scopedNode.Sources[0].Nodes[0].ID != "n-1" {
+		t.Fatalf("node path scoping failed: %+v", scopedNode)
+	}
+	scopedGroup := requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{
+		ConfigID: saved.ID,
+		Path:     []resources.Ref{{Kind: "group", ID: "grp-1"}},
+	}))
+	if len(scopedGroup.Members) != 2 || len(scopedGroup.Sources) != 1 || len(scopedGroup.Sources[0].Nodes) != 1 || scopedGroup.Sources[0].Nodes[0].ID != "n-1" {
+		t.Fatalf("group path scoping failed: %+v", scopedGroup)
+	}
+	if scopedGroup.SuppressedLabels["node/n-sup"] != "Suppressed Node" {
+		t.Fatalf("expected suppressed label for node/n-sup, got %+v", scopedGroup.SuppressedLabels)
+	}
+
+	// GetDeleteImpact reports inactive local policy bindings.
+	rsImpact := requireGenerationResult(t, configs.GetDeleteImpact(ctx, ConfigurationDeleteImpactRequest{
+		ConfigID: saved.ID,
+		Resource: resources.Ref{Kind: "rule_set", ID: "rs-1"},
+	}))
+	if !slices.Contains(rsImpact.Dependents, resources.Ref{Kind: "routing_rule", ID: "local-r"}) ||
+		!slices.Contains(rsImpact.Dependents, resources.Ref{Kind: "dns_resolver", ID: "local-dns"}) {
+		t.Fatalf("inactive local policy bindings omitted from delete impact: %+v", rsImpact.Dependents)
+	}
+
+	// ConfirmImpact and Delete preserve the confirmation token when CONFIGURATION_UPDATING.
+	configs.refreshingConfigs = map[string]*configurationRefresh{saved.ID: {}}
+	previewUpdate := requireGenerationResult(t, configs.PreviewImpact(ctx, ConfigDraft{
+		Definition:       resources.Configuration{ID: saved.ID, Name: "Snapshot Config", Scope: saved.Scope, Groups: saved.Groups, RuleSets: saved.RuleSets, Routing: saved.Routing, DNS: saved.DNS},
+		ExpectedRevision: saved.Revision,
+	}))
+	updatingSave := configs.ConfirmImpact(ctx, GroupConfirmation{Token: previewUpdate.Token})
+	if updatingSave.OK || updatingSave.Error.Code != "CONFIGURATION_UPDATING" {
+		t.Fatalf("expected CONFIGURATION_UPDATING on ConfirmImpact, got %+v", updatingSave)
+	}
+	delete(configs.refreshingConfigs, saved.ID)
+	confirmedSave := configs.ConfirmImpact(ctx, GroupConfirmation{Token: previewUpdate.Token})
+	if !confirmedSave.OK || len(confirmedSave.Data.Targets) != 0 {
+		t.Fatalf("ConfirmImpact token was invalidated by CONFIGURATION_UPDATING: %+v", confirmedSave)
+	}
+
+	configs.refreshingConfigs[saved.ID] = &configurationRefresh{}
+	previewDel := requireGenerationResult(t, configs.PreviewDelete(ctx, RuleImpactRequest{
+		ID: saved.ID, ExpectedRevision: confirmedSave.Data.Revision,
+	}))
+	updatingDel := configs.Delete(ctx, GroupConfirmation{Token: previewDel.Token})
+	if updatingDel.OK || updatingDel.Error.Code != "CONFIGURATION_UPDATING" {
+		t.Fatalf("expected CONFIGURATION_UPDATING on Delete, got %+v", updatingDel)
+	}
+	delete(configs.refreshingConfigs, saved.ID)
+	confirmedDel := configs.Delete(ctx, GroupConfirmation{Token: previewDel.Token})
+	if !confirmedDel.OK {
+		t.Fatalf("Delete token was invalidated by CONFIGURATION_UPDATING: %+v", confirmedDel)
+	}
+}
+
+func TestConfigurationMessageKeysAndCancelledRefresh(t *testing.T) {
+	cases := map[string]string{
+		"MANAGEMENT_CHANGE_REQUIRED":    "err.configurations.takeOverRequired",
+		"REFRESH_FAILED":                "err.configurations.refreshFailed",
+		"UPSTREAM_OBJECT_NOT_FOUND":     "err.configurations.upstreamObjectNotFound",
+		"SOURCE_REQUEST_CANCELLED":      "err.sourcerefresh.sourceRequestCancelled",
+		"CONFIRMATION_REQUIRED":         "err.configurations.confirmationRequired",
+		"INVALID_CLASSIFICATION":        "err.configurations.invalidClassification",
+		"INVALID_DNS_RESOLVER":          "err.configurations.invalidDns",
+		"INVALID_DNS_BOOTSTRAP":         "err.configurations.invalidDns",
+		"DNS_BOOTSTRAP_CYCLE":           "err.configurations.invalidDns",
+		"DEFAULT_DNS_RESOLVER_REQUIRED": "err.configurations.invalidDns",
+		"DNS_RULE_INAPPLICABLE":         "err.configurations.invalidDns",
+		"INVALID_BINDING":               "err.configurations.code3",
+		"INVALID_REFERENCE":             "err.configurations.code3",
+		"CYCLE_DETECTED":                "err.configurations.code3",
+	}
+	for code, wantKey := range cases {
+		res := invalidConfigurationChange(code)
+		if res.Error == nil || res.Error.MessageKey != wantKey {
+			t.Fatalf("code %s: got messageKey %v, want %s", code, res.Error, wantKey)
+		}
+	}
+
+	// finishConfigurationRefresh uses err.sourcerefresh.sourceRequestCancelled when cancelled.
+	ctx := t.Context()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	configs := NewConfigService(host)
+	cancelledCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	work := &configurationRefresh{ctx: cancelledCtx, cancel: cancel, epoch: host.generation}
+	configs.refreshingConfigs = map[string]*configurationRefresh{"cfg-1": work}
+	cancelledRes := configs.finishConfigurationRefresh(ctx, &resources.Configuration{ID: "cfg-1"}, resources.Configuration{ID: "cfg-1"}, work)
+	if cancelledRes.OK || cancelledRes.Error.Code != "SOURCE_REQUEST_CANCELLED" || cancelledRes.Error.MessageKey != "err.sourcerefresh.sourceRequestCancelled" {
+		t.Fatalf("unexpected cancelled result: %+v", cancelledRes)
+	}
+	delete(configs.refreshingConfigs, "cfg-1")
+}
+
+func TestLocalYamlEmptyProviderImportAndRestore(t *testing.T) {
+	ctx := t.Context()
+	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	host := NewWorkspaceService(w)
+	configs := NewConfigService(host)
+
+	// Local YAML import with an empty HTTP provider + restore-management on HTTP provider.
+	providerBody := "proxies: []\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, providerBody)
+	}))
+	defer server.Close()
+
+	yamlPath := filepath.Join(t.TempDir(), "local.yaml")
+	yamlDoc := fmt.Sprintf("proxy-providers:\n  airport:\n    type: http\n    url: %s/sub\nproxy-groups:\n  - name: Auto\n    type: select\n    use: [airport]\nrules:\n  - MATCH,Auto\n", server.URL)
+	if err := os.WriteFile(yamlPath, []byte(yamlDoc), 0600); err != nil {
+		t.Fatal(err)
+	}
+	handle, err := configs.importFiles.AddSelection(yamlPath, configurationImportPurpose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{
+		Name: "Local YAML Empty Provider", FileHandle: handle,
+	}))
+	cfg := imported.Configuration
+	sourceID := string(cfg.Snapshot.Sources[0].ID)
+
+	// Take over the HTTP provider on the locally-imported YAML config (Origin.URL == "").
+	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "take-over",
+		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
+	}))
+	tree := requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{ConfigID: cfg.ID}))
+	if !slices.Contains(tree.Restorable, resources.Ref{Kind: "source", ID: sourceID}) {
+		t.Fatalf("expected HTTP provider on local YAML to be restorable, got %+v", tree.Restorable)
+	}
+
+	// Provider now serves a node; restore-management must succeed via refreshRestoring with item.ID.
+	providerBody = "proxies:\n  - {name: Alpha, type: ss, server: 127.0.0.1, port: 8388, cipher: aes-128-gcm, password: pass}\n"
+	restored := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "restore-management",
+		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
+	}))
+	if !restored.Snapshot.Sources[0].Managed || len(restored.Snapshot.Sources[0].Nodes) != 1 {
+		t.Fatalf("HTTP provider restore failed on local YAML: %+v", restored.Snapshot.Sources[0])
+	}
+
+	// Suppressing the HTTP provider on local YAML keeps it in both tree.Suppressed and tree.Restorable.
+	suppressed := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: restored.Revision, Kind: "delete-resource",
+		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
+	}))
+	tree = requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{ConfigID: cfg.ID}))
+	if !slices.Contains(tree.Suppressed, resources.Ref{Kind: "source", ID: sourceID}) ||
+		!slices.Contains(tree.Restorable, resources.Ref{Kind: "source", ID: sourceID}) {
+		t.Fatalf("expected suppressed HTTP provider on local YAML to remain restorable: suppressed=%+v restorable=%+v", tree.Suppressed, tree.Restorable)
+	}
+	unSuppressed := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: suppressed.Revision, Kind: "restore-management",
+		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
+	}))
+	if unSuppressed.Snapshot.Sources[0].Suppressed || !unSuppressed.Snapshot.Sources[0].Managed {
+		t.Fatalf("suppressed HTTP provider restore failed on local YAML: %+v", unSuppressed.Snapshot.Sources[0])
 	}
 }

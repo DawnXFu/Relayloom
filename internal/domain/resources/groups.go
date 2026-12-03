@@ -13,12 +13,10 @@ type Ref struct {
 
 type Group struct {
 	ID       string `json:"id"`
-	Owner    string `json:"owner,omitempty"`
 	Name     string `json:"name"`
 	Mode     string `json:"mode"`
 	Members  []Ref  `json:"members"`
 	Selected *Ref   `json:"selected,omitempty"`
-	Revision string `json:"revision"`
 }
 
 type Identity struct {
@@ -27,8 +25,9 @@ type Identity struct {
 	Missing bool
 }
 
-type GroupGraph struct {
-	Groups      map[string]Group
+// WorkspaceCatalog holds live source, node, and connection-definition
+// identities for validating and expanding self-contained configurations.
+type WorkspaceCatalog struct {
 	Identities  map[string]Identity
 	SourceNodes map[string][]string
 }
@@ -38,60 +37,72 @@ type Issue struct {
 	Ref  Ref
 }
 
-func (g GroupGraph) Validate(candidate Group, previous *Group) *Issue {
-	if strings.TrimSpace(candidate.Name) == "" || len(candidate.Name) > 160 || strings.ContainsFunc(candidate.Name, unicode.IsControl) {
-		return &Issue{Code: "INVALID_INPUT"}
+func ValidateEmbeddedGroups(catalog WorkspaceCatalog, groups, previous []Group) *Issue {
+	prevByID := make(map[string]Group, len(previous))
+	for _, g := range previous {
+		prevByID[g.ID] = g
 	}
-	switch candidate.Mode {
-	case "fixed", "select", "urltest":
-	default:
-		return &Issue{Code: "INVALID_INPUT"}
-	}
-	if len(candidate.Members) > 1000 || (candidate.Selected != nil &&
-		(candidate.Mode != "fixed" || !slices.Contains(candidate.Members, *candidate.Selected))) ||
-		(candidate.Mode == "fixed" && len(candidate.Members) > 0 && candidate.Selected == nil) {
-		return &Issue{Code: "INVALID_INPUT"}
-	}
-	if candidate.Owner != "" {
-		owner, found := g.Identities[candidate.Owner]
-		if !found || owner.Missing || owner.Kind != "configuration" {
-			return &Issue{Code: "OWNERSHIP_VIOLATION"}
+	groupMap := make(map[string]Group, len(groups))
+	for _, g := range groups {
+		if g.ID == "" || groupMap[g.ID].ID != "" {
+			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
 		}
-	}
-	seen := make(map[Ref]bool)
-	for _, member := range candidate.Members {
-		if seen[member] {
-			return &Issue{Code: "INVALID_INPUT", Ref: member}
+		if strings.TrimSpace(g.Name) == "" || len(g.Name) > 160 || strings.ContainsFunc(g.Name, unicode.IsControl) {
+			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
 		}
-		seen[member] = true
-		if member.Kind == "builtin" {
-			if member.ID != "DIRECT" && member.ID != "REJECT" {
+		switch g.Mode {
+		case "fixed", "select", "urltest":
+		default:
+			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+		}
+		if len(g.Members) > 1000 ||
+			(g.Selected != nil && (g.Mode != "fixed" || !slices.Contains(g.Members, *g.Selected))) ||
+			(g.Mode == "fixed" && len(g.Members) > 0 && g.Selected == nil) {
+			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+		}
+		groupMap[g.ID] = g
+	}
+	for _, g := range groups {
+		prev, hasPrev := prevByID[g.ID]
+		seen := make(map[Ref]bool, len(g.Members))
+		for _, member := range g.Members {
+			if seen[member] {
+				return &Issue{Code: "INVALID_INPUT", Ref: member}
+			}
+			seen[member] = true
+			switch member.Kind {
+			case "builtin":
+				if member.ID != "DIRECT" && member.ID != "REJECT" {
+					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+				}
+			case "group":
+				if member.ID == g.ID {
+					return &Issue{Code: "CYCLE_DETECTED", Ref: member}
+				}
+				if _, ok := groupMap[member.ID]; !ok && (!hasPrev || !slices.Contains(prev.Members, member)) {
+					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+				}
+			case "node", "source":
+				kind := map[string]string{"node": "proxy_node", "source": "source"}[member.Kind]
+				identity, exists := catalog.Identities[member.ID]
+				if !exists || identity.Kind != kind {
+					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+				}
+				if identity.Missing && (!hasPrev || !slices.Contains(prev.Members, member)) {
+					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+				}
+			default:
 				return &Issue{Code: "INVALID_REFERENCE", Ref: member}
 			}
-			continue
 		}
-		identity, exists := g.Identities[member.ID]
-		if member.Kind == "group" && member.ID == candidate.ID {
-			return &Issue{Code: "CYCLE_DETECTED", Ref: member}
+		if hasGroupCycle(groupMap, g.ID) {
+			return &Issue{Code: "CYCLE_DETECTED", Ref: Ref{Kind: "group", ID: g.ID}}
 		}
-		kind := map[string]string{"node": "proxy_node", "source": "source", "group": "proxy_group"}[member.Kind]
-		if kind == "" || !exists || identity.Kind != kind {
-			return &Issue{Code: "INVALID_REFERENCE", Ref: member}
-		}
-		if member.Kind == "group" && identity.Owner != "" && identity.Owner != candidate.Owner {
-			return &Issue{Code: "OWNERSHIP_VIOLATION", Ref: member}
-		}
-		if identity.Missing && (previous == nil || !slices.Contains(previous.Members, member)) {
-			return &Issue{Code: "INVALID_REFERENCE", Ref: member}
-		}
-	}
-	if g.hasCycle(candidate.ID, candidate) {
-		return &Issue{Code: "CYCLE_DETECTED", Ref: Ref{Kind: "group", ID: candidate.ID}}
 	}
 	return nil
 }
 
-func (g GroupGraph) hasCycle(root string, candidate Group) bool {
+func hasGroupCycle(groupMap map[string]Group, root string) bool {
 	visited := make(map[string]uint8)
 	var visit func(string) bool
 	visit = func(id string) bool {
@@ -99,11 +110,7 @@ func (g GroupGraph) hasCycle(root string, candidate Group) bool {
 			return visited[id] == 1
 		}
 		visited[id] = 1
-		group := g.Groups[id]
-		if id == root {
-			group = candidate
-		}
-		for _, member := range group.Members {
+		for _, member := range groupMap[id].Members {
 			if member.Kind == "group" && visit(member.ID) {
 				return true
 			}
@@ -123,7 +130,19 @@ type Scope struct {
 	Limited bool `json:"-"`
 }
 
-func (g GroupGraph) Expand(members []Ref) Scope {
+func ExpandScope(catalog WorkspaceCatalog, config Configuration) Scope {
+	members := slices.Clone(config.Scope)
+	for _, group := range config.Groups {
+		members = append(members, Ref{Kind: "group", ID: group.ID})
+	}
+	return expandRefs(catalog, config.Groups, members)
+}
+
+func expandRefs(catalog WorkspaceCatalog, groups []Group, members []Ref) Scope {
+	groupMap := make(map[string]Group, len(groups))
+	for _, g := range groups {
+		groupMap[g.ID] = g
+	}
 	var result Scope
 	usable := make(map[Ref]bool)
 	var budget ExpansionBudget
@@ -139,36 +158,52 @@ func (g GroupGraph) Expand(members []Ref) Scope {
 			return available, true
 		}
 		usable[ref] = false
-		identity, exists := g.Identities[ref.ID]
-		if !exists || identity.Missing {
-			result.Missing = append(result.Missing, ref)
-			return false, true
-		}
 		switch ref.Kind {
 		case "node":
+			identity, exists := catalog.Identities[ref.ID]
+			if !exists || identity.Missing || identity.Kind != "proxy_node" {
+				result.Missing = append(result.Missing, ref)
+				return false, true
+			}
 			result.Nodes = append(result.Nodes, ref.ID)
 			available = true
 		case "source":
+			identity, exists := catalog.Identities[ref.ID]
+			if !exists || identity.Missing || identity.Kind != "source" {
+				result.Missing = append(result.Missing, ref)
+				return false, true
+			}
 			result.Sources = append(result.Sources, ref.ID)
-			for _, id := range g.SourceNodes[ref.ID] {
+			for _, id := range catalog.SourceNodes[ref.ID] {
 				found, withinBudget := visit(Ref{Kind: "node", ID: id})
 				if !withinBudget {
 					return false, false
 				}
 				available = available || found
 			}
+			if !available {
+				result.Empty = append(result.Empty, ref)
+			}
 		case "group":
+			group, exists := groupMap[ref.ID]
+			if !exists {
+				result.Missing = append(result.Missing, ref)
+				return false, true
+			}
 			result.Groups = append(result.Groups, ref.ID)
-			for _, member := range g.Groups[ref.ID].Members {
+			for _, member := range group.Members {
 				found, withinBudget := visit(member)
 				if !withinBudget {
 					return false, false
 				}
 				available = available || found
 			}
-		}
-		if !available && (ref.Kind == "source" || ref.Kind == "group") {
-			result.Empty = append(result.Empty, ref)
+			if !available {
+				result.Empty = append(result.Empty, ref)
+			}
+		default:
+			result.Missing = append(result.Missing, ref)
+			return false, true
 		}
 		usable[ref] = available
 		return available, true

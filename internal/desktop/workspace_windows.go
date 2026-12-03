@@ -17,6 +17,7 @@ import (
 
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
+	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
@@ -35,6 +36,7 @@ type WorkspaceSettings struct {
 	DetectionURL            string            `json:"detectionUrl"`
 	DetectionTargets        []DetectionTarget `json:"detectionTargets"`
 	ActiveDetectionTargetID string            `json:"activeDetectionTargetId"`
+	ActiveKernelAdapter     string            `json:"activeKernelAdapter"`
 	CloseBehavior           string            `json:"closeBehavior"`
 	// Language is the stored preference: "auto", "zh-CN" or "en-US".
 	Language string `json:"language"`
@@ -78,15 +80,20 @@ type pendingRestore struct {
 }
 
 type WorkspaceService struct {
-	workspace          *sqlite.Workspace
-	dataDir            string
-	activity           activityBuffer
-	mu                 sync.Mutex
-	pending            *pendingRestore
-	generation         uint64
-	rebindDelivery     func(port int, seq string)
-	autoDetection      func(context.Context, string, sourceIdentityDelta)
-	interruptDetection func(context.Context)
+	workspace           *sqlite.Workspace
+	dataDir             string
+	activity            activityBuffer
+	mu                  sync.Mutex
+	pending             *pendingRestore
+	generation          uint64
+	kernelHandles       FileHandles
+	kernelMu            sync.Mutex
+	kernelCancels       map[string]context.CancelFunc
+	kernelManager       *kernel.Manager
+	rebindDelivery      func(port int, seq string)
+	cancelConfigRefresh func()
+	autoDetection       func(context.Context, string, sourceIdentityDelta)
+	interruptDetection  func(context.Context)
 	// OnLanguageChanged refreshes native chrome (tray menu) after the language
 	// preference changes. It is a field, not a method, so it never becomes a
 	// binding the frontend cannot call.
@@ -435,6 +442,9 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 		return problemKey[WorkspaceStatus]("RESTORE_FAILED", "err.workspace.restoreFailed", nil)
 	}
 	s.generation++
+	if s.cancelConfigRefresh != nil {
+		s.cancelConfigRefresh()
+	}
 	if s.interruptDetection != nil {
 		s.interruptDetection(context.WithoutCancel(ctx))
 	}
@@ -452,6 +462,7 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 }
 
 func (s *WorkspaceService) ServiceShutdown() error {
+	s.cancelAllKernelInstalls()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clearRestore()

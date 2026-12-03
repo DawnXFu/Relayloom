@@ -42,8 +42,8 @@ export function packSetSample(set: RulePackSet): string {
   return (set.atoms ?? []).slice(0, 3).map(atomToRuleLine).join(t('common.listSeparator'));
 }
 
-export function packImportRequest(source: PackSource, selectedSetKeys: string[], duplicateMode?: DuplicateMode): RulePackCommitRequest {
-  return source.builtin ? { builtinPackId: source.pack.pack.id, duplicateMode } : { pack: source.pack, selectedSetKeys, duplicateMode };
+export function packImportRequest(configId: string, source: PackSource, selectedSetKeys: string[], duplicateMode?: DuplicateMode): RulePackCommitRequest {
+  return source.builtin ? { configId, builtinPackId: source.pack.pack.id, duplicateMode } : { configId, pack: source.pack, selectedSetKeys, duplicateMode };
 }
 
 export function packImportOutcome(result: RulePackCommitResult) {

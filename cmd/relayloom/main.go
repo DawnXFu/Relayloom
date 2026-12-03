@@ -16,6 +16,7 @@ import (
 
 	"relayloom/frontend"
 	"relayloom/internal/desktop"
+	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
@@ -130,8 +131,8 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 	application.RegisterEvent[desktop.ChangeEvent]("task.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("diagnostics.changed")
 	application.RegisterEvent[desktop.ChangeEvent]("activity.logged")
+	application.RegisterEvent[kernel.InstallProgress]("kernel.install.progress")
 	workspaceService := desktop.NewWorkspaceServiceWithDir(workspace, directory)
-	resourcesService := desktop.NewResourcesService(workspaceService)
 	configService := desktop.NewConfigService(workspaceService)
 	app := application.New(application.Options{
 		Name: "Relayloom",
@@ -144,10 +145,7 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 			application.NewService(workspaceService),
 			application.NewService(desktop.NewTasksService(workspaceService)),
 			application.NewService(desktop.NewSourceService(workspaceService)),
-			application.NewService(resourcesService),
-			application.NewService(desktop.NewPoliciesService(workspaceService)),
 			application.NewService(configService),
-			application.NewService(desktop.NewDiagnosticsService(workspaceService, configService)),
 		},
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{

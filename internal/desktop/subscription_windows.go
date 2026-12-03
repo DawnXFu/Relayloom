@@ -74,6 +74,15 @@ func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabl
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	workspace := s.workspace.workspace
+	if len(s.refreshingConfigs) != 0 {
+		owner, err := workspace.TargetOwner(ctx, id)
+		if err != nil {
+			return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable3", nil)
+		}
+		if s.refreshingConfigs[owner] != nil {
+			return configurationConflict[bool]("CONFIGURATION_UPDATING", "")
+		}
+	}
 	entry, err := workspace.Subscription(ctx, id)
 	if err != nil {
 		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable3", nil)

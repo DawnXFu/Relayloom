@@ -10,6 +10,31 @@ import (
 	"relayloom/internal/domain/resources"
 )
 
+type sealedConfiguration struct {
+	resources.Configuration
+	Private *resources.ConfigurationSnapshot `json:"private,omitempty"`
+}
+
+func (w *Workspace) TargetOwner(ctx context.Context, id string) (string, error) {
+	var owner string
+	err := w.db.QueryRowContext(ctx, `SELECT owner_id FROM object_identity WHERE id=? AND kind='target' AND tombstone=0`, id).Scan(&owner)
+	return owner, err
+}
+
+func (w *Workspace) openConfiguration(id string, sealed []byte) (resources.Configuration, error) {
+	plain, err := w.OpenPayload(PayloadIdentity{ObjectID: id, Kind: "configuration", Version: 1}, sealed)
+	if err != nil {
+		return resources.Configuration{}, err
+	}
+	defer clear(plain)
+	var stored sealedConfiguration
+	if err := json.Unmarshal(plain, &stored); err != nil {
+		return resources.Configuration{}, err
+	}
+	stored.Configuration.Snapshot = stored.Private
+	return stored.Configuration, nil
+}
+
 // TargetFormat resolves only the owning configuration and rejects tombstones.
 func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, error) {
 	var id string
@@ -19,13 +44,8 @@ func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, 
 	if err != nil {
 		return "", err
 	}
-	plain, err := w.OpenPayload(PayloadIdentity{ObjectID: id, Kind: "configuration", Version: 1}, payload)
+	cfg, err := w.openConfiguration(id, payload)
 	if err != nil {
-		return "", err
-	}
-	defer clear(plain)
-	var cfg resources.Configuration
-	if err := json.Unmarshal(plain, &cfg); err != nil {
 		return "", err
 	}
 	for _, target := range cfg.Targets {
@@ -53,13 +73,7 @@ func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configurati
 		if err := rows.Scan(&id, &sealed); err != nil {
 			return nil, err
 		}
-		plain, err := w.OpenPayload(PayloadIdentity{ObjectID: id, Kind: "configuration", Version: 1}, sealed)
-		if err != nil {
-			return nil, err
-		}
-		var config resources.Configuration
-		err = json.Unmarshal(plain, &config)
-		clear(plain)
+		config, err := w.openConfiguration(id, sealed)
 		if err != nil {
 			return nil, err
 		}
@@ -68,7 +82,7 @@ func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configurati
 	return items, rows.Err()
 }
 
-func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration, groups []resources.Group) (resources.Configuration, error) {
+func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error) {
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
@@ -89,19 +103,20 @@ func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Conf
 			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'configuration')`, config.ID); err != nil {
 				return err
 			}
-		}
-		for _, group := range groups {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id) VALUES (?,'proxy_group',?)`, group.ID, config.ID); err != nil {
+		} else {
+			var payload []byte
+			if err := tx.QueryRowContext(ctx, `SELECT payload FROM configuration WHERE id=?`, config.ID).Scan(&payload); err != nil {
 				return err
 			}
-		}
-		for _, group := range groups {
-			group.Revision = config.Revision
-			if err := w.writeGroup(ctx, tx, group); err != nil {
+			stored, err := w.openConfiguration(config.ID, payload)
+			if err != nil {
 				return err
 			}
+			if stored.Revision != previous.Revision {
+				return ErrRevisionConflict
+			}
 		}
-		sealed, err := w.sealRoutingValue(config.ID, "configuration", config)
+		sealed, err := w.sealRoutingValue(config.ID, "configuration", sealedConfiguration{Configuration: config, Private: config.Snapshot})
 		if err != nil {
 			return err
 		}
@@ -139,14 +154,29 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 	if _, err := tx.ExecContext(ctx, `DELETE FROM configuration_reference WHERE config_id=?`, config.ID); err != nil {
 		return err
 	}
-	refs := []string{config.RoutingPolicyID, config.DNSPolicyID}
-	for _, ref := range config.Scope {
-		refs = append(refs, ref.ID)
+	if config.Snapshot != nil {
+		return nil
 	}
-	for _, binding := range append(append([]resources.Binding(nil), config.RoutingBindings...), config.DNSBindings...) {
-		refs = append(refs, binding.RequirementID)
-		if binding.Outbound.Kind != "builtin" {
-			refs = append(refs, binding.Outbound.ID)
+	var refs []string
+	addRef := func(ref resources.Ref) {
+		if ref.Kind == "source" || ref.Kind == "node" {
+			refs = append(refs, ref.ID)
+		}
+	}
+	for _, ref := range config.Scope {
+		addRef(ref)
+	}
+	for _, group := range config.Groups {
+		for _, member := range group.Members {
+			addRef(member)
+		}
+	}
+	for _, rule := range config.Routing.Rules {
+		addRef(rule.Outbound)
+	}
+	if config.DNS.Enabled {
+		for _, resolver := range config.DNS.Resolvers {
+			addRef(resolver.Outbound)
 		}
 	}
 	for _, preference := range config.ConnectionPreferences {
@@ -161,6 +191,15 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	return nil
+}
+
+func (w *Workspace) sealRoutingValue(id, kind string, value any) ([]byte, error) {
+	plain, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	return w.SealPayload(PayloadIdentity{ObjectID: id, Kind: kind, Version: 1}, plain)
 }
 
 func (w *Workspace) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {

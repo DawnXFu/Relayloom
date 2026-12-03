@@ -57,6 +57,32 @@ type Diagnostic struct {
 	Time      string `json:"time"`
 }
 
+type DiagnosticQuery struct {
+	SubjectID string `json:"subjectId,omitempty"`
+	TargetID  string `json:"targetId,omitempty"`
+	Severity  string `json:"severity,omitempty"`
+}
+
+type GroupRequest struct {
+	ID string `json:"id"`
+}
+
+type GroupEdit struct {
+	ID               string `json:"id"`
+	Owner            string `json:"owner,omitempty"`
+	Name             string `json:"name,omitempty"`
+	ExpectedRevision string `json:"expectedRevision"`
+}
+
+type GroupConfirmation struct {
+	Token string `json:"token"`
+}
+
+type RuleImpactRequest struct {
+	ID               string `json:"id"`
+	ExpectedRevision string `json:"expectedRevision"`
+}
+
 func success[T any](data T) Result[T] {
 	return Result[T]{OK: true, Data: &data}
 }

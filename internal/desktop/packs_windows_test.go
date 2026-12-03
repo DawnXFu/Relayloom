@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"slices"
@@ -12,14 +13,37 @@ import (
 	"relayloom/locales"
 )
 
-func newPackService(t *testing.T) *ResourcesService {
+func newPackService(t *testing.T) (*ConfigService, string) {
 	t.Helper()
 	workspace, err := sqlite.OpenWorkspace(t.Context(), filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { workspace.Close() })
-	return NewResourcesService(NewWorkspaceService(workspace))
+	service := NewConfigService(NewWorkspaceService(workspace))
+	cfg := requireGenerationResult(t, service.Create(t.Context(), ConfigDraft{
+		Definition: resources.Configuration{
+			Name: "Pack Target",
+			Routing: resources.EmbeddedRouting{
+				Rules: []resources.RoutingRule{
+					{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true},
+				},
+			},
+		},
+	}))
+	return service, cfg.ID
+}
+
+func configRuleSets(t *testing.T, ctx context.Context, service *ConfigService, configID string) []resources.RuleSet {
+	t.Helper()
+	items := requireGenerationResult(t, service.List(ctx))
+	for _, item := range *items {
+		if item.ID == configID {
+			return item.RuleSets
+		}
+	}
+	t.Fatalf("configuration %s not found", configID)
+	return nil
 }
 
 func externalPack() resources.RulePack {
@@ -32,7 +56,7 @@ func externalPack() resources.RulePack {
 }
 
 func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
-	service := newPackService(t)
+	service, configID := newPackService(t)
 	ctx := t.Context()
 	pack := externalPack()
 	plain, err := json.Marshal(pack)
@@ -40,14 +64,14 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := requireGenerationResult(t, service.PreviewImportPackJSON(string(plain)))
-	request := RulePackCommitRequest{Pack: preview.Pack, SelectedSetKeys: []string{"domain"}}
+	request := RulePackCommitRequest{ConfigID: configID, Pack: preview.Pack, SelectedSetKeys: []string{"domain"}}
 	original := requireGenerationResult(t, service.CommitImportPack(ctx, request))
 	if len(original.SetIDs) != 1 {
 		t.Fatalf("selected import: %+v", original)
 	}
 	request.SelectedSetKeys = []string{"domain", "geo"}
 	conflicts := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(conflicts.SetIDs) != 0 || !slices.Equal(conflicts.DuplicateNames, []string{"Example domains"}) || len(*requireGenerationResult(t, service.ListRules(ctx))) != 1 {
+	if len(conflicts.SetIDs) != 0 || !slices.Equal(conflicts.DuplicateNames, []string{"Example domains"}) || len(configRuleSets(t, ctx, service, configID)) != 1 {
 		t.Fatalf("duplicate probe changed the workspace or returned the wrong conflicts: %+v", conflicts)
 	}
 	request.DuplicateMode = "skip"
@@ -65,7 +89,7 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 		t.Fatalf("copy did not create independent IDs: %+v", copied)
 	}
 	ids := append(slices.Clone(original.SetIDs), added.SetIDs...)
-	result := requireGenerationResult(t, service.ExportRulePack(ctx, RulePackExportRequest{RuleSetIDs: ids}))
+	result := requireGenerationResult(t, service.ExportRulePack(ctx, RulePackExportRequest{ConfigID: configID, RuleSetIDs: ids}))
 	for _, id := range ids {
 		if strings.Contains(result.JSON, id) {
 			t.Fatal("export leaked a workspace ID")
@@ -78,18 +102,18 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 }
 
 func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
-	service := newPackService(t)
+	service, configID := newPackService(t)
 	ctx := t.Context()
 	oldLocale := locales.Active()
 	locales.SetActive(locales.English)
 	t.Cleanup(func() { locales.SetActive(oldLocale) })
-	if got := requireGenerationResult(t, service.ListRules(ctx)); len(*got) != 0 {
+	if got := configRuleSets(t, ctx, service, configID); len(got) != 0 {
 		t.Fatal("built-in rules were automatically installed")
 	}
-	if bad := service.CommitImportPack(ctx, RulePackCommitRequest{BuiltinPackID: "builtin-remote", SelectedSetKeys: []string{"lan"}}); bad.OK {
+	if bad := service.CommitImportPack(ctx, RulePackCommitRequest{ConfigID: configID, BuiltinPackID: "builtin-remote", SelectedSetKeys: []string{"lan"}}); bad.OK {
 		t.Fatal("partial built-in import accepted")
 	}
-	request := RulePackCommitRequest{BuiltinPackID: "builtin-remote"}
+	request := RulePackCommitRequest{ConfigID: configID, BuiltinPackID: "builtin-remote"}
 	first := requireGenerationResult(t, service.CommitImportPack(ctx, request))
 	if len(first.SetIDs) != 18 {
 		t.Fatalf("built-in import: %+v", first)
@@ -114,7 +138,7 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 }
 
 func TestPackPreviewRejectsUnknownFieldsAndOversizedJSON(t *testing.T) {
-	service := newPackService(t)
+	service, _ := newPackService(t)
 	raw, err := json.Marshal(externalPack())
 	if err != nil {
 		t.Fatal(err)

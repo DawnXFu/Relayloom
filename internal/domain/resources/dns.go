@@ -3,21 +3,15 @@ package resources
 import (
 	"net/netip"
 	"net/url"
-	"slices"
 )
 
 type DNSResolver struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Protocol      string `json:"protocol"`
-	Address       string `json:"address"`
-	BootstrapID   string `json:"bootstrapId,omitempty"`
-	RequirementID string `json:"requirementId"`
-}
-
-type DNSRequirement struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Protocol    string `json:"protocol"`
+	Address     string `json:"address"`
+	BootstrapID string `json:"bootstrapId,omitempty"`
+	Outbound    Ref    `json:"outbound"`
 }
 
 type DNSMatch struct {
@@ -25,65 +19,11 @@ type DNSMatch struct {
 	ResolverID string `json:"resolverId"`
 }
 
-type DNSPolicy struct {
-	ID                string           `json:"id"`
-	Name              string           `json:"name"`
-	Revision          string           `json:"revision"`
-	Resolvers         []DNSResolver    `json:"resolvers"`
-	Requirements      []DNSRequirement `json:"requirements"`
-	Matches           []DNSMatch       `json:"matches"`
-	DefaultResolverID string           `json:"defaultResolverId"`
-}
-
-func (g RuleGraph) ValidateDNS(policy DNSPolicy, previous *DNSPolicy) string {
-	if !validRuleName(policy.Name) || len(policy.Resolvers) > 100 || len(policy.Requirements) > 100 || len(policy.Matches) > 1000 {
-		return "INVALID_INPUT"
-	}
-	requirements := make(map[string]bool)
-	for _, item := range policy.Requirements {
-		if item.ID == "" || requirements[item.ID] || !validRuleName(item.Name) {
-			return "INVALID_DNS_REQUIREMENT"
-		}
-		requirements[item.ID] = true
-	}
-	resolvers := make(map[string]DNSResolver)
-	for _, item := range policy.Resolvers {
-		if item.ID == "" || resolvers[item.ID].ID != "" || !validRuleName(item.Name) || !requirements[item.RequirementID] {
-			return "INVALID_DNS_RESOLVER"
-		}
-		if _, code := ParseDNSResolverAddress(item); code != "" {
-			return code
-		}
-		resolvers[item.ID] = item
-	}
-	if resolvers[policy.DefaultResolverID].ID == "" {
-		return "DEFAULT_DNS_RESOLVER_REQUIRED"
-	}
-	for id := range resolvers {
-		seen := map[string]bool{id: true}
-		for next := resolvers[id].BootstrapID; next != ""; next = resolvers[next].BootstrapID {
-			if seen[next] {
-				return "DNS_BOOTSTRAP_CYCLE"
-			}
-			if resolvers[next].ID == "" {
-				return "INVALID_DNS_BOOTSTRAP"
-			}
-			seen[next] = true
-		}
-	}
-	for _, item := range policy.Matches {
-		if resolvers[item.ResolverID].ID == "" {
-			return "INVALID_DNS_RESOLVER"
-		}
-		var previousIDs []string
-		if previous != nil && slices.Contains(previous.Matches, item) {
-			previousIDs = []string{item.RuleSetID}
-		}
-		if code := g.ValidatePolicyRuleSets([]string{item.RuleSetID}, previousIDs, true); code != "" {
-			return code
-		}
-	}
-	return ""
+type EmbeddedDNS struct {
+	Enabled           bool          `json:"enabled"`
+	Resolvers         []DNSResolver `json:"resolvers"`
+	Matches           []DNSMatch    `json:"matches"`
+	DefaultResolverID string        `json:"defaultResolverId"`
 }
 
 func ParseDNSResolverAddress(item DNSResolver) (*url.URL, string) {

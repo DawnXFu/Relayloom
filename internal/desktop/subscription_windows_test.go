@@ -27,14 +27,13 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := NewWorkspaceService(workspace)
-	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPoliciesService(host)
+	configs, sources := NewConfigService(host), NewSourceService(host)
 	defer func() { configs.ServiceShutdown(); workspace.Close() }()
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Delivery", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
-	route := requireGenerationResult(t, policies.CreateRouting(ctx, RoutingDraft{Name: "Final", Classifications: []resources.Classification{{Name: "Final", Final: true}}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Delivery", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyID: route.ID, RoutingBindings: []resources.Binding{{RequirementID: route.Classifications[0].ID, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
+		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
 		Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)

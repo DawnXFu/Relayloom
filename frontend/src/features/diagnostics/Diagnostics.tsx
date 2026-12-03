@@ -1,15 +1,14 @@
 import { useState } from 'react';
 import { Button, Descriptions, List, Select, Space, Tag, Tooltip } from 'antd';
 import { useQuery } from '@tanstack/react-query';
-import { DiagnosticsService } from '../../bindings/relayloom/internal/desktop';
+import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Diagnostic } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { StatusPill } from '../../shared/CardList';
-import { useConfigurations, useMissingLabels, useResourceNames } from '../../shared/catalog';
+import { useResourceNames } from '../../shared/catalog';
 import { t, tk } from '../../shared/i18n';
-import { diagnosticLabel, formatDiagnosticLocation, missingReferenceLabel } from '../../shared/presentation';
-import { formats } from '../configurations/TargetDelivery';
-import { DataState, ScopeTags, useWorkbench } from '../../shared/workbench';
+import { diagnosticLabel, formatDiagnosticLocation } from '../../shared/presentation';
+import { DataState, useWorkbench } from '../../shared/workbench';
 
 const severityKeys: Record<string, 'diagPage.severity.error' | 'diagPage.severity.warning'> = {
   error: 'diagPage.severity.error',
@@ -17,7 +16,6 @@ const severityKeys: Record<string, 'diagPage.severity.error' | 'diagPage.severit
 };
 
 function severityLabel(value: string) {
-  // Anything that is not an error was shown as a reminder before the migration.
   return t(severityKeys[value] ?? 'diagPage.severity.warning');
 }
 
@@ -27,7 +25,7 @@ function diagField(code: string, field: 'reason' | 'impact' | 'action', fallback
 }
 
 export function useDiagnostics(subjectId?: string) {
-  return useQuery({ queryKey: ['diagnostics', subjectId], queryFn: async () => (await read(DiagnosticsService.List({ subjectId }))) ?? [] });
+  return useQuery({ queryKey: ['diagnostics', subjectId], queryFn: async () => (await read(ConfigService.ListDiagnostics({ subjectId }))) ?? [] });
 }
 
 export function Diagnostics({ subjectId }: { subjectId?: string }) {
@@ -56,15 +54,6 @@ function DiagnosticLocation({ item }: { item: Diagnostic }) {
 
 export function DiagnosticDetails({ item }: { item: Diagnostic }) {
   const names = useResourceNames();
-  const tombstones = useMissingLabels().data;
-  const configs = useConfigurations();
-  const impact = useQuery({ queryKey: ['diagnostics', 'impact', item.id], queryFn: () => read(DiagnosticsService.GetImpact({ id: item.id })) });
-  const targetNames = new Map<string, string>();
-  for (const config of configs.data ?? []) {
-    for (const target of config.targets ?? []) {
-      targetNames.set(target.id, `${config.name} · ${formats[target.format] ?? target.format}`);
-    }
-  }
   const action = item.action?.trim() ? item.action : t('diagPage.detail.actionFallback');
   return <div className="editor-grid">
     <Descriptions column={1} items={[
@@ -75,12 +64,6 @@ export function DiagnosticDetails({ item }: { item: Diagnostic }) {
       { key: 'field', label: t('diagPage.detail.location'), children: formatDiagnosticLocation(item.fieldPath, item.subject, names) },
       { key: 'time', label: t('diagPage.detail.observed'), children: item.time ? new Date(item.time).toLocaleString() : t('diagPage.detail.currentDefinition') },
     ]} />
-    <DataState loading={impact.isPending} error={impact.error}>
-      <strong>{t('diagPage.impact.configurations')}</strong>
-      <ScopeTags items={(impact.data?.configurationIds ?? []).map((id) => names.get(id) ?? missingReferenceLabel('configuration', tombstones?.get(id)))} />
-      <strong>{t('diagPage.impact.targets')}</strong>
-      <ScopeTags items={(impact.data?.targetIds ?? []).map((id) => targetNames.get(id) ?? missingReferenceLabel('target', tombstones?.get(id)))} />
-    </DataState>
   </div>;
 }
 

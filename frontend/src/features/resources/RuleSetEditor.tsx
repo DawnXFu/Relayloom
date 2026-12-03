@@ -1,20 +1,15 @@
 import { useState } from 'react';
 import { Alert, AutoComplete, Button, Checkbox, Input, Select } from 'antd';
-import { useQueryClient } from '@tanstack/react-query';
-import { ResourcesService } from '../../bindings/relayloom/internal/desktop';
-import type { RuleSetDraft } from '../../bindings/relayloom/internal/desktop/models';
 import type { RuleAtom, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
-import { read } from '../../shared/api';
 import { Pill } from '../../shared/CardList';
 import { atomToRuleLine, parseRuleSetJson, reorderItems, ruleAtomLabel, serializeRuleSetJson } from '../../shared/editorJson';
 import { geoCodeSuggestions, geoKindOptions, geoRuleLabel, geoURLIssue, validGeoCode } from '../../shared/geo';
 import { t } from '../../shared/i18nCore';
 import { SplitEditorModal, SortableCardList } from '../../shared/SplitEditor';
 import { draftChanged } from '../../shared/presentation';
-import { Field, useAction } from '../../shared/workbench';
+import { Field } from '../../shared/workbench';
 import { ruleSourceKindOptions } from './ruleLabels';
 
-/** Option lists are built per render so their labels follow the locale. */
 function mihomoFormats() {
   return [
     { value: 'mihomo_yaml', label: t('res.rule.format.mihomoYaml') },
@@ -55,7 +50,6 @@ type SetDraftState = {
   geoKind: string;
   geoCode: string;
   geoSingboxUrl: string;
-  handle: string;
 };
 
 const defaultRemote: RemoteDraft = { url: '', format: 'mihomo_yaml', matchKind: 'domain' };
@@ -70,13 +64,17 @@ function atomCount(count: number): string {
   return t(count === 1 ? 'res.rule.atomCount.one' : 'res.rule.atomCount.many', { count });
 }
 
-export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: () => void }) {
-  const client = useQueryClient();
-  const action = useAction();
+export function RuleSetEditor({ existing, onSave, close }: {
+  existing?: RuleSet;
+  onSave: (ruleSet: RuleSet) => void;
+  close: () => void;
+}) {
   const shared = existing?.remote;
   const variants = existing?.remoteVariants;
   const [initial] = useState<SetDraftState>(() => ({
-    name: existing?.name ?? '', sourceKind: existing?.sourceKind ?? 'manual', atoms: existing?.atoms ?? [],
+    name: existing?.name ?? '',
+    sourceKind: existing?.sourceKind ?? 'manual',
+    atoms: existing?.atoms ?? [],
     remote: shared ? { url: shared.url, format: shared.format, matchKind: shared.matchKind } : { ...defaultRemote },
     dual: Boolean(variants),
     sharedFallback: Boolean(shared && variants),
@@ -89,14 +87,13 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
     geoKind: existing?.geo?.kind ?? 'geosite',
     geoCode: existing?.geo?.code ?? '',
     geoSingboxUrl: existing?.geo?.singboxUrl ?? '',
-    handle: '',
   }));
   const [draft, setDraft] = useState<SetDraftState>(initial);
   const [kind, setKind] = useState('domain');
   const [valueText, setValueText] = useState('');
   const [highlight, setHighlight] = useState<number[]>([]);
-  const editingAtoms = draft.sourceKind === 'manual' || (draft.sourceKind === 'file' && !draft.handle);
-  const sourceOptions = ruleSourceKindOptions();
+  const editingAtoms = draft.sourceKind === 'manual' || draft.sourceKind === 'file';
+  const sourceOptions = ruleSourceKindOptions().filter((opt) => opt.value !== 'file' || existing?.sourceKind === 'file');
 
   function add(position: 'before' | 'after') {
     const values = valueText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -120,8 +117,6 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
   }
   function toggleDual(dual: boolean) {
     if (dual) {
-      // A shared address belongs to the branch that matches its format:
-      // singbox_* formats must not be pre-filled into the Mihomo branch.
       if (draft.remote.format.startsWith('singbox_')) {
         setDraft({ ...draft, dual, mihomo: { ...draft.mihomo, enabled: false }, singbox: { ...draft.remote, enabled: true } });
       } else if (draft.remote.url) {
@@ -130,10 +125,8 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
         setDraft({ ...draft, dual, mihomo: { ...draft.mihomo, enabled: true } });
       }
     } else {
-      const shared = draft.mihomo.enabled
-        ? draft.mihomo
-        : draft.singbox.enabled ? draft.singbox : draft.remote;
-      setDraft({ ...draft, dual, sharedFallback: false, remote: { url: shared.url, format: shared.format, matchKind: shared.matchKind } });
+      const first = draft.mihomo.enabled ? draft.mihomo : draft.singbox.enabled ? draft.singbox : draft.remote;
+      setDraft({ ...draft, dual, sharedFallback: false, remote: { url: first.url, format: first.format, matchKind: first.matchKind } });
     }
   }
   const nameField = <Field label={t('res.field.name')}><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>;
@@ -158,6 +151,9 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
       const current = override
         ? { ...draft, name: override.name || draft.name, atoms: override.atoms }
         : draft;
+      if (!current.name.trim()) {
+        throw new Error(t('res.rule.error.nameRequired'));
+      }
       if (current.sourceKind === 'remote' && current.dual && !current.sharedFallback && !current.mihomo.enabled && !current.singbox.enabled) {
         throw new Error(t('res.rule.error.noTarget'));
       }
@@ -176,26 +172,27 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
       if (current.sourceKind === 'geo' && geoURLIssue(current.geoSingboxUrl)) {
         throw new Error(geoURLIssue(current.geoSingboxUrl));
       }
-      const setDraftPayload: RuleSetDraft = { id: existing?.id, expectedRevision: existing?.revision, name: current.name, sourceKind: current.sourceKind };
+      const next: RuleSet = {
+        id: existing?.id || `rs-${crypto.randomUUID()}`,
+        name: current.name.trim(),
+        sourceKind: current.sourceKind,
+      };
       if (current.sourceKind === 'remote') {
         if (current.dual) {
-          const variants: NonNullable<RuleSetDraft['remoteVariants']> = {};
-          if (current.mihomo.enabled) variants.mihomo = { url: current.mihomo.url, format: current.mihomo.format, matchKind: current.mihomo.matchKind };
-          if (current.singbox.enabled) variants.singbox = { url: current.singbox.url, format: current.singbox.format, matchKind: current.singbox.matchKind };
-          if (variants.mihomo || variants.singbox) setDraftPayload.remoteVariants = variants;
-          if (current.sharedFallback) setDraftPayload.remote = current.remote;
+          const variantsObj: NonNullable<RuleSet['remoteVariants']> = {};
+          if (current.mihomo.enabled) variantsObj.mihomo = { url: current.mihomo.url.trim(), format: current.mihomo.format, matchKind: current.mihomo.matchKind };
+          if (current.singbox.enabled) variantsObj.singbox = { url: current.singbox.url.trim(), format: current.singbox.format, matchKind: current.singbox.matchKind };
+          if (variantsObj.mihomo || variantsObj.singbox) next.remoteVariants = variantsObj;
+          if (current.sharedFallback) next.remote = { url: current.remote.url.trim(), format: current.remote.format, matchKind: current.remote.matchKind };
         } else {
-          setDraftPayload.remote = { url: current.remote.url, format: current.remote.format, matchKind: current.remote.matchKind };
+          next.remote = { url: current.remote.url.trim(), format: current.remote.format, matchKind: current.remote.matchKind };
         }
       } else if (current.sourceKind === 'geo') {
-        setDraftPayload.geo = { kind: current.geoKind, code: current.geoCode, singboxUrl: current.geoSingboxUrl || undefined };
-      } else if (current.sourceKind === 'file' && current.handle) {
-        setDraftPayload.inputHandle = current.handle;
+        next.geo = { kind: current.geoKind, code: current.geoCode.trim(), singboxUrl: current.geoSingboxUrl.trim() || undefined };
       } else {
-        setDraftPayload.atoms = current.atoms;
+        next.atoms = current.atoms;
       }
-      await read(ResourcesService.SaveRuleSet(setDraftPayload));
-      await client.invalidateQueries();
+      onSave(next);
     }}
     left={draft.sourceKind === 'remote'
       ? <div className="rule-form">
@@ -229,29 +226,14 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
           <Field label={t('res.rule.geoSingboxUrl')}><Input value={draft.geoSingboxUrl} placeholder={t('res.rule.geoSingboxPlaceholder')}
             onChange={(e) => setDraft({ ...draft, geoSingboxUrl: e.target.value })} /></Field>
         </div>
-        : draft.sourceKind === 'file' && draft.handle
-          ? <div className="rule-form">
-            {action.notice}
-            <p>{t('res.rule.fileSelected')}</p>
-            <Button onClick={() => action.run(async () => {
-              const chosen = await read(ResourcesService.PickRuleFile()); if (chosen.handle) setDraft({ ...draft, handle: chosen.handle });
-            })}>{t('res.rule.repickFile')}</Button>
-          </div>
-          : <div className="rule-form">
-            <p className="muted">{t('res.rule.atomsHint')}</p>
-            <Field label={t('res.rule.atomKind')}><Select value={kind} options={visualKinds} onChange={setKind} /></Field>
-            <Field label={t('res.rule.atomValue')}><Input.TextArea rows={3} value={valueText} placeholder={t('res.rule.atomPlaceholder')}
-              onChange={(e) => setValueText(e.target.value)} /></Field>
-            <Button type="primary" className="full-btn" onClick={() => add('before')}>{t('res.rule.addBefore')}</Button>
-            <Button type="primary" className="full-btn" onClick={() => add('after')}>{t('res.rule.addAfter')}</Button>
-            {draft.sourceKind === 'file' && <div>
-              {action.notice}
-              <Button loading={action.busy} onClick={() => action.run(async () => {
-                const chosen = await read(ResourcesService.PickRuleFile()); if (chosen.handle) setDraft({ ...draft, handle: chosen.handle });
-              })}>{t('res.rule.pickFile')}</Button>
-              {draft.atoms.length > 0 && <p className="muted">{t(draft.atoms.length === 1 ? 'res.rule.savedAtoms.one' : 'res.rule.savedAtoms.many', { count: draft.atoms.length })}</p>}
-            </div>}
-          </div>}
+        : <div className="rule-form">
+          <p className="muted">{t('res.rule.atomsHint')}</p>
+          <Field label={t('res.rule.atomKind')}><Select value={kind} options={visualKinds} onChange={setKind} /></Field>
+          <Field label={t('res.rule.atomValue')}><Input.TextArea rows={3} value={valueText} placeholder={t('res.rule.atomPlaceholder')}
+            onChange={(e) => setValueText(e.target.value)} /></Field>
+          <Button type="primary" className="full-btn" onClick={() => add('before')}>{t('res.rule.addBefore')}</Button>
+          <Button type="primary" className="full-btn" onClick={() => add('after')}>{t('res.rule.addAfter')}</Button>
+        </div>}
     right={<>
       <div className="section-toolbar"><strong>{draft.sourceKind === 'remote' ? t('res.rule.remoteTitle') : draft.sourceKind === 'geo' ? t('res.rule.geoTitle') : t('res.rule.listTitle')}</strong>
         <span className="muted">{draft.sourceKind === 'remote' ? [draft.dual ? draft.mihomo.enabled && 'Mihomo' : t('res.rule.shared'), draft.dual && draft.singbox.enabled && 'sing-box'].filter(Boolean).join(' / ') : draft.sourceKind === 'geo' ? geoRuleLabel(draft.geoKind, draft.geoCode) : atomCount(draft.atoms.length)}</span></div>
@@ -268,9 +250,7 @@ export function RuleSetEditor({ existing, close }: { existing?: RuleSet; close: 
         : <div className="form-card">
           <p>{draft.sourceKind === 'remote'
             ? t('res.rule.dualRightHint')
-            : draft.sourceKind === 'geo'
-              ? t('res.rule.geoRightHint')
-              : t('res.rule.fileRightHint')}</p>
+            : t('res.rule.geoRightHint')}</p>
           {draft.sourceKind === 'remote' ? <pre className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
             {[draft.dual ? (draft.mihomo.enabled ? `Mihomo · ${draft.mihomo.format}\n${draft.mihomo.url}` : '') : t('res.rule.sharedFormat', { format: draft.remote.format }) + `\n${draft.remote.url}`,
               draft.dual && draft.singbox.enabled ? `sing-box · ${draft.singbox.format}\n${draft.singbox.url}` : ''].filter(Boolean).join('\n\n') || t('res.rule.noUrl')}

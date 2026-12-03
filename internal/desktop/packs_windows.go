@@ -23,6 +23,8 @@ type RulePackPreview struct {
 }
 
 type RulePackCommitRequest struct {
+	ConfigID        string              `json:"configId"`
+	ExpectedRevision string              `json:"expectedRevision,omitempty"`
 	BuiltinPackID   string              `json:"builtinPackId,omitempty"`
 	Pack            *resources.RulePack `json:"pack,omitempty"`
 	SelectedSetKeys []string            `json:"selectedSetKeys,omitempty"`
@@ -35,6 +37,7 @@ type RulePackCommitResult struct {
 }
 
 type RulePackExportRequest struct {
+	ConfigID   string                 `json:"configId"`
 	RuleSetIDs []string               `json:"ruleSetIds"`
 	PackMeta   resources.RulePackMeta `json:"packMeta"`
 }
@@ -58,11 +61,11 @@ func localizedBuiltinPacks() []resources.RulePack {
 	return packs
 }
 
-func (s *ResourcesService) ListBuiltinPacks() Result[[]resources.RulePack] {
+func (s *ConfigService) ListBuiltinPacks() Result[[]resources.RulePack] {
 	return success(localizedBuiltinPacks())
 }
 
-func (s *ResourcesService) PreviewImportPackJSON(jsonText string) Result[RulePackPreview] {
+func (s *ConfigService) PreviewImportPackJSON(jsonText string) Result[RulePackPreview] {
 	if len(jsonText) > resources.MaxRulePackBytes {
 		return problemKey[RulePackPreview]("INVALID_INPUT", "err.packs.invalidInput", nil)
 	}
@@ -84,7 +87,7 @@ func (s *ResourcesService) PreviewImportPackJSON(jsonText string) Result[RulePac
 	return success(RulePackPreview{Pack: &pack})
 }
 
-func (s *ResourcesService) PreviewImportPackFromFile() Result[RulePackPreview] {
+func (s *ConfigService) PreviewImportPackFromFile() Result[RulePackPreview] {
 	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 		AddFilter(locales.T("dialog.importPack", nil), "*.rlpack.json;*.json").PromptForSingleSelection()
 	if err != nil {
@@ -107,8 +110,8 @@ func (s *ResourcesService) PreviewImportPackFromFile() Result[RulePackPreview] {
 	return s.PreviewImportPackJSON(string(data))
 }
 
-func (s *ResourcesService) CommitImportPack(ctx context.Context, request RulePackCommitRequest) Result[RulePackCommitResult] {
-	if request.DuplicateMode != "" && request.DuplicateMode != "skip" && request.DuplicateMode != "copy" {
+func (s *ConfigService) CommitImportPack(ctx context.Context, request RulePackCommitRequest) Result[RulePackCommitResult] {
+	if !validUUID(request.ConfigID) || (request.DuplicateMode != "" && request.DuplicateMode != "skip" && request.DuplicateMode != "copy") {
 		return problemKey[RulePackCommitResult]("INVALID_INPUT", "err.packs.invalidSelection", nil)
 	}
 	items, code := selectedPackSets(request)
@@ -117,17 +120,21 @@ func (s *ResourcesService) CommitImportPack(ctx context.Context, request RulePac
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	graph, err := s.workspace.workspace.RuleGraph(ctx)
-	if err != nil {
-		return problemKey[RulePackCommitResult]("RESOURCE_READ_FAILED", "err.packs.resourceReadFailed", nil)
+	config, err := s.configuration(ctx, request.ConfigID)
+	if err != nil || config == nil {
+		return problemKey[RulePackCommitResult]("NOT_FOUND", "err.configurations.notFound", nil)
 	}
-	names := make(map[string]bool, len(graph.Sets))
-	for _, set := range graph.Sets {
+	if s.refreshingConfigs[config.ID] != nil {
+		return configurationConflict[RulePackCommitResult]("CONFIGURATION_UPDATING", config.Revision)
+	}
+	if request.ExpectedRevision != "" && config.Revision != request.ExpectedRevision {
+		return configurationConflict[RulePackCommitResult]("REVISION_CONFLICT", config.Revision)
+	}
+	names := make(map[string]bool, len(config.RuleSets))
+	for _, set := range config.RuleSets {
 		names[set.Name] = true
 	}
 
-	// A call without a mode either imports immediately or returns the exact
-	// localized conflicts without changing the workspace.
 	result := RulePackCommitResult{SetIDs: []string{}, DuplicateNames: []string{}}
 	if request.DuplicateMode == "" {
 		for _, item := range items {
@@ -154,11 +161,24 @@ func (s *ResourcesService) CommitImportPack(ctx context.Context, request RulePac
 		set.ID = id.String()
 		sets = append(sets, set)
 	}
-	if err := s.workspace.workspace.CreateRuleSets(ctx, sets); err != nil {
+	if len(sets) == 0 {
+		return success(result)
+	}
+	next := *config
+	next.RuleSets = append(slices.Clone(config.RuleSets), sets...)
+	catalog, err := s.configurationCatalog(ctx, next)
+	if err != nil {
+		return problemKey[RulePackCommitResult]("RESOURCE_READ_FAILED", "err.packs.resourceReadFailed", nil)
+	}
+	if code := resources.ValidateConfiguration(catalog, next, config); code != "" {
+		return problemKey[RulePackCommitResult](code, "err.packs.code", nil)
+	}
+	saved, err := s.workspace.workspace.SaveConfiguration(ctx, next, config)
+	if err != nil {
 		return problemKey[RulePackCommitResult]("RESOURCE_SAVE_FAILED", "err.packs.resourceSaveFailed", nil)
 	}
+	emitResourceDefinition("configuration", saved.ID, saved.Revision)
 	for _, set := range sets {
-		emitResourceDefinition("rule_set", set.ID, set.Revision)
 		result.SetIDs = append(result.SetIDs, set.ID)
 	}
 	return success(result)
@@ -203,15 +223,21 @@ func selectedPackSets(request RulePackCommitRequest) ([]resources.RulePackSet, s
 	return items, ""
 }
 
-func (s *ResourcesService) ExportRulePack(ctx context.Context, request RulePackExportRequest) Result[RulePackExport] {
-	s.workspace.mu.Lock()
-	graph, err := s.workspace.workspace.RuleGraph(ctx)
-	if err != nil {
-		s.workspace.mu.Unlock()
-		return problemKey[RulePackExport]("RESOURCE_READ_FAILED", "err.packs.resourceReadFailed2", nil)
+func (s *ConfigService) ExportRulePack(ctx context.Context, request RulePackExportRequest) Result[RulePackExport] {
+	if !validUUID(request.ConfigID) {
+		return problemKey[RulePackExport]("INVALID_INPUT", "err.packs.invalidExport", nil)
 	}
-	pack, code := buildRulePack(graph, request)
+	s.workspace.mu.Lock()
+	config, err := s.configuration(ctx, request.ConfigID)
 	s.workspace.mu.Unlock()
+	if err != nil || config == nil {
+		return problemKey[RulePackExport]("NOT_FOUND", "err.configurations.notFound", nil)
+	}
+	sets := make(map[string]resources.RuleSet, len(config.RuleSets))
+	for _, rs := range config.RuleSets {
+		sets[rs.ID] = rs
+	}
+	pack, code := buildRulePack(sets, request)
 	if code != "" {
 		return problemKey[RulePackExport](code, "err.packs.invalidExport", nil)
 	}
@@ -243,7 +269,7 @@ func (s *ResourcesService) ExportRulePack(ctx context.Context, request RulePackE
 	return success(RulePackExport{})
 }
 
-func buildRulePack(graph resources.RuleGraph, request RulePackExportRequest) (resources.RulePack, string) {
+func buildRulePack(sets map[string]resources.RuleSet, request RulePackExportRequest) (resources.RulePack, string) {
 	if len(request.RuleSetIDs) == 0 || len(request.RuleSetIDs) > resources.MaxRulePackSets {
 		return resources.RulePack{}, "INVALID_INPUT"
 	}
@@ -271,7 +297,7 @@ func buildRulePack(graph resources.RuleGraph, request RulePackExportRequest) (re
 			continue
 		}
 		seen[id] = true
-		set, found := graph.Sets[id]
+		set, found := sets[id]
 		if !found {
 			return resources.RulePack{}, "INVALID_REFERENCE"
 		}

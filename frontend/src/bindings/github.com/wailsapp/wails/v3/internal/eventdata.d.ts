@@ -8,6 +8,9 @@ import type { Events } from "@wailsio/runtime";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import type * as desktop$0 from "../../../../../relayloom/internal/desktop/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import type * as kernel$0 from "../../../../../relayloom/internal/infrastructure/kernel/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
@@ -16,6 +19,7 @@ declare module "@wailsio/runtime" {
             "definition.changed": desktop$0.ChangeEvent;
             "delivery.changed": desktop$0.ChangeEvent;
             "diagnostics.changed": desktop$0.ChangeEvent;
+            "kernel.install.progress": kernel$0.InstallProgress;
             "source.refresh.changed": desktop$0.ChangeEvent;
             "target.generation.changed": desktop$0.ChangeEvent;
             "task.changed": desktop$0.ChangeEvent;

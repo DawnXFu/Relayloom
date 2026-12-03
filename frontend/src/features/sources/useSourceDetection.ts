@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { App } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { TasksService } from '../../bindings/relayloom/internal/desktop';
+import { TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
-import { failureMessage, read } from '../../shared/api';
+import { failureMessage, read, ServiceError } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
 
 const pendingMs = 60_000;
@@ -19,6 +19,12 @@ function matchesScope(task: DetectionTask, scope: DetectionScope, subjectId?: st
   return isActiveDetection(task) && task.scope === scope && (!subjectId || task.subjectId === subjectId);
 }
 
+function isKernelMissingError(err: unknown): boolean {
+  if (!(err instanceof ServiceError)) return false;
+  const code = err.problem?.code;
+  return code === 'KERNEL_NOT_CONFIGURED' || code === 'KERNEL_UNAPPROVED';
+}
+
 export function useSourceDetection() {
   const client = useQueryClient();
   const { message } = App.useApp();
@@ -26,14 +32,22 @@ export function useSourceDetection() {
     queryKey: ['tasks'],
     queryFn: async () => (await read(TasksService.List({ limit: 75 }))) ?? [],
   });
+  const kernels = useQuery({
+    queryKey: ['workspace', 'kernels'],
+    queryFn: () => read(WorkspaceService.ListKernelAdapters()),
+  });
   const tasks = query.data ?? [];
   const [pendingDefs, setPendingDefs] = useState<Record<string, number>>({});
   const [pendingScope, setPendingScope] = useState<PendingScope>();
+  const [kernelGuide, setKernelGuide] = useState(false);
+
+  const hasActiveKernel = kernels.isSuccess
+    ? (kernels.data ?? []).some((adapter) => adapter.active && adapter.installed)
+    : true;
 
   const activeTask = (scope: DetectionScope, subjectId?: string) =>
     tasks.find((task) => matchesScope(task, scope, subjectId));
 
-  // Once the queued task appears, the task list drives the progress display.
   useEffect(() => {
     if (pendingScope && query.data?.some((task) => matchesScope(task, pendingScope.scope, pendingScope.subjectId))) {
       setPendingScope(undefined);
@@ -50,12 +64,20 @@ export function useSourceDetection() {
       await client.invalidateQueries({ queryKey: ['tasks'] });
       return true;
     } catch (err) {
-      message.info(failureMessage(err));
+      if (isKernelMissingError(err)) {
+        setKernelGuide(true);
+      } else {
+        message.info(failureMessage(err));
+      }
       return false;
     }
   }
 
   function detectScope(scope: PendingScope['scope'], subjectId?: string) {
+    if (!hasActiveKernel) {
+      setKernelGuide(true);
+      return;
+    }
     const pending = { scope, subjectId };
     setPendingScope(pending);
     const clear = () => setPendingScope((prev) => prev === pending ? undefined : prev);
@@ -64,6 +86,10 @@ export function useSourceDetection() {
   }
 
   function detectDefinition(id: string) {
+    if (!hasActiveKernel) {
+      setKernelGuide(true);
+      return;
+    }
     const startedAt = Date.now();
     setPendingDefs((prev) => ({ ...prev, [id]: startedAt }));
     const clear = () => setPendingDefs((prev) => {
@@ -85,5 +111,15 @@ export function useSourceDetection() {
     }
   }
 
-  return { tasks, activeTask, detectScope, detectDefinition, cancelTask, pendingDefs, pendingScope };
+  return {
+    tasks,
+    activeTask,
+    detectScope,
+    detectDefinition,
+    cancelTask,
+    pendingDefs,
+    pendingScope,
+    kernelGuide,
+    closeKernelGuide: () => setKernelGuide(false),
+  };
 }

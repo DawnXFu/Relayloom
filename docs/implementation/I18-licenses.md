@@ -1,6 +1,6 @@
 # Relayloom · Windows x64 候选依赖与许可
 
-2026-11-29 · G4 开发候选。版本来自 [Go 模块锁](../../go.mod) 与 [npm 锁](../../frontend/package-lock.json)。候选目录的 `THIRD_PARTY_LICENSES.md` 在构建时附随相应版本的许可和通知原文。
+2026-12-01 · Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许可原文见仓库与分发包根目录 `LICENSE`。版本来自 [Go 模块锁](../../go.mod) 与 [npm 锁](../../frontend/package-lock.json)。候选目录的 `THIRD_PARTY_LICENSES.md` 在构建时附随相应版本的许可和通知原文。
 
 ## Go 宿主
 
@@ -36,7 +36,7 @@
 ## 系统运行时与外部程序
 
 - Windows 11 x64 候选使用系统已安装的 Microsoft Edge WebView2 Runtime。候选未携带运行时或其安装程序。干净系统中的运行时发现、安装路径及显示行为由 G5 复核。
-- 按 [0029](../decisions/0029-g5-anytls-bundled-kernel-and-presets.md) 授权，Windows 便携候选包在 `kernels/sing-box.exe` 随包携带经 G5 批次 B 安全签核的官方 `sing-box v1.14.6`（GPL-3.0-or-later，SHA-256 `fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419`），用于可选的主动连通性检测；随包附带 `kernels/SING_BOX_LICENSE.txt`，并在 `THIRD_PARTY_LICENSES.md` 列出许可原文与官方对应源码归档（`https://github.com/SagerNet/sing-box/releases/tag/v1.14.6`）。Git 仓库本身不存放内核二进制；用户仍可在设置页覆盖自定义 `.exe`。Mihomo（GPL-3.0）仍仅作真实客户端验收目标，不随包分发。 [0026](../decisions/0026-single-detection-kernel-and-surface-simplification.md) · [0029](../decisions/0029-g5-anytls-bundled-kernel-and-presets.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
+- 按 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md) 确立的零内核二进制分发原则，Relayloom 仓库及便携分发包**不随包携带任何外部代理内核二进制**（如 `sing-box`、`Mihomo` 或 `Xray-core`）。来源导入、配置编排、三格式导出及本机订阅交付均不依赖外部内核即可运行；如需使用可选的主动连通性检测，用户可在设置页按需下载经清单校验的官方内核或显式信任本地导入的 `.exe`（存放于 `%LOCALAPPDATA%\Relayloom-v2\kernels\`）。 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
 - 产品本身的分发条款、最终通知、包签名和分发由 G6 审核。
 
 ## 0037 标准规则包

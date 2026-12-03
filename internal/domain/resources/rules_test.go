@@ -14,12 +14,8 @@ func TestRuleFileAndDNSApplicability(t *testing.T) {
 	if code := ValidateRuleSet(set); code != "" {
 		t.Fatal(code)
 	}
-	graph := RuleGraph{Sets: map[string]RuleSet{set.ID: set}}
-	if result := graph.Expand(set.ID); result.Missing || result.Limited || result.Set.DNSApplicable() {
-		t.Fatalf("resolved rules: %+v", result)
-	}
-	if !graph.Expand("unknown").Missing {
-		t.Fatal("missing rule set was not reported")
+	if set.DNSApplicable() {
+		t.Fatal("expected IP-CIDR6 rule set not to be DNS applicable")
 	}
 	if code := ValidateRuleSet(RuleSet{Name: "Unknown", SourceKind: "unknown"}); code != "INVALID_INPUT" {
 		t.Fatal(code)

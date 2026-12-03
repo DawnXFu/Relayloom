@@ -111,8 +111,8 @@ test('only built-ins use localized names and always send the whole pack ID', () 
   setLocale('en-US');
   equal(packSetName(pack.ruleSets[0], true), 'Mainland China domains');
   equal(packName({ pack, builtin: true }), 'Standard Rule Pack · Local Offline Edition');
-  deepEqual(packImportRequest({ pack, builtin: true }, ['lan'], 'copy'), { builtinPackId: 'builtin-offline', duplicateMode: 'copy' });
-  deepEqual(packImportRequest({ pack, builtin: false }, ['lan'], 'skip'), { pack, selectedSetKeys: ['lan'], duplicateMode: 'skip' });
+  deepEqual(packImportRequest('cfg-1', { pack, builtin: true }, ['lan'], 'copy'), { configId: 'cfg-1', builtinPackId: 'builtin-offline', duplicateMode: 'copy' });
+  deepEqual(packImportRequest('cfg-1', { pack, builtin: false }, ['lan'], 'skip'), { configId: 'cfg-1', pack, selectedSetKeys: ['lan'], duplicateMode: 'skip' });
   setLocale('zh-CN');
 });
 

@@ -13,6 +13,14 @@ import * as resources$0 from "../domain/resources/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function ApplyConfigurationChange(request: $models.ConfigurationChange): $CancellablePromise<$models.Result<resources$0.Configuration>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ApplyConfigurationChange", request);
+}
+
+export function CommitImportPack(request: $models.RulePackCommitRequest): $CancellablePromise<$models.Result<$models.RulePackCommitResult>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.CommitImportPack", request);
+}
+
 export function ConfirmImpact(request: $models.GroupConfirmation): $CancellablePromise<$models.Result<resources$0.Configuration>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ConfirmImpact", request);
 }
@@ -29,12 +37,28 @@ export function Delete(request: $models.GroupConfirmation): $CancellablePromise<
     return $Call.ByName("relayloom/internal/desktop.ConfigService.Delete", request);
 }
 
+export function DeleteConfiguration(request: $models.ConfigurationDeleteRequest): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.DeleteConfiguration", request);
+}
+
 export function ExportArtifact(request: $models.ArtifactExport): $CancellablePromise<$models.Result<$models.FileAction>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ExportArtifact", request);
 }
 
+export function ExportRulePack(request: $models.RulePackExportRequest): $CancellablePromise<$models.Result<$models.RulePackExport>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ExportRulePack", request);
+}
+
 export function GetArtifactStatus(request: $models.GroupRequest): $CancellablePromise<$models.Result<$models.ArtifactStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetArtifactStatus", request);
+}
+
+export function GetConfigurationTree(request: $models.ConfigurationTreeRequest): $CancellablePromise<$models.Result<$models.ConfigurationTree>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetConfigurationTree", request);
+}
+
+export function GetDeleteImpact(request: $models.ConfigurationDeleteImpactRequest): $CancellablePromise<$models.Result<$models.ConfigurationDeleteImpact>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetDeleteImpact", request);
 }
 
 export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.Scope>> {
@@ -53,12 +77,36 @@ export function GetSubscriptionURL(request: $models.GroupRequest): $CancellableP
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionURL", request);
 }
 
+export function ImportConfiguration(request: $models.ConfigurationImportRequest): $CancellablePromise<$models.Result<$models.ConfigurationImportResult>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ImportConfiguration", request);
+}
+
+export function ImportNodeLinks(request: $models.ConfigurationResourceImport): $CancellablePromise<$models.Result<$models.ConfigurationResourceResult>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ImportNodeLinks", request);
+}
+
+export function ImportRuleSet(request: $models.ConfigurationResourceImport): $CancellablePromise<$models.Result<$models.ConfigurationResourceResult>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ImportRuleSet", request);
+}
+
 export function List(): $CancellablePromise<$models.Result<resources$0.Configuration[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.List");
 }
 
 export function ListBindingCandidates(request: $models.GroupRequest): $CancellablePromise<$models.Result<resources$0.Ref[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.ListBindingCandidates", request);
+}
+
+export function ListBuiltinPacks(): $CancellablePromise<$models.Result<resources$0.RulePack[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ListBuiltinPacks");
+}
+
+export function ListDiagnostics(query: $models.DiagnosticQuery): $CancellablePromise<$models.Result<$models.Diagnostic[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.ListDiagnostics", query);
+}
+
+export function PickConfigurationFile(): $CancellablePromise<$models.Result<$models.PickedImportFile>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.PickConfigurationFile");
 }
 
 export function PreviewBindingCandidates(request: $models.ScopePreviewRequest): $CancellablePromise<$models.Result<resources$0.Ref[] | null>> {
@@ -73,8 +121,24 @@ export function PreviewImpact(draft: $models.ConfigDraft): $CancellablePromise<$
     return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImpact", draft);
 }
 
+export function PreviewImportPackFromFile(): $CancellablePromise<$models.Result<$models.RulePackPreview>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImportPackFromFile");
+}
+
+export function PreviewImportPackJSON(jsonText: string): $CancellablePromise<$models.Result<$models.RulePackPreview>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImportPackJSON", jsonText);
+}
+
 export function RebindSubscriptionServer(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.RebindSubscriptionServer");
+}
+
+export function RefreshConfiguration(request: $models.ConfigurationRefreshRequest): $CancellablePromise<$models.Result<resources$0.Configuration>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.RefreshConfiguration", request);
+}
+
+export function RefreshSource(request: $models.ConfigurationRefreshRequest): $CancellablePromise<$models.Result<resources$0.Configuration>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.RefreshSource", request);
 }
 
 export function ResetSubscriptionCredential(request: $models.GroupRequest): $CancellablePromise<$models.Result<boolean>> {

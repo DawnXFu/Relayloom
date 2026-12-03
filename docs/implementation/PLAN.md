@@ -1,6 +1,30 @@
 # 工程开发计划
 
-G4 已于 2026-11-29 正式闭合。I01～I18 开发基线为 `daf20be`，G5 正在验收，G6 待授权。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md) · [G5 验收计划](../validation/G5-PLAN.md)
+0039 的工作顺序、实施工项与验收证据见 [配置后端规格](../technical-design/CONFIGURATION-BACKEND-SPEC.md) 与 [0039 验收证据](../validation/0039-EVIDENCE.md)。
+
+## 0039 配置后端实施与验收台账（已完成）
+
+| 项 | 状态 | 范围与核心交付 | 证据 |
+|---|---|---|---|
+| **0039-01** | [x] | 配置私有快照（`ConfigurationSnapshot`）、对象身份边界、Mihomo 完整 YAML 拆分/提供者抓取解析（`internal/adapters/sourceinput/mihomo*.go`）与事务原子导入（`ImportConfiguration`）、分层树定位（`GetConfigurationTree`） | [0039-EVIDENCE AC-01](../validation/0039-EVIDENCE.md#ac-0039-01--完整配置导入树定位与原子回滚) · [端到端测试](../../internal/desktop/configuration_0039_windows_test.go) |
+| **0039-02** | [x] | 无指纹去重独立创建、配置内节点链接/规则集手动导入（`ImportNodeLinks` / `ImportRuleSet`）及 `Copy` 配置内全套 ID 重接 | [0039-EVIDENCE AC-02](../validation/0039-EVIDENCE.md#ac-0039-02--独立创建无去重配置内人工导入与副本重接) · [端到端测试](../../internal/desktop/configuration_0039_windows_test.go) |
+| **0039-03** | [x] | 配置级运行时写锁（`CONFIGURATION_UPDATING`）覆盖全部配置写入口、不破坏确认令牌、工作区恢复代次拦截（`WORKSPACE_CHANGED` / `SOURCE_REQUEST_CANCELLED`）与失败保留旧版本 | [0039-EVIDENCE AC-03](../validation/0039-EVIDENCE.md#ac-0039-03--配置写锁隔离工作区代次拦截与失败保底) · [端到端测试](../../internal/desktop/configuration_0039_windows_test.go) |
+| **0039-04** | [x] | 上游 ID 匹配、唯一指纹回退、歧义分配新身份、删除抑制（`Suppressed`）、手动接管成员粘滞失效与显式 `Reselect` 恢复、唯一匹配才解除抑制（含本地 YAML 配置的 HTTP 提供者恢复） | [0039-EVIDENCE AC-04](../validation/0039-EVIDENCE.md#ac-0039-04--节点身份匹配抑制粘滞失效与恢复管理) · [刷新领域单测](../../internal/domain/resources/configuration_refresh_test.go) |
+| **0039-05** | [x] | 人工分流叠加（`routing-overlay`）优先于订阅且唯一末尾兜底、全量替换（`routing-replace`）、DNS 跟随/人工覆盖、必需出口失效阻断生成且不改走 `DIRECT` | [0039-EVIDENCE AC-05](../validation/0039-EVIDENCE.md#ac-0039-05--本地分流叠替dns-分层与缺口禁直连) · [端到端测试](../../internal/desktop/configuration_0039_windows_test.go) |
+| **0039-06** | [x] | 更换节点来源保留代理组 ID、分流绑定与本机订阅地址，单目标不兼容隔离，真实 Mihomo v1.19.34 客户端切换组内节点并路由验证；前端配置工作台、Wails 绑定与 1,943 键双语词典修复及重打包 | [0039-EVIDENCE AC-06](../validation/0039-EVIDENCE.md#ac-0039-06--更换来源与真实-mihomo-选点) · [Mihomo 实时测试](../../internal/desktop/configuration_mihomo_live_windows_test.go) |
+| **0039-07** | [x] | 实际 `%LOCALAPPDATA%\Relayloom-v2` 持锁备份（SHA-256 `9d2724...`）、独立副本转换（schema 1 → 3）、全部旧对象去向登记、实际工作区启用（SHA-256 `f06619...`）与 `OpenWorkspace` 回读及回退校验 | [0039-EVIDENCE AC-07](../validation/0039-EVIDENCE.md#ac-0039-07--现有-demo-备份转换与实际工作区启用) · [转换器](../../cmd/relayloom-demo-convert/main_windows.go) |
+
+G4 已于 2026-11-29 正式闭合。2026-12-01 用户在 G5 走查后批准 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md) 架构收敛与多内核检测适配器重构，按 `R01`～`R05` 分阶段以 TDD 推进，完成后重新进入 G5 真机验收。 [闭合记录 0027](../decisions/0027-g4-freeze-closure.md) · [G5 验收计划](../validation/G5-PLAN.md)
+
+## 0038 架构收敛与 Issue 拆解（已完成实施与自动化回归）
+
+| Issue | 阶段 | 范围与核心交付 | 依赖 | 关联需求 / AC |
+|---|---|---|---|---|
+| **R01** | Phase A · [x] | 确立根目录 `MPL-2.0` `LICENSE`；实现 `kernel.Manager`（`sing-box` / `Mihomo` / `Xray-core` 官方清单流式下载+SHA-256/版本校验安装、本地 `.exe` 导入放行、卸载切换、`KernelGate`+ACL+Job Object）；重构 `scripts/package-windows.ps1` 移除随包内核 | 无 | WS-08、DET-03、M-12/13、M-AC-15/18/19/24 |
+| **R02** | Phase A · [x] | 实现 `probe.Adapter` 接缝及三适配器（`singbox` / `mihomo` / `xray`），支持 `Supports(Connection)` 前置协议检查与不兼容提示（`PROBE_KERNEL_UNSUPPORTED_PROTOCOL`），并在桌面 `WorkspaceService`/`TasksService` 暴露内核管理与安装进度事件 | R01 | DET-01～04、M-13、M-AC-18/19 |
+| **R03** | Phase B · [x] | 领域与 SQLite 收敛为 `Source` + 自包含 `Configuration`（内嵌 `Groups[]`、`RuleSets[]`、分流规则+出口绑定合一、`DNS`、复制配置、`.rlpack.json` 配置内导入/导出）；更新三目标编译器与调度器；删除废弃策略/公共组/墓碑表与多余 Wails Service（7→4） | 无（接口需对接 R01/R02） | COL-01/02、RS-01～06、POL-01～10、DNS-01～06、CFG-01～08、M-03～10 |
+| **R04** | Phase C · [x] | 重构前端为 4 页极简导航（配置 / 来源 / 日志 / 设置）与配置详情 4 页签工作台；新增设置页内核管理卡片与测速前置安装引导；修复 `C2-1`（缺失提示）、`C2-2`（WebView2 `<Select>` 下拉）、`C3-2`（单节点停止检测）、`C4-1`（规则包按钮不换行）；同步双语词典 `locales/merge.mjs`（1,850 键） | R02、R03 | M-03～14、G5 走查修复 |
+| **R05** | Phase D · [x] | 全量自动化回归通过：`node locales/merge.mjs --check`（1,850 键）、`npm --prefix frontend test`（51/51）、`npm --prefix frontend run build`、`go vet -tags production ./...`、`go test -count=1 -tags production ./...`（全包含 `internal/desktop` 与架构检查通过）、`scripts/package-windows.ps1`（Wails 绑定零 diff，单文件便携 EXE `29,671,936 B`） | R01～R04 | M-AC-01～24 |
 
 ## G5 候选代码整理
 

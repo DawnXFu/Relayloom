@@ -14,7 +14,7 @@ import (
 
 const (
 	applicationID = 0x524C4F4D
-	schemaVersion = 1
+	schemaVersion = 3
 )
 
 var ErrUnsupportedWorkspace = errors.New("unsupported workspace database")
@@ -122,10 +122,6 @@ func initializeSchema(tx *sql.Tx) error {
 			owner_id TEXT REFERENCES object_identity(id),
 			tombstone INTEGER NOT NULL DEFAULT 0 CHECK (tombstone IN (0, 1)),
 			name_redacted TEXT
-		) STRICT;
-		CREATE TABLE tombstone_label (
-			id TEXT PRIMARY KEY REFERENCES object_identity(id),
-			payload BLOB NOT NULL
 		) STRICT;
 		PRAGMA application_id = %d;
 		PRAGMA user_version = %d;

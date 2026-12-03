@@ -63,6 +63,7 @@
     "dialog.exportPack": "Relayloom 规则包",
     "dialog.backup": "Relayloom 备份",
     "dialog.artifact": "配置产物",
+    "dialog.kernel": "可执行文件",
 
     "workbench.searchResource": "搜索资源",
     "workbench.noMatch": "没有匹配的资源",
@@ -149,6 +150,7 @@
     "dialog.exportPack": "Relayloom rule pack",
     "dialog.backup": "Relayloom backup",
     "dialog.artifact": "Configuration artifact",
+    "dialog.kernel": "Kernel executable",
 
     "workbench.searchResource": "Search resources",
     "workbench.noMatch": "No matching resources",

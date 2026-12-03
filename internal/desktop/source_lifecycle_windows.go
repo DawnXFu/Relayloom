@@ -100,30 +100,18 @@ func (s *SourceService) PreviewDelete(ctx context.Context, request SourceImpactR
 	if revision := strconv.FormatInt(settings.Revision, 10); request.ExpectedRevision != revision {
 		return sourceRevisionConflict[SourceDeleteImpact](revision)
 	}
-	graph, err := w.DependencyGraph(ctx)
+	impact, err := w.SourceImpact(ctx, request.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return problemKey[SourceDeleteImpact]("NOT_FOUND", "err.sourcelifecycle.notFound2", nil)
+	}
 	if err != nil {
 		return problemKey[SourceDeleteImpact]("SOURCE_READ_FAILED", "err.sourcelifecycle.sourceReadFailed2", nil)
 	}
-	if identity := graph.Identities[request.ID]; identity.Kind != "source" || identity.Missing {
-		return problemKey[SourceDeleteImpact]("NOT_FOUND", "err.sourcelifecycle.notFound2", nil)
-	}
-	impact := graph.DeletionImpact(request.ID)
-	result := SourceDeleteImpact{GroupIDs: []string{}, ConfigurationIDs: []string{}}
-	for _, item := range impact.Owned {
-		switch item.Kind {
-		case "source_entry":
-			result.EntryCount++
-		case "proxy_node":
-			result.NodeCount++
-		}
-	}
-	for _, item := range impact.Dependents {
-		switch item.Kind {
-		case "proxy_group":
-			result.GroupIDs = append(result.GroupIDs, item.ID)
-		case "configuration":
-			result.ConfigurationIDs = append(result.ConfigurationIDs, item.ID)
-		}
+	result := SourceDeleteImpact{
+		EntryCount:       impact.EntryCount,
+		NodeCount:        impact.NodeCount,
+		GroupIDs:         []string{},
+		ConfigurationIDs: impact.ConfigurationIDs,
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {

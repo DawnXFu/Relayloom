@@ -1,7 +1,9 @@
 # Relayloom · 产品需求文档（PRD）v2.2
 
+2026-12-03 · 完整配置导入、配置私有来源和节点、人工分流与 DNS、demo 一次性转换的后续规则见 [0039](../decisions/0039-configuration-import-and-local-policy.md) 和 [正式规格](../technical-design/CONFIGURATION-BACKEND-SPEC.md)。相关旧条款见决定中的对照表。
+
 日期：2026-11-27。状态：G1 正式批准基线；2026-11-27 用户整体批准 PP-01～14、MVP 及审核补正，见 [0018](../decisions/0018-g1-requirements-freeze.md)。本批准不授权 G2/G3 或开发。
-2026-12-01 用户批准 [0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md) 与 [0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md)：规则资源统一为单层公共「规则集」（取消独立规则集节点、取消嵌套与 `preset` 来源），调整模板与预置行为；ProxyGroup 的配置私有与公共化语义不变。本次修订不重议 PP-01～14。
+2026-12-01 用户批准 [0034](../decisions/0034-lifecycle-simplification-templates-geo-and-i18n.md)、[0037](../decisions/0037-unified-ruleset-rule-packs-and-single-instance.md) 与 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md)：项目许可确立为 `MPL-2.0`，取消随包内核改为用户自选按需下载/本地导入的 `sing-box`/`Mihomo`/`Xray-core` 三适配器；将代理组、规则集、分流与可选 DNS 收敛入「配置」聚合内部（四页工作台），跨配置通过复制配置与 `.rlpack.json` 规则包复用。本次修订不重议 PP-01～14。
 依据：[v2.1 历史批准基线](PRD.md)、[0014](../decisions/0014-resource-policy-config-separation.md)、[0015](../decisions/0015-failure-protection-and-research-pause.md)、[0016](../decisions/0016-source-entry-node-and-compatibility.md)、[0017](../decisions/0017-lifecycle-policy-configuration-delivery.md)、[G1 调研综合](../research/G1-SYNTHESIS.md)。首版范围与验收见 [MVP v2.2](MVP-v2.2.md)。与旧条款冲突时以本版及 [0018](../decisions/0018-g1-requirements-freeze.md) 的替代关系为准；历史实现仅作证据。
 
 ## 1. 产品定位、目标与非目标

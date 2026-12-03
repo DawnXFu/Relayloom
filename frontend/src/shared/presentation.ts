@@ -163,6 +163,18 @@ export function formatDiagnosticLocation(fieldPath: string | undefined, subject:
     case 'scope': return name
       ? t('presentation.location.scope', { name })
       : t('presentation.location.scopeGeneric');
+    case 'groups': {
+      const [groupId, sub] = tail.split('/');
+      const groupName = groupId ? names.get(groupId) : undefined;
+      if (sub === 'members') {
+        return groupName ? t('presentation.location.members', { name: groupName }) : t('presentation.location.membersGeneric');
+      }
+      return groupName ? t('presentation.location.groups', { name: groupName }) : t('presentation.location.groupsGeneric');
+    }
+    case 'targets': {
+      const targetName = name ?? subjectName;
+      return targetName ? t('presentation.location.targets', { name: targetName }) : t('presentation.location.targetsGeneric');
+    }
     case 'classifications': return name
       ? t('presentation.location.classifications', { name })
       : t('presentation.location.classificationsGeneric');
@@ -209,7 +221,8 @@ export function latencyDisplay(result?: ProbeResultLike, loading = false): Laten
   let short = t('presentation.latency.error');
   if (reason.includes('TIMEOUT') || reason.includes('DEADLINE')) short = t('presentation.latency.timeout');
   else if (reason === 'PROBE_START_FAILED' || reason === 'TCP_PROBE_REJECTED') short = t('presentation.latency.failed');
-  else if (reason.startsWith('UNSUPPORTED') || reason === 'PROBE_CONNECTION_INCOMPATIBLE' || reason === 'TARGET_INCOMPATIBLE') short = t('presentation.latency.unsupported');
+  else if (reason === 'PROBE_KERNEL_UNSUPPORTED_PROTOCOL' || reason.startsWith('UNSUPPORTED') || reason === 'PROBE_CONNECTION_INCOMPATIBLE' || reason === 'TARGET_INCOMPATIBLE') short = t('presentation.latency.unsupported');
+  else if (reason.startsWith('KERNEL_')) short = t('presentation.latency.kernelUnavailable');
   else if (result.tcpState === 'indeterminate' || reason === 'TCP_PROBE_INDETERMINATE' ||
     reason === 'UDP_PROBE_INDETERMINATE' || reason === 'DETECTION_INDETERMINATE') short = t('presentation.latency.unreachable');
   else if (result.tcpState === 'fail') short = t('presentation.latency.failed');

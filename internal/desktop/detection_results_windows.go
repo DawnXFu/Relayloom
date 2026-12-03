@@ -22,30 +22,56 @@ func validDetectionScope(scope DetectionScope) bool {
 
 func readDetectionDefinitions(ctx context.Context, host *WorkspaceService, scope DetectionScope, connections bool) ([]detection.Definition, map[string]source.Connection, error) {
 	workspace := host.workspace
-	graph, err := workspace.GroupGraph(ctx)
+	catalog, err := workspace.WorkspaceCatalog(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	sourceID := scope.SubjectID
 	switch scope.Scope {
 	case "definition":
-		sourceID = graph.Identities[graph.Identities[scope.SubjectID].Owner].Owner
+		sourceID = catalog.Identities[catalog.Identities[scope.SubjectID].Owner].Owner
 	case "node":
-		sourceID = graph.Identities[scope.SubjectID].Owner
+		sourceID = catalog.Identities[scope.SubjectID].Owner
 	}
 	var owners []string
 	if scope.Scope == "all" {
-		for id, kind := range graph.Identities {
+		for id, kind := range catalog.Identities {
 			if kind.Kind == "source" && !kind.Missing {
 				owners = append(owners, id)
 			}
 		}
 		slices.Sort(owners)
-	} else if sourceID != "" && graph.Identities[sourceID].Kind == "source" && !graph.Identities[sourceID].Missing {
+	} else if sourceID != "" && catalog.Identities[sourceID].Kind == "source" && !catalog.Identities[sourceID].Missing {
 		owners = []string{sourceID}
 	}
 	definitions := []detection.Definition{}
 	params := make(map[string]source.Connection)
+	configs, err := workspace.Configurations(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, config := range configs {
+		if config.Snapshot == nil {
+			continue
+		}
+		for _, owner := range config.Snapshot.Sources {
+			if owner.Suppressed || scope.Scope == "source" && (owner.Missing || string(owner.ID) != scope.SubjectID) {
+				continue
+			}
+			for _, node := range owner.Nodes {
+				if node.Missing || node.Suppressed || scope.Scope == "node" && string(node.ID) != scope.SubjectID ||
+					scope.Scope == "definition" && node.DefinitionID != scope.SubjectID {
+					continue
+				}
+				definitions = append(definitions, detection.Definition{
+					DefinitionID: node.DefinitionID, NodeID: string(node.ID), SourceID: string(owner.ID), Fingerprint: node.Fingerprint,
+				})
+				if connections {
+					params[node.DefinitionID] = node.Connection
+				}
+			}
+		}
+	}
 	for _, owner := range owners {
 		raw, err := workspace.ReadSourceGraph(ctx, owner)
 		if err != nil {

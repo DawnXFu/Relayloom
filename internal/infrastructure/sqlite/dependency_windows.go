@@ -10,55 +10,135 @@ import (
 	"relayloom/internal/domain/resources"
 )
 
-// The persisted reference indexes contain only edges. Explicit payload fields
-// are maintained by the corresponding save operations in the same transaction.
-var dependencyIndexes = []struct{ table, dependent, target string }{
-	{"proxy_group_member", "group_id", "ref_id"},
-	{"routing_rule_reference", "policy_id", "rule_set_id"},
-	{"dns_rule_reference", "policy_id", "rule_set_id"},
-	{"configuration_reference", "config_id", "ref_id"},
+type SourceDeletionImpact struct {
+	EntryCount       int
+	NodeCount        int
+	ConfigurationIDs []string
 }
 
-func (w *Workspace) DependencyGraph(ctx context.Context) (resources.DependencyGraph, error) {
-	var graph resources.DependencyGraph
+func (w *Workspace) WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCatalog, error) {
+	catalog := resources.WorkspaceCatalog{
+		Identities:  make(map[string]resources.Identity),
+		SourceNodes: make(map[string][]string),
+	}
 	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
-		var err error
-		graph.Identities, err = readIdentities(ctx, tx)
+		identities, err := readIdentities(ctx, tx)
 		if err != nil {
 			return err
 		}
-		for _, index := range dependencyIndexes {
-			exists, err := dependencyTableExists(ctx, tx, index.table)
-			if err != nil {
-				return err
+		catalog.Identities = identities
+		for id, identity := range identities {
+			if identity.Kind == "proxy_node" && !identity.Missing && identity.Owner != "" {
+				catalog.SourceNodes[identity.Owner] = append(catalog.SourceNodes[identity.Owner], id)
 			}
-			if !exists {
-				continue
-			}
-			rows, err := tx.QueryContext(ctx, "SELECT "+index.dependent+","+index.target+" FROM "+index.table+" WHERE "+index.target+" IS NOT NULL")
-			if err != nil {
-				return err
-			}
-			err = scanReferences(rows, &graph)
-			rows.Close()
-			if err != nil {
-				return err
-			}
+		}
+		for owner, nodes := range catalog.SourceNodes {
+			slices.Sort(nodes)
+			catalog.SourceNodes[owner] = nodes
 		}
 		return nil
 	})
-	return graph, err
+	return catalog, err
 }
 
-func scanReferences(rows *sql.Rows, graph *resources.DependencyGraph) error {
-	for rows.Next() {
-		var edge resources.Reference
-		if err := rows.Scan(&edge.Dependent, &edge.Target); err != nil {
+func (w *Workspace) SourceImpact(ctx context.Context, sourceID string) (SourceDeletionImpact, error) {
+	var impact SourceDeletionImpact
+	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+		identity, err := readIdentity(ctx, tx, sourceID)
+		if err != nil {
 			return err
 		}
-		graph.References = append(graph.References, edge)
+		if identity.Missing || identity.Kind != "source" {
+			return sql.ErrNoRows
+		}
+		identities, err := readIdentities(ctx, tx)
+		if err != nil {
+			return err
+		}
+		owned := ownershipCascade(identities, sourceID)
+		ids := make([]string, 0, len(owned))
+		for _, item := range owned {
+			ids = append(ids, item.ID)
+			switch item.Kind {
+			case "source_entry":
+				impact.EntryCount++
+			case "proxy_node":
+				impact.NodeCount++
+			}
+		}
+		refs, err := readReferencingConfigurations(ctx, tx, ids)
+		if err != nil {
+			return err
+		}
+		impact.ConfigurationIDs = refs
+		return nil
+	})
+	return impact, err
+}
+
+func (w *Workspace) ReferencingConfigurations(ctx context.Context, ids ...string) ([]string, error) {
+	if len(ids) == 0 {
+		return []string{}, nil
 	}
-	return rows.Err()
+	var refs []string
+	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
+		var err error
+		refs, err = readReferencingConfigurations(ctx, tx, ids)
+		return err
+	})
+	return refs, err
+}
+
+func readReferencingConfigurations(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
+	exists, err := dependencyTableExists(ctx, tx, "configuration_reference")
+	if err != nil || !exists || len(ids) == 0 {
+		return []string{}, err
+	}
+	selection, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT r.config_id FROM configuration_reference r
+		JOIN object_identity o ON o.id=r.config_id
+		WHERE o.tombstone=0 AND r.ref_id IN (SELECT value FROM json_each(?))
+		ORDER BY r.config_id`, string(selection))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	configs := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		configs = append(configs, id)
+	}
+	return configs, rows.Err()
+}
+
+func ownershipCascade(identities map[string]resources.Identity, roots ...string) []resources.Ref {
+	children := make(map[string][]string)
+	for id, identity := range identities {
+		if identity.Owner != "" && !identity.Missing {
+			children[identity.Owner] = append(children[identity.Owner], id)
+		}
+	}
+	var result []resources.Ref
+	seen := make(map[string]bool)
+	queue := slices.Clone(roots)
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		identity, exists := identities[id]
+		if !exists || identity.Missing || seen[id] {
+			continue
+		}
+		seen[id] = true
+		result = append(result, resources.Ref{Kind: identity.Kind, ID: id})
+		queue = append(queue, children[id]...)
+	}
+	return result
 }
 
 func readIdentities(ctx context.Context, tx *sql.Tx) (map[string]resources.Identity, error) {
@@ -85,8 +165,7 @@ func dependencyTableExists(ctx context.Context, tx *sql.Tx, table string) (bool,
 	return exists, err
 }
 
-// DeleteOwnedObjects removes a confirmed ownership subtree. Incoming references
-// continue to point to tombstones and never participate in the delete.
+// DeleteOwnedObjects removes a confirmed ownership subtree.
 func (w *Workspace) DeleteOwnedObjects(ctx context.Context, id string, expectedSeq int64, kinds ...string) (string, error) {
 	var seq int64
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
@@ -94,47 +173,6 @@ func (w *Workspace) DeleteOwnedObjects(ctx context.Context, id string, expectedS
 			return err
 		}
 		return w.deleteOwnership(ctx, tx, id, kinds...)
-	})
-	return strconv.FormatInt(seq, 10), err
-}
-
-// BatchDeleteRules removes selected rule sets in one transaction and preserves incoming references.
-func (w *Workspace) BatchDeleteRules(ctx context.Context, ids []string, expectedSeq int64) (string, error) {
-	if len(ids) == 0 {
-		return "", sql.ErrNoRows
-	}
-	var seq int64
-	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
-		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
-			return err
-		}
-		for _, id := range ids {
-			identity, err := readIdentity(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			if identity.Missing || identity.Kind != "rule_set" {
-				return sql.ErrNoRows
-			}
-			if err := w.recordTombstoneLabel(ctx, tx, id, "rule_set", w.ruleResourceName(ctx, tx, id)); err != nil {
-				return err
-			}
-		}
-		selection, err := json.Marshal(ids)
-		if err != nil {
-			return err
-		}
-		exists, err := dependencyTableExists(ctx, tx, "rule_resource")
-		if err != nil {
-			return err
-		}
-		if exists {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM rule_resource WHERE id IN (SELECT value FROM json_each(?))`, string(selection)); err != nil {
-				return err
-			}
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id IN (SELECT value FROM json_each(?))`, string(selection))
-		return err
 	})
 	return strconv.FormatInt(seq, 10), err
 }
@@ -160,10 +198,7 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 	if root.Missing || !slices.Contains(kinds, root.Kind) {
 		return sql.ErrNoRows
 	}
-	owned := (resources.DependencyGraph{Identities: identities}).OwnershipCascade(id)
-	if err := w.recordOwnedTombstones(ctx, tx, identities, owned); err != nil {
-		return err
-	}
+	owned := ownershipCascade(identities, id)
 	ids := make([]string, 0, len(owned))
 	ownedKinds := make(map[string]bool)
 	for _, item := range owned {
@@ -174,17 +209,11 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 	if err != nil {
 		return err
 	}
-	// Entries and graph payloads reference the source row. Reference index
-	// rows belong to their dependent payload and are removed by foreign keys.
 	payloads := []struct{ kind, table, key string }{
 		{"source_entry", "source_entry", "id"},
 		{"source", "manual_source", "source_id"},
 		{"source", "source_graph", "source_id"},
 		{"source", "proxy_source", "id"},
-		{"rule_set", "rule_resource", "id"},
-		{"routing_policy", "routing_policy", "id"},
-		{"dns_policy", "dns_policy", "id"},
-		{"proxy_group", "proxy_group", "id"},
 		{"configuration", "configuration", "id"},
 	}
 	for _, row := range payloads {
@@ -203,9 +232,6 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id IN (SELECT value FROM json_each(?))`, string(selection)); err != nil {
 		return err
-	}
-	if !ownedKinds["target"] {
-		return nil
 	}
 	if err := removeRevokedGeneration(ctx, tx); err != nil {
 		return err

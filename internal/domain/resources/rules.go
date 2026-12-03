@@ -73,14 +73,15 @@ type GeoRule struct {
 }
 
 type RuleSet struct {
-	ID             string          `json:"id"`
-	Name           string          `json:"name"`
-	SourceKind     string          `json:"sourceKind"`
-	Atoms          []RuleAtom      `json:"atoms,omitempty"`
-	Remote         *RemoteRule     `json:"remote,omitempty"`
-	RemoteVariants *RemoteVariants `json:"remoteVariants,omitempty"`
-	Geo            *GeoRule        `json:"geo,omitempty"`
-	Revision       string          `json:"revision"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	SourceKind       string          `json:"sourceKind"`
+	Atoms            []RuleAtom      `json:"atoms,omitempty"`
+	Remote           *RemoteRule     `json:"remote,omitempty"`
+	RemoteVariants   *RemoteVariants `json:"remoteVariants,omitempty"`
+	Geo              *GeoRule        `json:"geo,omitempty"`
+	DownloadOutbound *Ref            `json:"downloadOutbound,omitempty"`
+	RefreshSeconds   *int            `json:"refreshSeconds,omitempty"`
 }
 
 var mihomoRemoteFormats = map[string]bool{"mihomo_yaml": true, "mihomo_text": true, "mihomo_mrs": true}
@@ -164,13 +165,19 @@ func validGeoURL(raw string) bool {
 		address.Hostname() != "" && address.User == nil && address.Fragment == ""
 }
 
-type RuleGraph struct {
-	Sets       map[string]RuleSet
-	Identities map[string]Identity
-}
-
 func ValidateRuleSet(set RuleSet) string {
 	if !validRuleName(set.Name) || len(set.Atoms) > 10000 {
+		return "INVALID_INPUT"
+	}
+	if set.SourceKind != "remote" && (set.DownloadOutbound != nil || set.RefreshSeconds != nil) {
+		return "INVALID_INPUT"
+	}
+	if ref := set.DownloadOutbound; ref != nil {
+		if ref.ID == "" || (ref.Kind != "node" && ref.Kind != "group" && (ref.Kind != "builtin" || ref.ID != "DIRECT")) {
+			return "INVALID_BINDING"
+		}
+	}
+	if seconds := set.RefreshSeconds; seconds != nil && (*seconds < 0 || *seconds > 2147483647) {
 		return "INVALID_INPUT"
 	}
 	switch set.SourceKind {
@@ -287,25 +294,4 @@ func ValidRuleAtom(atom RuleAtom) bool {
 		return true
 	}
 	return false
-}
-
-type RuleScope struct {
-	Set     RuleSet
-	Missing bool
-	Limited bool
-}
-
-func (g RuleGraph) Expand(setID string) RuleScope {
-	return g.ExpandWithBudget(setID, &ExpansionBudget{})
-}
-
-func (g RuleGraph) ExpandWithBudget(setID string, budget *ExpansionBudget) RuleScope {
-	set, found := g.Sets[setID]
-	if !budget.Take(1 + len(set.Atoms)) {
-		return RuleScope{Limited: true}
-	}
-	if !found || g.Identities[setID].Missing {
-		return RuleScope{Missing: true}
-	}
-	return RuleScope{Set: set}
 }

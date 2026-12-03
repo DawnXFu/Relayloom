@@ -22,4 +22,6 @@ G4 开发基线为 `daf20be`。源码入口包括 [Go/Wails 桌面宿主](../cmd
 
 ## 当前需求基线
 
+[配置后端正式规格（0039）](technical-design/CONFIGURATION-BACKEND-SPEC.md) 是本次配置模型调整的权威入口。实施与 AC-0039-01～07 已完成并记录于 [0039 验收证据](validation/0039-EVIDENCE.md)。
+
 [G1 已批准 · PRD v2.2](requirements/PRD-v2.2.md) · [MVP v2.2](requirements/MVP-v2.2.md) · [整体审核](requirements/G1-FREEZE-REVIEW.md) · [冻结决定 0018](decisions/0018-g1-requirements-freeze.md)。G2 与 G3 已正式冻结，C-01～07 的真实场景验证和 24 项正式 M-AC 归 G5。 [产品设计](product-design/README.md) · [技术设计](technical-design/README.md) · [实测索引](technical-design/G3-02-validation-results.md)

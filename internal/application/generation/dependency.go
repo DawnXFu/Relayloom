@@ -34,7 +34,7 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		}
 	}
 	for i := range full.Groups {
-		full.Groups[i].Name, full.Groups[i].Revision, full.Groups[i].Owner = "", "", ""
+		full.Groups[i].Name = ""
 	}
 	for i := range full.Routes {
 		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote)
@@ -64,7 +64,7 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
-		nodes[i].Name, nodes[i].Revision = "", ""
+		nodes[i].Name = ""
 	}
 	return nodes
 }

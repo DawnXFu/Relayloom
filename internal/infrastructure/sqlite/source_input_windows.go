@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
-	"strings"
 	"time"
 
 	"relayloom/internal/domain/source"
@@ -263,17 +262,6 @@ func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID s
 		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id,tombstone)
 			VALUES (?, 'proxy_node', ?, ?) ON CONFLICT(id) DO UPDATE SET tombstone=excluded.tombstone`, row.ID, sourceID, !row.Present); err != nil {
 			return err
-		}
-		if !row.Present {
-			name := ""
-			for _, candidate := range row.Names {
-				if name = strings.TrimSpace(candidate); name != "" {
-					break
-				}
-			}
-			if err := w.recordTombstoneLabel(ctx, tx, row.ID, "proxy_node", name); err != nil {
-				return err
-			}
 		}
 	}
 	for _, row := range identity.Definitions {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -238,9 +239,13 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError6", nil)
 	}
 	roots := removedIdentities(collection.graph.State, result.State)
-	impact, err := s.workspace.deletionImpact(ctx, roots...)
+	configIDs, err := s.workspace.workspace.ReferencingConfigurations(ctx, roots...)
 	if err != nil {
 		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.manualsource.sourceReadFailed", nil)
+	}
+	dependents := make([]resources.Ref, 0, len(configIDs))
+	for _, id := range configIDs {
+		dependents = append(dependents, resources.Ref{Kind: "configuration", ID: id})
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
@@ -250,7 +255,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 		token: token.String(), expires: time.Now().Add(5 * time.Minute), expectedRevision: settings.Revision,
 		value: sqlite.SourceEntryImport{SourceID: collection.id, EntryID: collection.entryID, Payload: payload, Graph: graphBytes, Identity: result.State},
 	}
-	return success(EntryRemovalPreview{Token: s.manualRemoval.token, MissingNodes: result.Removed, Dependents: impact.Dependents})
+	return success(EntryRemovalPreview{Token: s.manualRemoval.token, MissingNodes: result.Removed, Dependents: dependents})
 }
 
 func removedIdentities(prior, next source.IdentityState) []string {

@@ -112,6 +112,9 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 	providers := make(map[string]Provider)
 	var ordered []Provider
 	add := func(set resources.RuleSet, ref resources.Ref, forDNS bool) {
+		if set.DownloadOutbound != nil {
+			ref = *set.DownloadOutbound
+		}
 		var rule *RemoteRule
 		var geo *resources.GeoRule
 		raw := ""

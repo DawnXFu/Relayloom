@@ -85,8 +85,8 @@ function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Outpu
     $stage = Join-Path $buildRoot ('msix-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
-        Copy-Item -LiteralPath (Join-Path $Portable 'relayloom.exe'), (Join-Path $Portable 'README.txt'),
-            (Join-Path $Portable 'THIRD_PARTY_LICENSES.md') -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $Portable 'relayloom.exe'), (Join-Path $Portable 'LICENSE'),
+            (Join-Path $Portable 'README.txt'), (Join-Path $Portable 'THIRD_PARTY_LICENSES.md') -Destination $stage
         Add-Type -AssemblyName System.Drawing.Common
         foreach ($size in @(44, 50, 150)) {
             $bitmap = [Drawing.Bitmap]::new($size, $size)
@@ -176,59 +176,37 @@ try {
     $nonce = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $candidateRoot "stage-$nonce"
     $prior = Join-Path $candidateRoot "prior-$nonce"
-    $payload = @('relayloom.exe', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt', 'kernels')
-    $kernelSrcDir = 'build/g5-kernels/sing-box-v1.14.6/sing-box-1.14.6-windows-amd64'
-    $kernelExeSrc = Join-Path $kernelSrcDir 'sing-box.exe'
-    $kernelLicSrc = Join-Path $kernelSrcDir 'LICENSE'
-    $expectedKernelHash = 'fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419'
-    if (!(Test-Path -LiteralPath $kernelExeSrc) -or !(Test-Path -LiteralPath $kernelLicSrc)) {
-        throw "Missing G5-approved sing-box kernel payload at $kernelSrcDir"
-    }
-    $actualKernelHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $kernelExeSrc).Hash.ToLowerInvariant()
-    if ($actualKernelHash -ne $expectedKernelHash) {
-        throw "sing-box.exe SHA-256 mismatch: got $actualKernelHash, expected $expectedKernelHash"
+    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt')
+    if (!(Test-Path -LiteralPath 'LICENSE')) {
+        throw 'Missing root LICENSE file.'
     }
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
         Copy-Item -LiteralPath build/relayloom.exe -Destination (Join-Path $stage 'relayloom.exe')
-        $stageKernels = Join-Path $stage 'kernels'
-        New-Item -ItemType Directory -Path $stageKernels | Out-Null
-        Copy-Item -LiteralPath $kernelExeSrc -Destination (Join-Path $stageKernels 'sing-box.exe')
-        Copy-Item -LiteralPath $kernelLicSrc -Destination (Join-Path $stageKernels 'SING_BOX_LICENSE.txt')
+        Copy-Item -LiteralPath LICENSE -Destination (Join-Path $stage 'LICENSE')
         @'
 Relayloom G5 acceptance candidate for Windows 11 x64
 
-Run relayloom.exe from this directory. The application uses the installed
+Run relayloom.exe from this directory. Relayloom is licensed under the Mozilla
+Public License 2.0 (MPL-2.0; see LICENSE). The application uses the installed
 Microsoft Edge WebView2 Runtime and stores its workspace under
 %LOCALAPPDATA%\Relayloom-v2. Closing the window keeps it running in the tray.
 Use Settings or the tray's Quit command to stop the local subscription listener.
 
-Configuration generation works without any external kernel. This portable
-package bundles the G5-approved sing-box v1.14.6 binary under
-kernels\sing-box.exe (GPL-3.0-or-later; license in kernels\SING_BOX_LICENSE.txt)
-for optional in-app active connectivity probing, with pinned SHA-256
-verification. It is discovered automatically; there is no kernel path to
-configure. Keep kernels\sing-box.exe next to relayloom.exe. If the component
-is missing or damaged, re-extract or reinstall this package.
+Source import, configuration authoring, target export (Mihomo YAML, sing-box
+JSON, URI/Base64), and local subscription delivery work without any external
+proxy kernel. No third-party kernel binary is bundled in this package.
+
+For optional in-app active connectivity probing, open Settings to download an
+official pinned kernel (sing-box, Mihomo, or Xray-core) on demand or import and
+explicitly trust a local executable into %LOCALAPPDATA%\Relayloom-v2\kernels\.
 
 SHA256SUMS.txt lists the hashes of the portable files. Public release
 requires G6 approval.
 '@ | Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Encoding utf8
         $licenseOut = Join-Path $stage 'THIRD_PARTY_LICENSES.md'
         Write-ThirdPartyLicenses $licenseOut
-        $kernelLicenseBody = (Get-Content -Raw -LiteralPath $kernelLicSrc).TrimEnd()
-        Add-Content -LiteralPath $licenseOut -Encoding utf8 -Value @"
-
-## Bundled detection kernel: sing-box v1.14.6 (GPL-3.0-or-later)
-
-- Corresponding source and release archive: https://github.com/SagerNet/sing-box/releases/tag/v1.14.6
-- Bundled binary: ``kernels/sing-box.exe`` (SHA-256 ``$expectedKernelHash``)
-
-~~~text
-$kernelLicenseBody
-~~~
-"@
-        $sumTargets = @('relayloom.exe', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'kernels/sing-box.exe', 'kernels/SING_BOX_LICENSE.txt')
+        $sumTargets = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md')
         $sums = foreach ($name in $sumTargets) {
             $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage $name)
             "$($hash.Hash.ToLowerInvariant())  $name"
@@ -239,15 +217,8 @@ $kernelLicenseBody
             $old = Get-Item -LiteralPath $portable -Force
             $unexpected = Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object {
                 ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
-                $_.Name -notin $payload -or
-                ($_.PSIsContainer -and $_.Name -ne 'kernels')
-            }
-            $kernelsOld = Join-Path $old.FullName 'kernels'
-            if (Test-Path -LiteralPath $kernelsOld) {
-                $unexpectedKernels = Get-ChildItem -LiteralPath $kernelsOld -Force | Where-Object {
-                    $_.PSIsContainer -or ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $_.Name -notin @('sing-box.exe', 'SING_BOX_LICENSE.txt')
-                }
-                if ($unexpectedKernels) { $unexpected = @($unexpected) + @($unexpectedKernels) }
+                $_.PSIsContainer -or
+                $_.Name -notin $payload
             }
             if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $unexpected) {
                 throw "Unexpected files in $portable. Existing directory preserved."

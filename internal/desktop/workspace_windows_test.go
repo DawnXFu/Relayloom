@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,8 +22,10 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 		}
 	}
 	expected := []string{
-		"Backup", "ClearLogs", "CloseToTray", "GetLicenseSummary", "GetSettings", "ListLogs",
-		"ListTombstoneLabels", "OpenDataDir", "RequestQuit", "RestoreConfirm", "RestorePreview", "UpdateSettings",
+		"Backup", "CancelKernelInstall", "ClearLogs", "CloseToTray", "GetLicenseSummary", "GetSettings",
+		"InstallOfficialKernel", "ListKernelAdapters", "ListLogs", "OpenDataDir",
+		"PickLocalKernel", "RequestQuit", "RestoreConfirm", "RestorePreview", "SetActiveKernel",
+		"TrustLocalKernel", "UninstallKernel", "UpdateSettings",
 	}
 	if !slices.Equal(names, expected) {
 		t.Fatalf("unexpected exported service methods %v", names)
@@ -113,22 +116,57 @@ func TestFileHandleUsesSelectedSnapshotOnce(t *testing.T) {
 	}
 }
 
-func TestBundledSingBoxDiscovery(t *testing.T) {
-	dir := t.TempDir()
-	if cfg := bundledSingBoxConfigFromDir(dir); cfg.Path != "" || len(cfg.Approved) != 0 {
-		t.Fatalf("unexpected bundled kernel when absent: %+v", cfg)
-	}
-	kernelDir := filepath.Join(dir, "kernels")
-	if err := os.MkdirAll(kernelDir, 0700); err != nil {
+func TestKernelResolutionFromDataDir(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	exePath := filepath.Join(kernelDir, "sing-box.exe")
-	if err := os.WriteFile(exePath, []byte("synthetic"), 0600); err != nil {
+	defer workspace.Close()
+
+	svc := NewWorkspaceServiceWithDir(workspace, dataDir)
+	adapters := *requireGenerationResult(t, svc.ListKernelAdapters(ctx))
+	if len(adapters) != 3 {
+		t.Fatalf("expected 3 kernel adapters, got %d", len(adapters))
+	}
+	if adapters[0].ID != "singbox" || adapters[0].Installed || !adapters[0].Active {
+		t.Fatalf("unexpected initial singbox adapter state: %+v", adapters[0])
+	}
+
+	// SetActiveKernel must reject an uninstalled adapter.
+	if res := svc.SetActiveKernel(ctx, "mihomo"); res.OK || res.Error == nil || res.Error.Code != "KERNEL_NOT_INSTALLED" {
+		t.Fatalf("expected KERNEL_NOT_INSTALLED, got %+v", res)
+	}
+
+	// Simulate an installed official-hash binary under <dataDir>/kernels/singbox/sing-box.exe
+	// using a synthetic trusted local record via runtimeSettings.
+	r := runtimeSettings{
+		ActiveKernelAdapter: "singbox",
+		TrustedKernels:      map[string]TrustedKernel{"singbox": {Version: "1.2.3", SHA256: "deadbeef"}},
+	}
+	if _, cfg := r.resolveKernel(""); cfg.Path != "" {
+		t.Fatalf("expected empty config when dataDir is empty, got %+v", cfg)
+	}
+}
+
+func TestKernelLocalPreviewNeverLeaksPath(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := bundledSingBoxConfigFromDir(dir)
-	if cfg.Path != exePath || !slices.Equal(cfg.Approved[bundledSingBoxSHA256], []string{bundledSingBoxVersion}) {
-		t.Fatalf("bundled kernel discovery mismatch: %+v", cfg)
+	defer workspace.Close()
+
+	svc := NewWorkspaceServiceWithDir(workspace, dataDir)
+	// Invalid/nonexistent file should return structured Problem without leaking path.
+	res := svc.previewLocalKernel(ctx, "singbox", filepath.Join(t.TempDir(), "missing.exe"))
+	if res.OK || res.Error == nil || res.Error.Code != "KERNEL_INSPECT_FAILED" {
+		t.Fatalf("expected KERNEL_INSPECT_FAILED, got %+v", res)
+	}
+	if strings.Contains(res.Error.Message, "missing.exe") {
+		t.Fatalf("error message leaked local path: %q", res.Error.Message)
 	}
 }
 

@@ -29,6 +29,11 @@ export const DeliveryChanged = "delivery.changed";
 export const DiagnosticsChanged = "diagnostics.changed";
 
 /**
+ * Name of the custom event "kernel.install.progress".
+ */
+export const KernelInstallProgress = "kernel.install.progress";
+
+/**
  * Name of the custom event "source.refresh.changed".
  */
 export const SourceRefreshChanged = "source.refresh.changed";

@@ -72,9 +72,34 @@ func NewFetcher() *Fetcher {
 }
 
 func (f *Fetcher) Fetch(ctx context.Context, key []byte, profile RequestProfile, cache Validators) FetchResult {
+	result, contentType := f.fetchRaw(ctx, key, profile, cache)
+	if result.Code != "" || result.Unchanged {
+		return result
+	}
+	// Trust the body over the header: some providers mislabel Base64 or YAML
+	// subscriptions as text/html.
+	result.Input = Parse(result.Input.Raw)
+	result.Code = result.Input.Code
+	if !result.Input.Usable {
+		result.Validators = Validators{}
+		if contentType == "text/html" || contentType == "application/xhtml+xml" {
+			result.Code = "NON_SUBSCRIPTION_PAGE"
+		}
+	}
+	return result
+}
+
+// FetchRaw uses the subscription transport without assuming the document is a
+// node list. A complete configuration is validated by its own parser.
+func (f *Fetcher) FetchRaw(ctx context.Context, key []byte, profile RequestProfile) ([]byte, string) {
+	result, _ := f.fetchRaw(ctx, key, profile, Validators{})
+	return result.Input.Raw, result.Code
+}
+
+func (f *Fetcher) fetchRaw(ctx context.Context, key []byte, profile RequestProfile, cache Validators) (FetchResult, string) {
 	req, identity := sourceRequest(ctx, key, profile)
 	if req == nil {
-		return FetchResult{Code: "INVALID_REQUEST_PROFILE"}
+		return FetchResult{Code: "INVALID_REQUEST_PROFILE"}, ""
 	}
 	if cache.HasSnapshot && cache.Identity == identity {
 		if validHeader(cache.ETag, 1024) {
@@ -87,47 +112,37 @@ func (f *Fetcher) Fetch(ctx context.Context, key []byte, profile RequestProfile,
 	response, err := f.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return FetchResult{Code: "SOURCE_REQUEST_CANCELLED"}
+			return FetchResult{Code: "SOURCE_REQUEST_CANCELLED"}, ""
 		}
-		return FetchResult{Code: "SOURCE_NETWORK_FAILED"}
+		return FetchResult{Code: "SOURCE_NETWORK_FAILED"}, ""
 	}
 	defer response.Body.Close()
 	metadata := readMetadata(response.Header.Get("Subscription-Userinfo"))
 	switch response.StatusCode {
 	case http.StatusNotModified:
 		if req.Header.Get("If-None-Match") == "" && req.Header.Get("If-Modified-Since") == "" {
-			return FetchResult{Code: "SOURCE_NOT_MODIFIED_WITHOUT_CACHE"}
+			return FetchResult{Code: "SOURCE_NOT_MODIFIED_WITHOUT_CACHE"}, ""
 		}
-		return FetchResult{Unchanged: true, Validators: cache, Metadata: metadata}
+		return FetchResult{Unchanged: true, Validators: cache, Metadata: metadata}, ""
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return FetchResult{Code: "SOURCE_AUTH_FAILED", Metadata: metadata}
+		return FetchResult{Code: "SOURCE_AUTH_FAILED", Metadata: metadata}, ""
 	case http.StatusGone:
-		return FetchResult{Code: "SOURCE_GONE", Metadata: metadata}
+		return FetchResult{Code: "SOURCE_GONE", Metadata: metadata}, ""
 	case http.StatusOK:
 	default:
-		return FetchResult{Code: "SOURCE_HTTP_FAILED", Metadata: metadata}
+		return FetchResult{Code: "SOURCE_HTTP_FAILED", Metadata: metadata}, ""
 	}
 	body, code := readSourceBody(response)
 	if code != "" {
-		return FetchResult{Input: source.Input{Raw: body}, Code: code, Metadata: metadata}
+		return FetchResult{Input: source.Input{Raw: body}, Code: code, Metadata: metadata}, ""
 	}
-	// Trust the body over the header: some providers mislabel Base64 or YAML
-	// subscriptions as text/html.
-	input := Parse(body)
 	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if !input.Usable && (contentType == "text/html" || contentType == "application/xhtml+xml") {
-		return FetchResult{Input: input, Metadata: metadata, Code: "NON_SUBSCRIPTION_PAGE"}
-	}
-	result := FetchResult{Input: input, Metadata: metadata, Code: input.Code}
-	if !input.Usable {
-		return result
-	}
-	result.Validators = Validators{Identity: identity, HasSnapshot: true}
+	validators := Validators{Identity: identity, HasSnapshot: true}
 	if value := response.Header.Get("ETag"); validHeader(value, 1024) {
-		result.Validators.ETag = value
+		validators.ETag = value
 	}
-	result.Validators.LastModified = validLastModified(response.Header.Get("Last-Modified"))
-	return result
+	validators.LastModified = validLastModified(response.Header.Get("Last-Modified"))
+	return FetchResult{Input: source.Input{Raw: body}, Metadata: metadata, Validators: validators}, contentType
 }
 
 func sourceRequest(ctx context.Context, key []byte, profile RequestProfile) (*http.Request, string) {

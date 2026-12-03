@@ -53,7 +53,12 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 		if err != nil {
 			readErr = err
 		}
-		runner = probe.Runner{Validator: runtime.validator(), Timeout: timeout}
+		adapterID, validator := runtime.validator(s.workspace.dataDir)
+		runner = probe.Runner{
+			Validator: validator,
+			Adapter:   probe.AdapterForID(adapterID),
+			Timeout:   timeout,
+		}
 	}
 	s.emitTask(hostCtx, task)
 	s.workspace.mu.Unlock()

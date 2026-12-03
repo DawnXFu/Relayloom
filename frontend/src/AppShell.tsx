@@ -2,8 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Tooltip } from 'antd';
 import {
-  ApartmentOutlined, CloudOutlined, DatabaseOutlined, DeploymentUnitOutlined,
-  FileSearchOutlined, FileTextOutlined, ProfileOutlined, SettingOutlined,
+  FileTextOutlined, ProfileOutlined, SettingOutlined,
 } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
@@ -13,22 +12,13 @@ import {
 } from './bindings/events';
 import { NodeConfigurations } from './features/configurations/NodeConfigurations';
 import { ActivityLogsPage } from './features/logs/ActivityLogsPage';
-import { GroupsPage } from './features/resources/GroupsPage';
-import { RulesPage } from './features/resources/RulesPage';
-import { RoutingPage, DNSPage } from './features/policies/PolicyEditors';
 import { WorkspaceSettingsPanel } from './features/settings/WorkspaceSettings';
-import { SourceImports } from './features/sources/SourceImports';
 import { useWorkbench } from './shared/workbench';
 import { t } from './shared/i18n';
 import type { MessageKey } from './shared/i18n';
 
 const navigation = [
   { id: 'configurations', titleKey: 'nav.configurations', icon: ProfileOutlined, page: NodeConfigurations },
-  { id: 'sources', titleKey: 'nav.sources', groupKey: 'nav.group.resources', icon: CloudOutlined, page: SourceImports },
-  { id: 'groups', titleKey: 'nav.groups', groupKey: 'nav.group.resources', icon: ApartmentOutlined, page: GroupsPage },
-  { id: 'rules', titleKey: 'nav.rules', groupKey: 'nav.group.resources', icon: FileSearchOutlined, page: RulesPage },
-  { id: 'routing', titleKey: 'nav.routing', groupKey: 'nav.group.policies', icon: DeploymentUnitOutlined, page: RoutingPage },
-  { id: 'dns', titleKey: 'nav.dns', groupKey: 'nav.group.policies', icon: DatabaseOutlined, page: DNSPage },
   { id: 'logs', titleKey: 'nav.logs', groupKey: 'nav.group.system', icon: FileTextOutlined, page: ActivityLogsPage },
   { id: 'settings', titleKey: 'nav.settings', groupKey: 'nav.group.system', icon: SettingOutlined, page: WorkspaceSettingsPanel },
 ] as const satisfies readonly { id: string; titleKey: MessageKey; groupKey?: MessageKey; icon: unknown; page: unknown }[];
@@ -69,8 +59,8 @@ export function AppShell(): ReactNode {
     };
     const remove = [
       Events.On(WorkspaceChanged, () => { void query.invalidateQueries(); }),
-      Events.On(DefinitionChanged, invalidate('sources', 'groups', 'rules', 'routing', 'dns', 'configurations', 'artifact', 'detection', 'diagnostics')),
-      Events.On(SourceRefreshChanged, invalidate('sources', 'groups', 'configurations', 'artifact', 'detection', 'diagnostics')),
+      Events.On(DefinitionChanged, invalidate('sources', 'configurations', 'artifact', 'detection', 'diagnostics')),
+      Events.On(SourceRefreshChanged, invalidate('sources', 'configurations', 'artifact', 'detection', 'diagnostics')),
       Events.On(TargetGenerationChanged, invalidate('artifact', 'diagnostics')),
       Events.On(DeliveryChanged, invalidate('subscription', 'diagnostics')),
       Events.On(TaskChanged, invalidate('tasks', 'detection', 'diagnostics')),
@@ -79,6 +69,17 @@ export function AppShell(): ReactNode {
     ];
     return () => remove.forEach((unsubscribe) => unsubscribe());
   }, [query]);
+  useEffect(() => {
+    const onNavigate = (event: Event) => {
+      const targetId = (event as CustomEvent<string>).detail;
+      const target = navigation.find((item) => item.id === targetId);
+      if (target && target.id !== page.id) {
+        wb.guard(() => { wb.closeDrawer(); wb.locate(undefined); setPage(target); localStorage.setItem('relayloom.page', target.id); });
+      }
+    };
+    window.addEventListener('relayloom:navigate', onNavigate);
+    return () => window.removeEventListener('relayloom:navigate', onNavigate);
+  }, [page.id, wb]);
   const Page = page.page;
   return <div className={'app-shell' + (collapsed ? ' collapsed' : '')}>
     <aside className="sidebar">

@@ -158,10 +158,14 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 			tag := generation.StableTag("rule", node.ID)
 			format := formats[provider.Rule.Format]
 			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[provider.Rule.MatchKind]
+			interval := 86400
+			if node.RefreshSeconds != nil {
+				interval = *node.RefreshSeconds
+			}
 			ruleProviders[tag] = map[string]any{
 				"type": "http", "behavior": behavior, "format": format, "url": provider.Rule.URL,
 				"proxy":    generation.OutboundTag(provider.Outbound),
-				"interval": 86400,
+				"interval": interval,
 			}
 		}
 	}

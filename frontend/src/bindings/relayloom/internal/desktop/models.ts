@@ -84,14 +84,6 @@ export interface BatchManualDraft {
     "sourceId"?: string;
 }
 
-/**
- * BatchRuleImpact is the confirmation payload for a multi-selection delete.
- */
-export interface BatchRuleImpact {
-    "token": string;
-    "dependents": string[] | null;
-}
-
 export interface ChangeEvent {
     "type": string;
     "seq": string;
@@ -114,9 +106,108 @@ export interface ConfigImpact {
     "dependents"?: string[] | null;
 }
 
-export interface DNSDraft {
-    "policy": resources$0.DNSPolicy;
-    "expectedRevision"?: string;
+export interface ConfigurationChange {
+    "configId": string;
+    "expectedRevision": string;
+    "kind": string;
+    "resource": resources$0.Ref;
+    "members"?: resources$0.Ref[] | null;
+    "reselect"?: resources$0.Ref[] | null;
+    "fixed"?: resources$0.Ref | null;
+    "groupName"?: string;
+    "groupMode"?: string;
+    "routing"?: resources$0.EmbeddedRouting | null;
+    "dns"?: resources$0.EmbeddedDNS | null;
+    "targets"?: resources$0.Target[] | null;
+    "scope"?: resources$0.Ref[] | null;
+    "confirmed"?: boolean;
+}
+
+export interface ConfigurationDeleteImpact {
+    "revision": string;
+    "dependents": resources$0.Ref[] | null;
+    "targetIds": string[] | null;
+}
+
+export interface ConfigurationDeleteImpactRequest {
+    "configId": string;
+    "resource": resources$0.Ref;
+}
+
+export interface ConfigurationDeleteRequest {
+    "configId": string;
+    "expectedRevision": string;
+    "confirmed": boolean;
+}
+
+export interface ConfigurationImportRequest {
+    "name": string;
+    "url"?: string;
+    "fileHandle"?: string;
+}
+
+export interface ConfigurationImportResult {
+    "configuration": resources$0.Configuration;
+    "sourceCount": number;
+    "nodeCount": number;
+    "issues": FieldIssue[] | null;
+}
+
+export interface ConfigurationRefreshRequest {
+    "configId": string;
+    "sourceId"?: string;
+}
+
+export interface ConfigurationResourceImport {
+    "configId": string;
+    "expectedRevision": string;
+    "name": string;
+    "text"?: string;
+    "url"?: string;
+}
+
+export interface ConfigurationResourceResult {
+    "id": string;
+    "revision": string;
+}
+
+export interface ConfigurationTree {
+    "revision": string;
+    "sources": ConfigurationTreeSource[] | null;
+    "members": resources$0.MemberEdge[] | null;
+    "routingMode": string;
+    "dnsMode": string;
+    "localRouting": resources$0.EmbeddedRouting;
+    "localDns": resources$0.EmbeddedDNS;
+    "remote": boolean;
+    "hasOrigin": boolean;
+    "managedGroups": string[] | null;
+    "managedRuleSets": string[] | null;
+    "suppressed": resources$0.Ref[] | null;
+    "suppressedLabels"?: { [_ in string]?: string } | null;
+    "restorable": resources$0.Ref[] | null;
+}
+
+export interface ConfigurationTreeNode {
+    "id": string;
+    "definitionId": string;
+    "name": string;
+    "managed": boolean;
+    "missing": boolean;
+}
+
+export interface ConfigurationTreeRequest {
+    "configId": string;
+    "path"?: resources$0.Ref[] | null;
+}
+
+export interface ConfigurationTreeSource {
+    "id": string;
+    "name": string;
+    "remote": boolean;
+    "managed": boolean;
+    "missing": boolean;
+    "nodes": ConfigurationTreeNode[] | null;
 }
 
 export interface DefinitionSummary {
@@ -163,11 +254,6 @@ export interface Diagnostic {
     "impact": string;
     "action"?: string;
     "time": string;
-}
-
-export interface DiagnosticImpact {
-    "configurationIds": string[] | null;
-    "targetIds": string[] | null;
 }
 
 export interface DiagnosticQuery {
@@ -223,31 +309,8 @@ export interface FileAction {
     "cancelled": boolean;
 }
 
-export interface GroupCandidate {
-    "ref": resources$0.Ref;
-    "name": string;
-}
-
-export interface GroupCandidateRequest {
-    "owner"?: string;
-}
-
-export interface GroupCandidates {
-    "items": GroupCandidate[] | null;
-}
-
 export interface GroupConfirmation {
     "token": string;
-}
-
-export interface GroupDraft {
-    "id"?: string;
-    "owner"?: string;
-    "name": string;
-    "mode": string;
-    "members": resources$0.Ref[] | null;
-    "selected"?: resources$0.Ref | null;
-    "expectedRevision"?: string;
 }
 
 export interface GroupEdit {
@@ -255,16 +318,6 @@ export interface GroupEdit {
     "owner"?: string;
     "name"?: string;
     "expectedRevision": string;
-}
-
-export interface GroupImpact {
-    "token": string;
-    "dependents": string[] | null;
-}
-
-export interface GroupList {
-    "items": resources$0.Group[] | null;
-    "snapshotSeq": string;
 }
 
 export interface GroupRequest {
@@ -302,6 +355,34 @@ export interface ImportedSourceChange {
     "sourceId": string;
     "entryId": string;
     "changeSeq": string;
+}
+
+export interface InstallKernelRequest {
+    "adapterId": string;
+    "proxyUrl"?: string;
+}
+
+export interface KernelAdapterStatus {
+    "id": string;
+    "name": string;
+    "license": string;
+    "officialVersion": string;
+    "officialSha256": string;
+    "installed": boolean;
+    "active": boolean;
+    "installedVersion"?: string;
+    "installedSha256"?: string;
+    "trustedLocal"?: boolean;
+    "supportedProtocols": string[] | null;
+}
+
+export interface LocalKernelPreview {
+    "cancelled": boolean;
+    "token"?: string;
+    "adapterId"?: string;
+    "version"?: string;
+    "sha256"?: string;
+    "matchesManifest"?: boolean;
 }
 
 export interface ManualDefinitionDraft {
@@ -434,25 +515,14 @@ export interface RetryDetectionRequest {
     "requestId": string;
 }
 
-export interface RoutingDraft {
-    "id"?: string;
-    "name": string;
-    "expectedRevision"?: string;
-    "classifications": resources$0.Classification[] | null;
-}
-
-export interface RuleCopyRequest {
-    "id": string;
-    "name": string;
-    "expectedRevision": string;
-}
-
 export interface RuleImpactRequest {
     "id": string;
     "expectedRevision": string;
 }
 
 export interface RulePackCommitRequest {
+    "configId": string;
+    "expectedRevision"?: string;
     "builtinPackId"?: string;
     "pack"?: resources$0.RulePack | null;
     "selectedSetKeys"?: string[] | null;
@@ -470,6 +540,7 @@ export interface RulePackExport {
 }
 
 export interface RulePackExportRequest {
+    "configId": string;
     "ruleSetIds": string[] | null;
     "packMeta": resources$0.RulePackMeta;
 }
@@ -479,21 +550,10 @@ export interface RulePackPreview {
     "pack"?: resources$0.RulePack | null;
 }
 
-export interface RuleSetDraft {
-    "id"?: string;
-    "name": string;
-    "sourceKind": string;
-    "atoms"?: resources$0.RuleAtom[] | null;
-    "remote"?: resources$0.RemoteRule | null;
-    "remoteVariants"?: resources$0.RemoteVariants | null;
-    "geo"?: resources$0.GeoRule | null;
-    "inputHandle"?: string;
-    "expectedRevision"?: string;
-}
-
 export interface ScopePreviewRequest {
     "configId": string;
     "scope": resources$0.Ref[] | null;
+    "groups"?: resources$0.Group[] | null;
 }
 
 export interface SettingsUpdate {
@@ -601,17 +661,10 @@ export interface SubscriptionStatus {
     "diagnostic"?: Diagnostic | null;
 }
 
-/**
- * TombstoneLabel is the saved display name of a deleted object.
- */
-export interface TombstoneLabel {
-    "id": string;
-    "kind": string;
-    "name": string;
-}
-
-export interface TombstoneLabelList {
-    "items": TombstoneLabel[] | null;
+export interface TrustLocalKernelRequest {
+    "token": string;
+    "adapterId": string;
+    "sha256": string;
 }
 
 export interface WorkspaceSettings {
@@ -621,6 +674,7 @@ export interface WorkspaceSettings {
     "detectionUrl": string;
     "detectionTargets": DetectionTarget[] | null;
     "activeDetectionTargetId": string;
+    "activeKernelAdapter": string;
     "closeBehavior": string;
 
     /**

@@ -1,4 +1,6 @@
 # 03 技术设计
+
+2026-12-03 · [配置后端正式规格（0039）](CONFIGURATION-BACKEND-SPEC.md) 定义完整导入、配置私有资源、原子刷新、人工规则与 DNS、demo 一次性转换；已完成实施与 AC-0039-01～07 验证，见 [0039 验收证据](../validation/0039-EVIDENCE.md)。
 2026-11-28 · G3 已正式冻结，G4 已获授权。C-01～07 完整验证按批准的责任阶段继续。 [0025](../decisions/0025-g3-freeze-g4-authorization.md) · [证据索引](G3-02-validation-results.md) · [依赖基线](dependency-baseline.md) · [整体审核](G3-07-freeze-review.md)
 | 项 | 权威候选正文及状态 |
 |---|---|

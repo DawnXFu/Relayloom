@@ -11,38 +11,48 @@ func TestGroupValidationAndDynamicScope(t *testing.T) {
 	source := Ref{Kind: "source", ID: "source"}
 	child := Ref{Kind: "group", ID: "child"}
 	root := Ref{Kind: "group", ID: "root"}
-	graph := GroupGraph{
+	catalog := WorkspaceCatalog{
 		Identities: map[string]Identity{
-			"node": {Kind: "proxy_node"}, "other": {Kind: "proxy_node"}, "missing": {Kind: "proxy_node", Missing: true},
-			"source": {Kind: "source"}, "child": {Kind: "proxy_group"}, "root": {Kind: "proxy_group"},
-			"private": {Kind: "proxy_group", Owner: "config"},
-		},
-		Groups: map[string]Group{
-			"child": {ID: "child", Name: "Child", Mode: "select", Members: []Ref{node, root}},
+			"node":    {Kind: "proxy_node"},
+			"other":   {Kind: "proxy_node"},
+			"missing": {Kind: "proxy_node", Missing: true},
+			"source":  {Kind: "source"},
 		},
 		SourceNodes: map[string][]string{"source": {"node", "other"}},
 	}
-	group := Group{ID: "root", Name: "Root", Mode: "select", Members: []Ref{node, source, child}}
-	if issue := graph.Validate(group, nil); issue == nil || issue.Code != "CYCLE_DETECTED" {
+	cyclicGroups := []Group{
+		{ID: "child", Name: "Child", Mode: "select", Members: []Ref{node, root}},
+		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{node, source, child}},
+	}
+	if issue := ValidateEmbeddedGroups(catalog, cyclicGroups, nil); issue == nil || issue.Code != "CYCLE_DETECTED" {
 		t.Fatalf("cycle result: %+v", issue)
 	}
-	graph.Groups["child"] = Group{ID: "child", Name: "Child", Mode: "select", Members: []Ref{node}}
-	if issue := graph.Validate(group, nil); issue != nil {
+	validGroups := []Group{
+		{ID: "child", Name: "Child", Mode: "select", Members: []Ref{node}},
+		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{node, source, child}},
+	}
+	if issue := ValidateEmbeddedGroups(catalog, validGroups, nil); issue != nil {
 		t.Fatalf("unexpected issue: %+v", issue)
 	}
-	graph.Groups["root"] = group
-	if scope := graph.Expand([]Ref{root, missing}); !slices.Equal(scope.Nodes, []string{"node", "other"}) || !slices.Equal(scope.Missing, []Ref{missing}) {
+	if scope := expandRefs(catalog, validGroups, []Ref{root, missing}); !slices.Equal(scope.Nodes, []string{"node", "other"}) || !slices.Equal(scope.Missing, []Ref{missing}) {
 		t.Fatalf("scope: %+v", scope)
 	}
-	group.Members = append(group.Members, Ref{Kind: "group", ID: "private"})
-	if issue := graph.Validate(group, nil); issue == nil || issue.Code != "OWNERSHIP_VIOLATION" {
-		t.Fatalf("ownership result: %+v", issue)
+	missingGroups := []Group{
+		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{missing}},
 	}
-	group.Members = []Ref{missing}
-	if issue := graph.Validate(group, nil); issue == nil || issue.Code != "INVALID_REFERENCE" {
+	if issue := ValidateEmbeddedGroups(catalog, missingGroups, nil); issue == nil || issue.Code != "INVALID_REFERENCE" {
 		t.Fatalf("new missing reference result: %+v", issue)
 	}
-	if issue := graph.Validate(group, &group); issue != nil {
+	if issue := ValidateEmbeddedGroups(catalog, missingGroups, missingGroups); issue != nil {
 		t.Fatalf("retaining an existing missing reference failed: %+v", issue)
+	}
+	missingChildGroup := []Group{
+		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{child}},
+	}
+	if issue := ValidateEmbeddedGroups(catalog, missingChildGroup, nil); issue == nil || issue.Code != "INVALID_REFERENCE" {
+		t.Fatalf("new missing child group result: %+v", issue)
+	}
+	if issue := ValidateEmbeddedGroups(catalog, missingChildGroup, validGroups); issue != nil {
+		t.Fatalf("retaining an existing missing child group reference failed: %+v", issue)
 	}
 }

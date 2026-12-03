@@ -3,8 +3,6 @@ package desktop
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -19,8 +17,7 @@ import (
 )
 
 const (
-	bundledSingBoxVersion = "1.14.6"
-	bundledSingBoxSHA256  = "fc8ccbf26ea9d351ec3d7484e6420427513aca2b3d9520b5d68f23efa2f7d419"
+	defaultKernelAdapter = "singbox"
 
 	// defaultTestURL is the built-in latency-test target used when nothing else
 	// is configured.
@@ -51,23 +48,9 @@ func cloneDetectionTargets(values []DetectionTarget) []DetectionTarget {
 	return append([]DetectionTarget(nil), values...)
 }
 
-func bundledSingBoxConfigFromDir(dir string) kernel.BinaryConfig {
-	candidate := filepath.Join(dir, "kernels", "sing-box.exe")
-	if info, err := os.Lstat(candidate); err == nil && info.Mode().IsRegular() {
-		return kernel.BinaryConfig{
-			Path:     candidate,
-			Approved: map[string][]string{bundledSingBoxSHA256: {bundledSingBoxVersion}},
-		}
-	}
-	return kernel.BinaryConfig{}
-}
-
-func bundledSingBoxBinary() kernel.BinaryConfig {
-	exe, err := os.Executable()
-	if err != nil {
-		return kernel.BinaryConfig{}
-	}
-	return bundledSingBoxConfigFromDir(filepath.Dir(exe))
+type TrustedKernel struct {
+	Version string `json:"version"`
+	SHA256  string `json:"sha256"`
 }
 
 func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
@@ -84,7 +67,8 @@ func settingsView(s sqlite.Settings, r runtimeSettings) WorkspaceSettings {
 		RefreshMinutes: refresh, SubscriptionPort: s.SubscriptionPort, Revision: strconv.FormatInt(s.Revision, 10),
 		DetectionURL: r.testURL(), CloseBehavior: behavior,
 		DetectionTargets: r.targets(), ActiveDetectionTargetID: r.activeTargetID(),
-		Language: language, EffectiveLanguage: locales.Resolve(language),
+		ActiveKernelAdapter: r.activeKernelAdapter(),
+		Language:            language, EffectiveLanguage: locales.Resolve(language),
 		Geo: r.geoSettings(),
 	}
 }
@@ -106,8 +90,33 @@ type runtimeSettings struct {
 	CloseBehavior       string            `json:"closeBehavior,omitempty"`
 	// Language stores the preference ("auto" or a concrete locale). Workspaces
 	// saved before the setting existed default to following the system.
-	Language string                  `json:"language,omitempty"`
-	Geo      *generation.GeoSettings `json:"geo,omitempty"`
+	Language            string                   `json:"language,omitempty"`
+	Geo                 *generation.GeoSettings  `json:"geo,omitempty"`
+	ActiveKernelAdapter string                   `json:"activeKernelAdapter,omitempty"`
+	TrustedKernels      map[string]TrustedKernel `json:"trustedKernels,omitempty"`
+}
+
+func (r runtimeSettings) activeKernelAdapter() string {
+	switch r.ActiveKernelAdapter {
+	case "singbox", "mihomo", "xray":
+		return r.ActiveKernelAdapter
+	default:
+		return defaultKernelAdapter
+	}
+}
+
+func (r runtimeSettings) resolveKernel(dataDir string) (string, kernel.BinaryConfig) {
+	adapterID := r.activeKernelAdapter()
+	if strings.TrimSpace(dataDir) == "" {
+		return adapterID, kernel.BinaryConfig{AdapterID: adapterID}
+	}
+	mgr := kernel.NewManager(dataDir)
+	trusted := r.TrustedKernels[adapterID]
+	cfg, _, err := mgr.ResolveBinary(adapterID, trusted.Version, trusted.SHA256)
+	if err != nil {
+		return adapterID, kernel.BinaryConfig{AdapterID: adapterID}
+	}
+	return adapterID, cfg
 }
 
 // language returns the stored preference, defaulting to "auto".
@@ -136,8 +145,9 @@ func loadRuntimeSettings(ctx context.Context, workspace *sqlite.Workspace) (runt
 	return value, err
 }
 
-func (r runtimeSettings) validator() *kernel.Validator {
-	return kernel.NewValidator(kernel.KernelConfig{SingBox: bundledSingBoxBinary()})
+func (r runtimeSettings) validator(dataDir string) (string, *kernel.Validator) {
+	adapterID, cfg := r.resolveKernel(dataDir)
+	return adapterID, kernel.NewValidator(kernel.KernelConfig{SingBox: cfg})
 }
 
 // legacyURL is the address an older workspace saved before selectable targets

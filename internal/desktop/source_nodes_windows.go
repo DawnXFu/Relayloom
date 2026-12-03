@@ -152,11 +152,11 @@ func (s *SourceService) ListNodes(ctx context.Context, request SourceRequest) Re
 func (s *SourceService) GetNode(ctx context.Context, request GroupRequest) Result[SourceNodeSummary] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	graph, err := s.workspace.workspace.GroupGraph(ctx)
+	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
 	if err != nil {
 		return problemKey[SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed4", nil)
 	}
-	nodes, err := s.listNodes(ctx, graph.Identities[request.ID].Owner)
+	nodes, err := s.listNodes(ctx, catalog.Identities[request.ID].Owner)
 	if err == nil {
 		for _, node := range nodes {
 			if node.ID == request.ID {
@@ -170,11 +170,11 @@ func (s *SourceService) GetNode(ctx context.Context, request GroupRequest) Resul
 func (s *SourceService) getDefinition(ctx context.Context, request GroupRequest) Result[DefinitionSummary] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	graph, err := s.workspace.workspace.GroupGraph(ctx)
+	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
 	if err != nil {
 		return problemKey[DefinitionSummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed5", nil)
 	}
-	nodes, err := s.listNodes(ctx, graph.Identities[graph.Identities[request.ID].Owner].Owner)
+	nodes, err := s.listNodes(ctx, catalog.Identities[catalog.Identities[request.ID].Owner].Owner)
 	if err == nil {
 		for _, node := range nodes {
 			for _, definition := range node.Definitions {

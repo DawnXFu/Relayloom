@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Space } from 'antd';
+import { Alert, Button, Modal, Space } from 'antd';
 import { DeleteOutlined, EditOutlined, FileSearchOutlined, ReloadOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { SourceService } from '../../bindings/relayloom/internal/desktop';
@@ -39,7 +39,7 @@ export function SourceImports() {
     queryFn: ({ pageParam }) => read(SourceService.List({ cursor: pageParam })),
     getNextPageParam: (page) => page.nextCursor || undefined });
   const rows = sources.data?.pages.flatMap(page => page.items ?? []) ?? [];
-  const { tasks, activeTask, detectScope, detectDefinition, cancelTask, pendingDefs, pendingScope } = useSourceDetection();
+  const { tasks, activeTask, detectScope, detectDefinition, cancelTask, pendingDefs, pendingScope, kernelGuide, closeKernelGuide } = useSourceDetection();
 
   function previewDelete(row: SourceSummary) {
     action.run(async () => {
@@ -114,6 +114,7 @@ export function SourceImports() {
           <SourceNodes source={source} tasks={tasks} pendingDefs={pendingDefs}
             scopePending={Boolean(pendingScope && (pendingScope.scope === 'all' || pendingScope.subjectId === source.id))}
             onDetect={(definition) => detectDefinition(definition.id)}
+            onCancel={(taskId) => void cancelTask(taskId)}
             onEdit={(definition) => setEditingNode({ definition, sourceId: source.id })}
             onDelete={(definition) => previewDeleteNode(definition, source.id)} />
         </EntityCard>)}
@@ -128,6 +129,15 @@ export function SourceImports() {
     {editingNode && <ManualEditor existing={editingNode.definition} sourceId={editingNode.sourceId}
       close={() => setEditingNode(undefined)} />}
     <ConfirmCardModal card={confirm} close={() => setConfirm(undefined)} />
+    <Modal open={kernelGuide} centered width={460} title={t('src.kernelGuide.title')}
+      okText={t('src.kernelGuide.goSettings')} cancelText={t('common.cancel')}
+      onCancel={closeKernelGuide}
+      onOk={() => {
+        closeKernelGuide();
+        window.dispatchEvent(new CustomEvent('relayloom:navigate', { detail: 'settings' }));
+      }}>
+      <p>{t('src.kernelGuide.description')}</p>
+    </Modal>
   </section>;
 }
 

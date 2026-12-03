@@ -93,7 +93,10 @@
     "src.impact.resources": "受影响的资源与配置",
     "src.impact.count": "{label}（{count}）",
     "src.deleteNode.description": "删除该连接定义后，{count} 个逻辑节点失去来源。",
-    "src.deleteNode.none": "没有代理组或配置引用该节点。"
+    "src.deleteNode.none": "没有代理组或配置引用该节点。",
+    "src.kernelGuide.title": "尚未就绪的检测内核",
+    "src.kernelGuide.description": "连通性检测需要先安装并激活一个检测内核（sing-box、Mihomo 或 Xray-core）。请前往设置页一键安装官方版本或导入本地可执行文件。",
+    "src.kernelGuide.goSettings": "前往设置"
   },
   "en-US": {
     "src.kind.url": "Subscription",
@@ -189,6 +192,9 @@
     "src.impact.resources": "Affected resources and configurations",
     "src.impact.count": "{label} ({count})",
     "src.deleteNode.description": "After this connection definition is deleted, {count} logical nodes lose their source.",
-    "src.deleteNode.none": "No proxy groups or configurations reference this node."
+    "src.deleteNode.none": "No proxy groups or configurations reference this node.",
+    "src.kernelGuide.title": "Detection kernel required",
+    "src.kernelGuide.description": "Connectivity checks require an installed and active detection kernel (sing-box, Mihomo, or Xray-core). Open Settings to install an official build or import a local executable.",
+    "src.kernelGuide.goSettings": "Go to Settings"
   }
 }

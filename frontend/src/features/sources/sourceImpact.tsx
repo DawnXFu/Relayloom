@@ -1,7 +1,7 @@
 import { SourceService } from '../../bindings/relayloom/internal/desktop';
 import type { DefinitionSummary } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
-import { useMissingLabels, useResourceNames } from '../../shared/catalog';
+import { useResourceNames } from '../../shared/catalog';
 import { t } from '../../shared/i18nCore';
 import { missingReferenceLabel } from '../../shared/presentation';
 import type { ConfirmCard } from '../../shared/workbench';
@@ -18,9 +18,8 @@ export function DependencySummary({ groups, configurations }: { groups: string[]
 
 function DependencyList({ label, ids }: { label: string; ids: string[] }) {
   const names = useResourceNames();
-  const tombstones = useMissingLabels().data;
   return <div><strong>{t('src.impact.count', { label, count: ids.length })}</strong>
-    {ids.length > 0 && <ul>{ids.map((id) => <li key={id}>{names.get(id) ?? missingReferenceLabel(undefined, tombstones?.get(id))}</li>)}</ul>}
+    {ids.length > 0 && <ul>{ids.map((id) => <li key={id}>{names.get(id) ?? missingReferenceLabel(undefined, undefined)}</li>)}</ul>}
   </div>;
 }
 
