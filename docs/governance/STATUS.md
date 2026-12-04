@@ -26,7 +26,19 @@ G4 回归复核通过。Go production tests 119 项（含子用例），Go vet �
 
 ## 下一步
 
+2026-12-03：已完成 **0040 Phase A（决策与追溯）** 文档编制：[0040 决策](../decisions/0040-config-first-ui-and-workspace-policies.md) 与 [0040 UI 与策略规格](../technical-design/0040-UI-AND-POLICY-SPEC.md) 确立 4 组 8 入口配置优先工作台与工作区级 `RuleSet`/`RoutingPolicy`/`DnsPolicy` 所有权，同时保留 0039 配置私有来源/节点/代理组与 0038 `MPL-2.0` 多内核适配器，并同步更新 [PRD v2.2](../requirements/PRD-v2.2.md)、[MVP v2.2](../requirements/MVP-v2.2.md) 与 [计划书](../implementation/PLAN.md)（`0040-B`～`0040-H`）。当前源码、SQLite schema（`v3`）与便携包均未改动，待用户审核批准后再按阶段推进实施；G5 真机验收与 G6 发布仍待独立完成与授权。
+
 2026-12-03 已完成 [0039 配置后端规格](../technical-design/CONFIGURATION-BACKEND-SPEC.md) 全部实施、前端配置工作台与双语词典对齐（1,943 键）、`AC-0039-01`～`07` 验收（含真实 `Mihomo Meta v1.19.34` 换源切换节点与现有 demo 工作区备份/转换/启用），并完成单文件便携包重打包（SHA-256 `087d58f4dccca975d1ed7af829a5907ddcce12b4b83c4a96864635ddf87c7971`）。证据见 [0039 验收证据](../validation/0039-EVIDENCE.md) 与 [计划书](../implementation/PLAN.md)。
+
+2026-12-04：已完成 **0040 Phase B～E**：Design System 与 4 组 8 入口工作台（B/C）、资源与系统页归一（D）、策略领域与 `v3 → v4` 持久化迁移（E）。证据：词典 2243 键、前端单测 75/75、生产构建通过、`go vet -tags production ./...` 0 问题、非 desktop 包全部通过、desktop 67 PASS / 1 SKIP、Wails 绑定零 diff；迁移测试覆盖备份、版本拒绝、v3 合法数据容忍（悬空引用、空上游、长名称）与损坏载荷回滚。复审两轮（修复后 PASS），详见 [计划书](../implementation/PLAN.md) 0040 台账。下一步为 Phase F（分流策略目录与详情页）与 Phase G（DNS 策略），随后 Phase H 全量回归；G5 真机验收与 G6 发布仍待独立授权。
+
+2026-12-04：已完成 **0040 Phase F**（分流策略一级目录与详情页）。目录含搜索/新建/复制/删除（`PolicyUsage` 影响确认）、模式与末尾兜底摘要；详情含策略设置、真实生效顺序（本地/订阅分层与“本地优先”明示）、唯一末尾兜底保护与引用配置。校验与后端 `ValidateRoutingPolicy` / `validateDormantRoutingLayer` 对齐：名称/规则名按 UTF-8 字节 160、replace 空本地层 Final、overlay 非法本地 Final 显式修复、follow dormant 层、Final 不得携带规则集；删除/复制经草稿守卫。证据：词典 2309 键、前端单测 87/87（`phaseFViewModels.test.mjs` 12 项）、生产构建通过；独立复审两轮（第一轮 D1–D6 修复后第二轮 PASS）。复审遗留轻微项已记入 [计划书](../implementation/PLAN.md)。下一步 Phase G（DNS 策略），随后 Phase H 全量回归。
+
+2026-12-04：已完成 **0040 Phase G**（DNS 策略一级目录与详情页）。目录展示名称、模式（follow/local）、引用配置数、默认解析器、解析器数、域名匹配数，支持搜索/新建/复制/删除与影响确认；详情含五大区块，follow 只读、`follow ↔ local` 显式确认（覆盖休眠本地层时文案明示），切换 local 时以上游定义克隆并重映射默认/引导/匹配 ID。校验与 `ValidateDnsPolicy` / `validateDNSLayer` 对齐：名称字节上限、解析器/匹配上限、地址协议与 path/端口/zone/userinfo/域名边界、引导环、默认解析器、匹配规则集存在且适用、历史悬空引用按 `prevMatches` 精确容错。证据：词典 2362 键、前端单测 109/109（`phaseGDnsViewModels.test.mjs` 22 项）、生产构建通过；独立复审 PASS，并在聚焦确认中关闭 G-1～G-4 与三项地址边界问题。下一步 Phase H 全量回归与手工走查。
+
+2026-12-04：**0040 Phase H 自动化回归完成**。`node locales/merge.mjs --check`（2362 键）、`npm --prefix frontend test`（109/109）、`npm --prefix frontend run build`、`go vet -tags production ./...`（0 问题）、非 desktop 全包通过、`internal/desktop` 仓库内预编译二进制 68 PASS / 1 SKIP、Wails 绑定重新生成零 diff；三项 0040-E 遗留测试（迁移部分写入回滚、`PolicyName` 中间 rune 截断、共享策略双配置再生成与诊断）已补齐并经独立复审 PASS。`go test ./...` 直接执行 desktop 二进制仍被本机安全软件拦截（`Access is denied`），按 `go test -c` + 仓库内 `TMP`/`TEMP` 运行。**尚未完成**：1440/1024/640/390 视口手工走查；重打包与 G5 证据刷新需用户单独授权；未提交、未推送。
+
+2026-12-04：**架构清理与重构（R1～R6，Batch 1～4B）全部完成**。依据 `local-review/architecture-remediation-plan.md` 完成：高危止血与死代码清理（R1）、统一结构化领域校验 `ValidationIssue` 与确定性 `Connection` 指纹（R2）、重建 `application` 用例层并削薄 `desktop` 剥离 `delivery`/`platform` 基础设施（R3）、抽象 `TargetCompiler` 并消除 `adapters` 横向依赖及收口 `sqlite` 19 张表 DDL（R4）、拆分前端巨型页面与引入 `RuleSet.builtinKey`（R5）、收拢 `desktop.OpenHost` 宿主装配与补齐 5 项 Go 分层依赖测试及前端静态门禁（R6），仓库内 `.tmp`/`.tmp_test` 已清理。协调侧验证通过：`node locales/merge.mjs --check`（2272 键）、`npm --prefix frontend test`（113/113）、`npm --prefix frontend run build`、`go vet -tags production ./...`、`go test -v ./internal/architecture/...`（5/5）、非 desktop Go 全包 `226 passed in 25 packages`、`cmd/relayloom` 零 `infrastructure` 导入；Worker 原生终端预编译 `internal/desktop` 全量 PASS（本机 `wails3` 未安装未重跑绑定生成）。**尚未完成**：1440/1024/640/390 视口手工走查、真实外网与打包/G5 证据刷新、Git 提交与 G6 发布（均待用户单独授权）。
 
 按 [G5 验收计划](../validation/G5-PLAN.md) 与走查清单继续完成剩余人工/真实外网场景项后，形成 G5 闭合决策；G6 发布及合入/推送另行授权。
 
