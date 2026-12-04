@@ -17,17 +17,15 @@ import (
 	"time"
 
 	detectionapp "relayloom/internal/application/detection"
-	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
-	"relayloom/internal/infrastructure/kernel"
 )
 
 const connectTimeout = 10 * time.Second
 
 type Runner struct {
-	Validator *kernel.Validator
-	Adapter   Adapter
+	Stager  Stager
+	Adapter Adapter
 	// Timeout optionally widens the kernel staging window for a long batch.
 	// Zero keeps the validator's default (30s).
 	Timeout time.Duration
@@ -55,7 +53,7 @@ func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarg
 		}
 		return code
 	}
-	if r.Validator == nil {
+	if r.Stager == nil {
 		return reportRemaining("KERNEL_NOT_CONFIGURED")
 	}
 	adapter := r.adapter()
@@ -64,24 +62,24 @@ func (r Runner) ProbeBatch(ctx context.Context, targets []detectionapp.ProbeTarg
 			if ctx.Err() != nil {
 				break
 			}
-			report(i, probeTarget(ctx, home, executable, adapter, target))
+			report(i, probeTarget(ctx, r.Stager, home, executable, adapter, target))
 			next = i + 1
 		}
 		return nil
 	}
-	var diagnostics []generation.Diagnostic
+	var judgments []Judgment
 	if r.Timeout > 0 {
-		diagnostics = r.Validator.WithApprovedBinaryTimeout(ctx, r.Timeout, run)
+		judgments = r.Stager.WithApprovedBinaryTimeout(ctx, r.Timeout, run)
 	} else {
-		diagnostics = r.Validator.WithApprovedBinary(ctx, run)
+		judgments = r.Stager.WithApprovedBinary(ctx, run)
 	}
-	if len(diagnostics) > 0 {
-		return reportRemaining(diagnostics[0].Code)
+	if len(judgments) > 0 {
+		return reportRemaining(judgments[0].Code)
 	}
 	return ""
 }
 
-func probeTarget(ctx context.Context, home, executable string, adapter Adapter, target detectionapp.ProbeTarget) detection.Result {
+func probeTarget(ctx context.Context, stager Stager, home, executable string, adapter Adapter, target detectionapp.ProbeTarget) detection.Result {
 	result := detection.Result{TCPState: detection.NotTested, UDPState: detection.NotTested}
 	if target.Endpoint.TCPURL == "" && target.Endpoint.UDPAddress == "" {
 		markProbeIndeterminate(&result, target.Endpoint, "PROBE_ENDPOINT_NOT_CONFIGURED")
@@ -94,7 +92,7 @@ func probeTarget(ctx context.Context, home, executable string, adapter Adapter, 
 		markProbeIndeterminate(&result, target.Endpoint, reason)
 		return result
 	}
-	if err := runKernelProbe(ctx, home, executable, adapter, target.Connection, target.Endpoint, &result); err != nil {
+	if err := runKernelProbe(ctx, stager, home, executable, adapter, target.Connection, target.Endpoint, &result); err != nil {
 		markProbeIndeterminate(&result, target.Endpoint, "PROBE_START_FAILED")
 	}
 	return result
@@ -110,7 +108,7 @@ func markProbeIndeterminate(result *detection.Result, endpoint detection.Endpoin
 	}
 }
 
-func runKernelProbe(ctx context.Context, home, executable string, adapter Adapter, connection source.Connection, endpoint detection.Endpoint, out *detection.Result) error {
+func runKernelProbe(ctx context.Context, stager Stager, home, executable string, adapter Adapter, connection source.Connection, endpoint detection.Endpoint, out *detection.Result) error {
 	// The checking kernel takes a port, not a pre-bound socket. Reserve a fresh
 	// ephemeral address and authenticate the listener with a one-shot secret.
 	listen, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -142,7 +140,7 @@ func runKernelProbe(ctx context.Context, home, executable string, adapter Adapte
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmdArgs := append(append([]string(nil), args...), path)
-	job, err := kernel.StartIsolated(kernel.Command(run, home, executable, cmdArgs...), 1)
+	job, err := stager.StartIsolated(run, home, executable, cmdArgs...)
 	if err != nil {
 		return err
 	}

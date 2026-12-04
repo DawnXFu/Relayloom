@@ -109,7 +109,10 @@ func proxy(node generation.Selection) map[string]any {
 	return p
 }
 
-func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+// BuildConfigMap assembles the Mihomo configuration as structured data.
+// Compile serializes it; probe uses the map directly to avoid a redundant
+// marshal/unmarshal round trip.
+func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Diagnostic, error) {
 	if !targetconfig.ValidRoutes(s, "mihomo") {
 		return nil, nil, errors.New("invalid Mihomo snapshot")
 	}
@@ -175,9 +178,16 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	if len(ruleProviders) > 0 {
 		config["rule-providers"] = ruleProviders
 	}
-	if len(issues) > 0 {
-		return nil, issues, nil
+	return config, issues, nil
+}
+
+func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+	config, issues, err := BuildConfigMap(s)
+	if err != nil || len(issues) > 0 {
+		return nil, issues, err
 	}
+	proxies, _ := config["proxies"].([]map[string]any)
+	groups, _ := config["proxy-groups"].([]map[string]any)
 	data, err := yaml.Marshal(config)
 	if err != nil || len(data) > generation.MaxArtifactBytes {
 		return data, issues, err
@@ -196,7 +206,8 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	}
 	if err := yaml.Unmarshal(data, &parsed); err != nil || parsed.Mode != "rule" ||
 		parsed.Proxies == nil || len(*parsed.Proxies) != len(proxies) || parsed.Groups == nil ||
-		len(*parsed.Groups) != len(groups) || len(parsed.Rules) == 0 || !strings.HasPrefix(parsed.Rules[len(parsed.Rules)-1], "MATCH,") {
+		len(*parsed.Groups) != len(groups) ||
+		(len(parsed.Rules) > 0 && !strings.HasPrefix(parsed.Rules[len(parsed.Rules)-1], "MATCH,")) {
 		clear(data)
 		return nil, nil, errors.New("invalid compiled Mihomo structure")
 	}

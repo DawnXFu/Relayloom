@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	domaingen "relayloom/internal/domain/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
@@ -27,12 +28,7 @@ type Selection struct {
 	Reason     string
 }
 
-type Diagnostic struct {
-	Code      string `json:"code"`
-	SubjectID string `json:"subjectId"`
-	TargetID  string `json:"targetId"`
-	Field     string `json:"field"`
-}
+type Diagnostic = domaingen.Diagnostic
 
 type Snapshot struct {
 	Target resources.Target

@@ -11,13 +11,19 @@ import (
 // MihomoDraft holds a parsed, validated document before storage. IDs are
 // temporary keys within this draft and must be replaced when it is persisted.
 type MihomoDraft struct {
-	Sources  []MihomoSource
-	Groups   []resources.Group
-	RuleSets []resources.RuleSet
-	Routing  resources.EmbeddedRouting
-	DNS      resources.EmbeddedDNS
-	Bindings map[string]string
-	Issues   []MihomoIssue
+	Sources          []MihomoSource
+	Groups           []resources.Group
+	RuleSets         []resources.RuleSet
+	Routing          []resources.RoutingRule
+	CategoryBindings map[string]resources.Ref
+	DNS              resources.DNSDefinition
+	// DNSDeclared reports that the upstream document contained a dns block,
+	// even when that block explicitly disabled DNS. This distinguishes an
+	// explicit disable from an upstream that simply has no DNS section.
+	DNSDeclared              bool
+	ResolverOutboundBindings map[string]resources.Ref
+	Bindings                 map[string]string
+	Issues                   []MihomoIssue
 }
 
 type MihomoSource struct {

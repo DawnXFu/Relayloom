@@ -6,10 +6,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"relayloom/internal/adapters/targetconfig"
 	"relayloom/internal/adapters/targetmihomo"
 	"relayloom/internal/adapters/targetsingbox"
 	"relayloom/internal/application/generation"
+	"relayloom/internal/domain/protocol"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
@@ -60,7 +60,7 @@ func (singboxAdapter) Supports(conn source.Connection) (bool, string) {
 
 func (singboxAdapter) BuildProbeConfig(conn source.Connection, socksPort int, user, password string) (string, []byte, []string, error) {
 	node := resources.Ref{Kind: "node", ID: "probe"}
-	payload, issues, err := targetsingbox.Compile(generation.FullSnapshot{
+	config, issues, err := targetsingbox.BuildConfigMap(generation.FullSnapshot{
 		Snapshot: generation.Snapshot{
 			Target: resources.Target{ID: "probe", Format: "singbox"},
 			Nodes:  []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{Connection: conn}}},
@@ -69,11 +69,6 @@ func (singboxAdapter) BuildProbeConfig(conn source.Connection, socksPort int, us
 	})
 	if err != nil || len(issues) > 0 {
 		return "", nil, nil, errors.New("probe config is incompatible")
-	}
-	defer clear(payload)
-	var config map[string]any
-	if err := json.Unmarshal(payload, &config); err != nil {
-		return "", nil, nil, err
 	}
 	config["inbounds"] = []map[string]any{{
 		"type":        "mixed",
@@ -103,7 +98,7 @@ func (mihomoAdapter) Supports(conn source.Connection) (bool, string) {
 
 func (mihomoAdapter) BuildProbeConfig(conn source.Connection, socksPort int, user, password string) (string, []byte, []string, error) {
 	node := resources.Ref{Kind: "node", ID: "probe"}
-	payload, issues, err := targetmihomo.Compile(generation.FullSnapshot{
+	config, issues, err := targetmihomo.BuildConfigMap(generation.FullSnapshot{
 		Snapshot: generation.Snapshot{
 			Target: resources.Target{ID: "probe", Format: "mihomo"},
 			Nodes:  []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{Connection: conn}}},
@@ -112,11 +107,6 @@ func (mihomoAdapter) BuildProbeConfig(conn source.Connection, socksPort int, use
 	})
 	if err != nil || len(issues) > 0 {
 		return "", nil, nil, errors.New("probe config is incompatible")
-	}
-	defer clear(payload)
-	var config map[string]any
-	if err := yaml.Unmarshal(payload, &config); err != nil {
-		return "", nil, nil, err
 	}
 	delete(config, "mixed-port")
 	config["socks-port"] = socksPort
@@ -142,7 +132,7 @@ func (xrayAdapter) Supports(conn source.Connection) (bool, string) {
 	default:
 		return false, UnsupportedProtocolCode
 	}
-	if !targetconfig.ValidConnection(conn) {
+	if !protocol.ValidConnection(conn) {
 		return false, "PROBE_CONNECTION_INCOMPATIBLE"
 	}
 	return true, ""
@@ -249,12 +239,12 @@ func xrayStreamSettings(conn source.Connection) map[string]any {
 	if conn.TLS == nil {
 		return stream
 	}
-	fp := targetconfig.TLSFingerprint(*conn.TLS)
+	fp := protocol.TLSFingerprint(*conn.TLS)
 	if r := conn.TLS.Reality; r != nil {
 		stream["security"] = "reality"
 		reality := map[string]any{
 			"serverName": conn.TLS.ServerName,
-			"publicKey":  targetconfig.RealityKey(r.PublicKey),
+			"publicKey":  protocol.RealityKey(r.PublicKey),
 			"shortId":    r.ShortID,
 		}
 		if fp != "" {

@@ -31,7 +31,11 @@ func ImportMihomoWithProviders(ctx context.Context, raw []byte, fetch MihomoFetc
 		return MihomoDraft{}, issue
 	}
 	doc := mihomoDocument{
-		draft: MihomoDraft{Bindings: make(map[string]string)},
+		draft: MihomoDraft{
+			CategoryBindings:         make(map[string]resources.Ref),
+			ResolverOutboundBindings: make(map[string]resources.Ref),
+			Bindings:                 make(map[string]string),
+		},
 		outbounds: map[string][]resources.Ref{
 			"DIRECT": {{Kind: "builtin", ID: "DIRECT"}},
 			"REJECT": {{Kind: "builtin", ID: "REJECT"}},
@@ -216,21 +220,42 @@ func (doc *mihomoDocument) validate() *MihomoIssue {
 			catalog.SourceNodes[item.ID] = append(catalog.SourceNodes[item.ID], node.ID)
 		}
 	}
-	if issue := resources.ValidateEmbeddedGroups(catalog, doc.draft.Groups, nil); issue != nil {
-		path := "proxy-groups"
-		for index, group := range doc.draft.Groups {
-			if (resources.Ref{Kind: "group", ID: group.ID}) == issue.Ref || slices.Contains(group.Members, issue.Ref) {
-				path = indexedPath(path, index)
-				break
-			}
+	if result := resources.ValidateEmbeddedGroups(catalog, doc.draft.Groups, resources.GroupOptions{}); !result.OK() {
+		issue, _ := result.First()
+		return mihomoIssue(issue.Code, mihomoGroupPath(issue.Path))
+	}
+	ruleSetMap := make(map[string]resources.RuleSet, len(doc.draft.RuleSets))
+	for _, set := range doc.draft.RuleSets {
+		if set.ID == "" || ruleSetMap[set.ID].ID != "" {
+			return mihomoIssue("INVALID_INPUT", "$")
 		}
-		return mihomoIssue(issue.Code, path)
+		if code := resources.ValidateRuleSet(set).Code(); code != "" && code != "INVALID_BINDING" {
+			return mihomoIssue(code, "$")
+		}
+		ruleSetMap[set.ID] = set
+	}
+	rp := resources.RoutingPolicy{
+		Name:              "Mihomo routing",
+		Mode:              resources.PolicyFollow,
+		Origin:            &resources.PolicyOrigin{SourceConfigID: "draft"},
+		SubscriptionRules: doc.draft.Routing,
+	}
+	if code := resources.ValidateRoutingPolicy(rp, ruleSetMap, resources.RoutingPolicyOptions{}).Code(); code != "" {
+		return mihomoIssue(code, "rules")
+	}
+	if doc.draft.DNS.Enabled {
+		if code := resources.ValidateDNSDefinition(doc.draft.DNS, ruleSetMap, resources.DNSDefinitionOptions{}).Code(); code != "" {
+			return mihomoIssue(code, "dns")
+		}
 	}
 	configuration := resources.Configuration{
-		Name: "Mihomo import", Scope: scope, Groups: doc.draft.Groups,
-		RuleSets: doc.draft.RuleSets, Routing: doc.draft.Routing, DNS: doc.draft.DNS,
+		Name:                     "Mihomo import",
+		Scope:                    scope,
+		Groups:                   doc.draft.Groups,
+		CategoryBindings:         doc.draft.CategoryBindings,
+		ResolverOutboundBindings: doc.draft.ResolverOutboundBindings,
 	}
-	if code := resources.ValidateConfiguration(catalog, configuration, nil); code != "" {
+	if code := resources.ValidateConfiguration(catalog, configuration, resources.ConfigurationOptions{}).Code(); code != "" {
 		// Empty sources can legitimately be committed by a subsequent
 		// refresh. Scope/dispatch applies the effective dependency checks.
 		if code == "INVALID_BINDING" {
@@ -239,6 +264,21 @@ func (doc *mihomoDocument) validate() *MihomoIssue {
 		return mihomoIssue(code, "$")
 	}
 	return nil
+}
+
+// mihomoGroupPath maps a domain path such as "groups[2].members[1]" onto the
+// mihomo document's path ("proxy-groups[2]"); the group index is what the
+// import error points at.
+func mihomoGroupPath(domainPath string) string {
+	start := strings.Index(domainPath, "groups[")
+	if start < 0 {
+		return "proxy-groups"
+	}
+	end := strings.Index(domainPath[start:], "]")
+	if end < 0 {
+		return "proxy-groups"
+	}
+	return "proxy-groups" + domainPath[start+len("groups"):start+end+1]
 }
 
 func isReservedOutbound(name string) bool {

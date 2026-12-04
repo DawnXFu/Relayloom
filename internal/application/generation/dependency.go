@@ -7,10 +7,11 @@ import (
 	"encoding/json"
 	"slices"
 
+	domaingen "relayloom/internal/domain/generation"
 	"relayloom/internal/domain/resources"
 )
 
-const MaxArtifactBytes = 64 << 20
+const MaxArtifactBytes = domaingen.MaxArtifactBytes
 
 // DependencyHash covers the effective compilation inputs, omitting display and
 // lifecycle fields that do not influence emitted bytes or preflight.
@@ -65,6 +66,7 @@ func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
 		nodes[i].Name = ""
+		nodes[i].Revision = ""
 	}
 	return nodes
 }

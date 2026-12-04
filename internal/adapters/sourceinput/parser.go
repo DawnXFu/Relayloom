@@ -2,17 +2,17 @@ package sourceinput
 
 import (
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"relayloom/internal/domain/source"
+	"relayloom/internal/domain/uriwire"
 )
 
 const (
-	MaxInputBytes = 8 << 20
+	MaxInputBytes = uriwire.MaxInputBytes
 	maxRecords    = 10000
 )
 
@@ -109,20 +109,7 @@ func DecodeURIListBase64(text string) ([]byte, bool) {
 }
 
 func decodeBase64(input string, whitespace bool) ([]byte, bool) {
-	if whitespace {
-		input = strings.Map(func(r rune) rune {
-			if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
-				return -1
-			}
-			return r
-		}, input)
-	}
-	for _, encoding := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.StdEncoding} {
-		if decoded, err := encoding.Strict().DecodeString(input); err == nil {
-			return decoded, true
-		}
-	}
-	return nil, false
+	return uriwire.DecodeBase64(input, whitespace)
 }
 
 func failed(state source.ParseState, code string) source.Record {

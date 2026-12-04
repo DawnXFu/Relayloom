@@ -20,29 +20,8 @@ type ProbeRunner interface {
 	ProbeBatch(ctx context.Context, targets []ProbeTarget, report func(int, detection.Result)) string
 }
 
-type Task struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"`
-	Scope       string   `json:"scope,omitempty"`
-	SubjectID   string   `json:"subjectId,omitempty"`
-	State       string   `json:"state"`
-	Progress    int      `json:"progress"`
-	Total       int      `json:"total"`
-	StartedAt   string   `json:"startedAt,omitempty"`
-	FinishedAt  string   `json:"finishedAt,omitempty"`
-	Reason      string   `json:"reason,omitempty"`
-	Diagnostics []string `json:"diagnostics"`
-}
+type Task = detection.Task
 
-type Request struct {
-	Scope       string   `json:"scope"`
-	SubjectID   string   `json:"subjectId,omitempty"`
-	EndpointIDs []string `json:"endpointIds,omitempty"`
-	RequestID   string   `json:"requestId"`
-}
+type Request = detection.Request
 
-type Inputs struct {
-	Request     Request
-	Definitions []detection.Definition
-	Endpoints   []detection.Endpoint
-}
+type Inputs = detection.Inputs

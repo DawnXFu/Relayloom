@@ -21,11 +21,20 @@ type GeoSettings struct {
 	SingboxGeoIPTemplate    string `json:"singboxGeoIpTemplate"`
 }
 
-// GeoFieldIssue names the offending field plus a dictionary key and its
-// parameters, so the desktop layer renders the message in the active language.
+// Semantic Geo validation codes. The application layer stays independent of
+// locale dictionaries; the desktop layer maps these to message keys.
+const (
+	GeoCodeIntervalOutOfRange  = "GEO_INTERVAL_OUT_OF_RANGE"
+	GeoCodeURLTooLong          = "GEO_URL_TOO_LONG"
+	GeoCodeURLWhitespace       = "GEO_URL_WHITESPACE"
+	GeoCodeURLInvalid          = "GEO_URL_INVALID"
+	GeoCodeTemplatePlaceholder = "GEO_TEMPLATE_PLACEHOLDER"
+)
+
+// GeoFieldIssue names the offending field, a semantic code and its parameters.
 type GeoFieldIssue struct {
 	Field  string
-	Key    string
+	Code   string
 	Params map[string]string
 }
 
@@ -55,7 +64,7 @@ func (g GeoSettings) Validate() (GeoSettings, []GeoFieldIssue) {
 	issues := []GeoFieldIssue{}
 	if normalized.MihomoGeoUpdateInterval < 1 || normalized.MihomoGeoUpdateInterval > 720 {
 		issues = append(issues, GeoFieldIssue{
-			Field: "geo.mihomoGeoUpdateInterval", Key: "err.geo.interval",
+			Field: "geo.mihomoGeoUpdateInterval", Code: GeoCodeIntervalOutOfRange,
 			Params: map[string]string{"min": "1", "max": "720"},
 		})
 	}
@@ -63,8 +72,8 @@ func (g GeoSettings) Validate() (GeoSettings, []GeoFieldIssue) {
 		if value == "" {
 			return
 		}
-		if key, params := validGeoURL(value, template); key != "" {
-			issues = append(issues, GeoFieldIssue{Field: field, Key: key, Params: params})
+		if code, params := validGeoURL(value, template); code != "" {
+			issues = append(issues, GeoFieldIssue{Field: field, Code: code, Params: params})
 		}
 	}
 	check("geo.mihomoGeoIpUrl", normalized.MihomoGeoIPURL, false)
@@ -78,18 +87,18 @@ func (g GeoSettings) Validate() (GeoSettings, []GeoFieldIssue) {
 
 func validGeoURL(raw string, template bool) (string, map[string]string) {
 	if len(raw) > 2048 {
-		return "err.geo.tooLong", map[string]string{"max": "2048"}
+		return GeoCodeURLTooLong, map[string]string{"max": "2048"}
 	}
 	if strings.ContainsAny(raw, " \t\r\n#") {
-		return "err.geo.whitespace", nil
+		return GeoCodeURLWhitespace, nil
 	}
 	address, err := url.Parse(raw)
 	if err != nil || address.Hostname() == "" || (address.Scheme != "http" && address.Scheme != "https") ||
 		address.User != nil || address.Fragment != "" {
-		return "err.geo.invalidUrl", nil
+		return GeoCodeURLInvalid, nil
 	}
 	if template && !strings.Contains(raw, "{name}") {
-		return "err.geo.templatePlaceholder", map[string]string{"placeholder": "{name}"}
+		return GeoCodeTemplatePlaceholder, map[string]string{"placeholder": "{name}"}
 	}
 	return "", nil
 }

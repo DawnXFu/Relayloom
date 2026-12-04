@@ -10,7 +10,6 @@ import (
 	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
-	"relayloom/internal/infrastructure/kernel"
 )
 
 func testConnections() map[string]source.Connection {
@@ -189,7 +188,7 @@ func TestXrayAdapterBuildProbeConfig(t *testing.T) {
 
 func TestProbeTargetRejectsUnsupportedProtocolBeforeSpawn(t *testing.T) {
 	conns := testConnections()
-	res := probeTarget(t.Context(), "", "", AdapterForID("xray"), detectionapp.ProbeTarget{
+	res := probeTarget(t.Context(), nil, "", "", AdapterForID("xray"), detectionapp.ProbeTarget{
 		Connection: conns["hysteria2"],
 		Endpoint:   detection.Endpoint{ID: "default", TCPURL: "https://www.gstatic.com/generate_204"},
 	})
@@ -197,7 +196,7 @@ func TestProbeTargetRejectsUnsupportedProtocolBeforeSpawn(t *testing.T) {
 		t.Fatalf("expected %s, got %+v", UnsupportedProtocolCode, res)
 	}
 	// Ensure Runner defaults to singbox when Adapter is nil
-	r := Runner{Validator: kernel.NewValidator(kernel.KernelConfig{})}
+	r := Runner{Stager: stubStager{}}
 	if r.adapter().ID() != "singbox" {
 		t.Fatalf("expected default adapter singbox, got %q", r.adapter().ID())
 	}

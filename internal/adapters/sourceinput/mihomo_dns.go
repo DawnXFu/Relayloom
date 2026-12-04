@@ -26,6 +26,7 @@ func (doc *mihomoDocument) dns(node *yaml.Node) *MihomoIssue {
 	if node == nil {
 		return nil
 	}
+	doc.draft.DNSDeclared = true
 	fields, issue := mihomoFields(node, "dns", "enable", "enhanced-mode", "ipv6", "use-hosts", "use-system-hosts", "respect-rules", "default-nameserver", "nameserver", "proxy-server-nameserver", "nameserver-policy")
 	if issue != nil {
 		return issue
@@ -140,17 +141,23 @@ func (parser *mihomoDNS) resolver(raw, path string) (string, *MihomoIssue) {
 		return "", mihomoIssue("MIHOMO_DNS_RESOLVER_LIMIT", path)
 	}
 	id := indexedPath("resolver", len(dns.Resolvers))
-	item := resources.DNSResolver{ID: id, Name: "DNS " + id, Protocol: endpoint.protocol, Address: endpoint.address, Outbound: endpoint.outbound}
+	item := resources.DNSResolver{
+		ID:          id,
+		Name:        "DNS " + id,
+		Protocol:    endpoint.protocol,
+		Address:     endpoint.address,
+		OutboundReq: resources.DNSOutboundReqForRef(endpoint.outbound),
+	}
 	if !literal {
-		if item.Outbound.Kind != "builtin" {
+		if endpoint.outbound.Kind != "builtin" {
 			return "", mihomoIssue("TARGET_DNS_BOOTSTRAP_INCOMPATIBLE", path)
 		}
 		item.BootstrapID = parser.bootstrap
 	}
-	if _, code := resources.ParseDNSResolverAddress(item); code != "" {
-		return "", mihomoIssue(code, path)
+	if _, result := resources.ParseDNSResolverAddress(item); !result.OK() {
+		return "", mihomoIssue(result.Code(), path)
 	}
-	if path == "dns.default-nameserver" && (!literal || item.Outbound.Kind != "builtin") {
+	if path == "dns.default-nameserver" && (!literal || endpoint.outbound.Kind != "builtin") {
 		return "", mihomoIssue("UNSUPPORTED_MIHOMO_FIELD", path)
 	}
 	dns.Resolvers = append(dns.Resolvers, item)
@@ -158,6 +165,7 @@ func (parser *mihomoDNS) resolver(raw, path string) (string, *MihomoIssue) {
 	// The literal address is the upstream identity, since Mihomo has no
 	// named DNS declarations. The download route can change independently.
 	parser.doc.draft.Bindings[id] = "dns:" + item.Protocol + "://" + item.Address
+	parser.doc.draft.ResolverOutboundBindings[id] = endpoint.outbound
 	return id, nil
 }
 

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
-	"relayloom/internal/adapters/targetconfig"
+	"relayloom/internal/domain/protocol"
 )
 
 type mihomoProvider struct {
@@ -203,15 +203,15 @@ func validateProbe(fields map[string]*yaml.Node, path string) *MihomoIssue {
 			return mihomoIssue("UNSUPPORTED_MIHOMO_FIELD", path+".use")
 		}
 	}
-	if field := fields["url"]; field != nil && fieldText(fields, "url") != targetconfig.ProbeURL {
+	if field := fields["url"]; field != nil && fieldText(fields, "url") != protocol.ProbeURL {
 		return mihomoIssue("UNSUPPORTED_MIHOMO_FIELD", path+".url")
 	}
 	if field := fields["interval"]; field != nil {
-		if interval, ok := mihomoInteger(field); !ok || (interval != 0 && interval != targetconfig.ProbeIntervalSeconds) {
+		if interval, ok := mihomoInteger(field); !ok || (interval != 0 && interval != protocol.ProbeIntervalSeconds) {
 			return mihomoIssue("UNSUPPORTED_MIHOMO_FIELD", path+".interval")
 		}
 	}
-	if tolerance, _ := mihomoInteger(fields["tolerance"]); tolerance != targetconfig.ProbeToleranceMS {
+	if tolerance, _ := mihomoInteger(fields["tolerance"]); tolerance != protocol.ProbeToleranceMS {
 		return mihomoIssue("UNSUPPORTED_MIHOMO_FIELD", path+".tolerance")
 	}
 	return nil

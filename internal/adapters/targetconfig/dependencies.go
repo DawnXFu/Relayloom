@@ -27,8 +27,8 @@ func ResolveDNS(s generation.FullSnapshot, out Outbounds, defaultUDP func(source
 		return dns
 	}
 	for _, resolver := range s.Resolvers {
-		address, code := resources.ParseDNSResolverAddress(resolver.DNSResolver)
-		if _, exists := dns.Resolvers[resolver.ID]; code != "" || exists || resolver.ID == "" ||
+		address, invalid := resources.ParseDNSResolverAddress(resolver.DNSResolver)
+		if _, exists := dns.Resolvers[resolver.ID]; !invalid.OK() || exists || resolver.ID == "" ||
 			!out.CanDial(resolver.Outbound, resolver.Protocol == "udp", defaultUDP) {
 			report("TARGET_DNS_INCOMPATIBLE", resolver.ID, "dnsPolicyId")
 		}
@@ -252,8 +252,13 @@ func validGeoDownloadURL(raw string) bool {
 }
 
 func ValidRoutes(s generation.FullSnapshot, format string) bool {
-	if s.Target.Format != format || len(s.Routes) == 0 {
+	if s.Target.Format != format {
 		return false
+	}
+	// A configuration with no routing policy binding compiles an empty rule
+	// set; the target keeps its native default behavior.
+	if len(s.Routes) == 0 {
+		return true
 	}
 	for index, r := range s.Routes {
 		if r.Final != (index == len(s.Routes)-1) || r.Final && len(r.Atoms)+len(r.Remote)+len(r.Geo) > 0 {

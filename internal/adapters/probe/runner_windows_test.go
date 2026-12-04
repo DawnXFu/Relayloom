@@ -14,11 +14,10 @@ import (
 
 	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
-	"relayloom/internal/infrastructure/kernel"
 )
 
 func TestProbeRequiresApprovedKernel(t *testing.T) {
-	runner := Runner{Validator: kernel.NewValidator(kernel.KernelConfig{})}
+	runner := Runner{Stager: stubStager{judgment: "KERNEL_NOT_CONFIGURED"}}
 	targets := []detectionapp.ProbeTarget{{Endpoint: detection.Endpoint{
 		ID: "local", TCPURL: "http://127.0.0.1:1", UDPAddress: "127.0.0.1:2",
 	}}}

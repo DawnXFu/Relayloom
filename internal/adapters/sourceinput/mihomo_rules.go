@@ -91,7 +91,7 @@ func (doc *mihomoDocument) ruleProviders(node *yaml.Node) *MihomoIssue {
 		default:
 			return mihomoIssue("UNSUPPORTED_RULE_PROVIDER_TYPE", path+".type")
 		}
-		if code := resources.ValidateRuleSet(set); code != "" {
+		if code := resources.ValidateRuleSet(set).Code(); code != "" {
 			return mihomoIssue(code, path)
 		}
 		set.ID = doc.addRuleSet(set, "provider:"+name)
@@ -168,7 +168,12 @@ func (doc *mihomoDocument) routes(node *yaml.Node) *MihomoIssue {
 			return issue
 		}
 		id := indexedPath("rule", index)
-		rule := resources.RoutingRule{ID: id, Name: parts[0], Outbound: outbound, Final: final}
+		rule := resources.RoutingRule{
+			ID:           id,
+			Name:         parts[0],
+			OutboundHint: resources.OutboundHintForRef(outbound),
+			Final:        final,
+		}
 		key := "route:" + strings.Join(parts[:conditionFields], ",")
 		if !final {
 			setID, issue := doc.routeCondition(parts[0], parts[1], options, key, path)
@@ -178,7 +183,8 @@ func (doc *mihomoDocument) routes(node *yaml.Node) *MihomoIssue {
 			rule.RuleSetIDs = []string{setID}
 		}
 		doc.draft.Bindings[id] = key
-		doc.draft.Routing.Rules = append(doc.draft.Routing.Rules, rule)
+		doc.draft.CategoryBindings[id] = outbound
+		doc.draft.Routing = append(doc.draft.Routing, rule)
 	}
 	return nil
 }

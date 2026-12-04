@@ -88,7 +88,10 @@ func proxy(node generation.Selection) map[string]any {
 	return p
 }
 
-func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+// BuildConfigMap assembles the sing-box configuration as structured data.
+// Compile serializes it; probe uses the map directly to avoid a redundant
+// marshal/unmarshal round trip.
+func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Diagnostic, error) {
 	if !targetconfig.ValidRoutes(s, "singbox") {
 		return nil, nil, errors.New("invalid sing-box snapshot")
 	}
@@ -156,9 +159,15 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 		config["dns"] = compileDNS(s, dns, report)
 		route["default_domain_resolver"] = resolverTag(dns.NodeResolver)
 	}
-	if len(issues) > 0 {
-		return nil, issues, nil
+	return config, issues, nil
+}
+
+func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
+	config, issues, err := BuildConfigMap(s)
+	if err != nil || len(issues) > 0 {
+		return nil, issues, err
 	}
+	outbounds, _ := config["outbounds"].([]map[string]any)
 	data, err := json.MarshalIndent(config, "", "  ")
 	if err != nil || len(data) > generation.MaxArtifactBytes {
 		return data, issues, err
@@ -179,10 +188,20 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 			} `json:"rules"`
 		} `json:"route"`
 	}
-	if err := json.Unmarshal(data, &parsed); err != nil || len(parsed.Inbounds) != 1 ||
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		clear(data)
+		return nil, nil, errors.New("invalid compiled sing-box structure")
+	}
+	// Without any routing rules sing-box falls back to the first outbound
+	// (DIRECT), which is the native default for an unbound routing policy.
+	// Only a policy that produced route rows must supply a final route or a
+	// trailing reject.
+	invalidFallback := len(s.Routes) > 0 &&
+		(len(parsed.Route.Rules) == 0 ||
+			(parsed.Route.Final == "" && parsed.Route.Rules[len(parsed.Route.Rules)-1].Action != "reject"))
+	if len(parsed.Inbounds) != 1 ||
 		parsed.Inbounds[0].Type != "mixed" || parsed.Inbounds[0].Listen != "127.0.0.1" ||
-		len(parsed.Outbounds) != len(outbounds) || len(parsed.Route.Rules) == 0 ||
-		(parsed.Route.Final == "" && parsed.Route.Rules[len(parsed.Route.Rules)-1].Action != "reject") {
+		len(parsed.Outbounds) != len(outbounds) || invalidFallback {
 		clear(data)
 		return nil, nil, errors.New("invalid compiled sing-box structure")
 	}

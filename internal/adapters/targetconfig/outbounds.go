@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"relayloom/internal/application/generation"
+	"relayloom/internal/domain/protocol"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
@@ -12,9 +13,9 @@ import (
 type Report func(code, id, field string)
 
 const (
-	ProbeURL             = "https://www.gstatic.com/generate_204"
-	ProbeIntervalSeconds = 300
-	ProbeToleranceMS     = 50
+	ProbeURL             = protocol.ProbeURL
+	ProbeIntervalSeconds = protocol.ProbeIntervalSeconds
+	ProbeToleranceMS     = protocol.ProbeToleranceMS
 )
 
 var Direct = resources.Ref{Kind: "builtin", ID: "DIRECT"}

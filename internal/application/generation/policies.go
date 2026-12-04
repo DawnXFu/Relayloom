@@ -2,6 +2,7 @@ package generation
 
 import (
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 
@@ -39,8 +40,12 @@ type FullSnapshot struct {
 	Geo               GeoSettings
 }
 
-func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope resources.Scope, catalog resources.WorkspaceCatalog) (FullSnapshot, []Diagnostic) {
+func ResolvePolicies(config resources.Configuration, routingPolicy *resources.RoutingPolicy, dnsPolicy *resources.DnsPolicy,
+	ruleSets map[string]resources.RuleSet, snapshot Snapshot, scope resources.Scope, catalog resources.WorkspaceCatalog) (FullSnapshot, []Diagnostic) {
 	out := FullSnapshot{Snapshot: snapshot}
+	if snapshot.Target.Format == "uri_base64" {
+		return out, nil
+	}
 	issues := []Diagnostic{}
 	report := func(code, id, field string) {
 		issues = append(issues, Diagnostic{Code: code, SubjectID: id, TargetID: snapshot.Target.ID, Field: field})
@@ -67,16 +72,13 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		report("BINDING_MISSING", subject, field)
 		return resources.Ref{}
 	}
-	ruleSets := make(map[string]resources.RuleSet, len(config.RuleSets))
-	for _, set := range config.RuleSets {
-		ruleSets[set.ID] = set
-	}
 	var budget resources.ExpansionBudget
 	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleSet, []resources.RuleSet, bool) {
 		var atoms []resources.RuleAtom
 		var remote []resources.RuleSet
 		var geo []resources.RuleSet
 		seen := make(map[string]bool)
+		missingSet := false
 		for _, id := range ids {
 			if seen[id] {
 				continue
@@ -88,7 +90,8 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 				return nil, nil, nil, false
 			}
 			if !found {
-				report("MISSING_REFERENCE", id, "rules")
+				missingSet = true
+				report("MISSING_RULESET_REFERENCE", id, "rules")
 				continue
 			}
 			if forDNS && !set.DNSApplicable() {
@@ -108,7 +111,7 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 				geo = append(geo, set)
 			}
 		}
-		if len(atoms) == 0 && len(remote) == 0 && len(geo) == 0 {
+		if !missingSet && len(atoms) == 0 && len(remote) == 0 && len(geo) == 0 {
 			report("EMPTY_RULE_SCOPE", subject, "rules")
 		}
 		return atoms, remote, geo, true
@@ -159,28 +162,73 @@ func ResolvePolicies(config resources.Configuration, snapshot Snapshot, scope re
 		group.Members = members
 		out.Groups = append(out.Groups, group)
 	}
-	if len(config.Routing.Rules) == 0 {
-		report("ROUTING_POLICY_REQUIRED", config.ID, "routing")
-	}
-	for _, row := range config.Routing.Rules {
-		route := Route{ID: row.ID, Final: row.Final, Outbound: outbound(row.Outbound, row.ID, "routing")}
-		if !row.Final {
-			atoms, remote, geo, expanded := conditions(row.RuleSetIDs, row.ID, false)
-			if !expanded {
-				return FullSnapshot{Snapshot: snapshot}, issues
+	// An unbound routing policy compiles an empty rule set: the configuration
+	// intentionally has no routing classification, and only a non-empty ref
+	// that is tombstoned/missing stays blocking.
+	if config.RoutingPolicyRef != "" {
+		if routingPolicy == nil {
+			report("MISSING_ROUTING_POLICY", config.RoutingPolicyRef, "routingPolicyRef")
+		} else {
+			rules, err := routingPolicy.EffectiveRules()
+			if err != nil {
+				var policyErr *resources.PolicyError
+				if errors.As(err, &policyErr) && policyErr.Code != "" {
+					report(policyErr.Code, routingPolicy.ID, "routingPolicyRef")
+				} else {
+					report("ROUTING_POLICY_REQUIRED", routingPolicy.ID, "routingPolicyRef")
+				}
+			} else {
+				for _, row := range rules {
+					var resolvedOutbound resources.Ref
+					if ref, bound := config.CategoryBindings[row.ID]; !bound || ref.Kind == "" || ref.ID == "" {
+						report("MISSING_CATEGORY_BINDING", row.ID, "categoryBindings")
+					} else {
+						resolvedOutbound = outbound(ref, row.ID, "categoryBindings")
+					}
+					route := Route{ID: row.ID, Final: row.Final, Outbound: resolvedOutbound}
+					if !row.Final {
+						atoms, remote, geo, expanded := conditions(row.RuleSetIDs, row.ID, false)
+						if !expanded {
+							return FullSnapshot{Snapshot: snapshot}, issues
+						}
+						route.Atoms, route.Remote, route.Geo = atoms, remote, geo
+					}
+					out.Routes = append(out.Routes, route)
+				}
 			}
-			route.Atoms, route.Remote, route.Geo = atoms, remote, geo
 		}
-		out.Routes = append(out.Routes, route)
 	}
-	if !config.DNS.Enabled {
+	if config.DnsPolicyRef == "" {
 		return out, issues
 	}
-	out.DefaultResolverID = config.DNS.DefaultResolverID
-	for _, item := range config.DNS.Resolvers {
-		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: outbound(item.Outbound, item.ID, "dns")})
+	if dnsPolicy == nil {
+		report("MISSING_DNS_POLICY", config.DnsPolicyRef, "dnsPolicyRef")
+		return out, issues
 	}
-	for _, item := range config.DNS.Matches {
+	dnsDef, err := dnsPolicy.EffectiveDNS()
+	if err != nil {
+		var policyErr *resources.PolicyError
+		if errors.As(err, &policyErr) && policyErr.Code != "" {
+			report(policyErr.Code, dnsPolicy.ID, "dnsPolicyRef")
+		} else {
+			report("INVALID_DNS_RESOLVER", dnsPolicy.ID, "dnsPolicyRef")
+		}
+		return out, issues
+	}
+	if !dnsDef.Enabled {
+		return out, issues
+	}
+	out.DefaultResolverID = dnsDef.DefaultResolverID
+	for _, item := range dnsDef.Resolvers {
+		var resolvedOutbound resources.Ref
+		if ref, bound := config.ResolverOutboundBindings[item.ID]; !bound || ref.Kind == "" || ref.ID == "" {
+			report("MISSING_RESOLVER_BINDING", item.ID, "resolverOutboundBindings")
+		} else {
+			resolvedOutbound = outbound(ref, item.ID, "resolverOutboundBindings")
+		}
+		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: resolvedOutbound})
+	}
+	for _, item := range dnsDef.Matches {
 		atoms, remote, geo, expanded := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
 		if !expanded {
 			return FullSnapshot{Snapshot: snapshot}, issues

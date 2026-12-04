@@ -82,7 +82,7 @@ func TestImportMihomoAssemblesFullGraph(t *testing.T) {
 	if len(fetched) != 1 || fetched[0].URL != "https://provider.example/proxies" || fetched[0].UserAgent != "fixture-agent" || fetched[0].Authorization != "Bearer fixture" {
 		t.Fatalf("expected one used provider request with its configured headers")
 	}
-	if len(draft.Sources) != 2 || len(draft.Groups) != 2 || len(draft.RuleSets) != 5 || len(draft.Routing.Rules) != 4 || len(draft.DNS.Matches) != 2 {
+	if len(draft.Sources) != 2 || len(draft.Groups) != 2 || len(draft.RuleSets) != 5 || len(draft.Routing) != 4 || len(draft.DNS.Matches) != 2 {
 		t.Fatalf("incorrect object counts")
 	}
 	inline, provider := draft.Sources[0], draft.Sources[1]
@@ -103,9 +103,9 @@ func TestImportMihomoAssemblesFullGraph(t *testing.T) {
 		!reflect.DeepEqual(outer.Members, []resources.Ref{{Kind: "group", ID: choice.ID}, {Kind: "builtin", ID: "DIRECT"}, {Kind: "source", ID: provider.ID}}) {
 		t.Fatalf("group declarations lost reference kinds or order")
 	}
-	last := draft.Routing.Rules[3]
+	last := draft.Routing[3]
 	remote := draft.RuleSets[0]
-	if !last.Final || last.Outbound.ID != choice.ID || draft.Routing.Rules[1].RuleSetIDs[0] != remote.ID ||
+	if !last.Final || draft.CategoryBindings[last.ID].ID != choice.ID || draft.Routing[1].RuleSetIDs[0] != remote.ID ||
 		remote.DownloadOutbound == nil || remote.DownloadOutbound.ID != "DIRECT" || remote.RefreshSeconds == nil || *remote.RefreshSeconds != 7200 {
 		t.Fatal("routing or client-side remote provider semantics lost")
 	}
@@ -148,7 +148,7 @@ func TestImportMihomoRejectsUnrepresentableOrBrokenContents(t *testing.T) {
 			if issue == nil || issue.Code != row.code || issue.Path != row.path {
 				t.Fatalf("expected %s at %s, got %v", row.code, row.path, issue)
 			}
-			if len(draft.Sources)+len(draft.Groups)+len(draft.Routing.Rules) != 0 {
+			if len(draft.Sources)+len(draft.Groups)+len(draft.Routing) != 0 {
 				t.Fatal("partial draft escaped failed import")
 			}
 			if strings.HasPrefix(row.path, "proxy-providers") &&
