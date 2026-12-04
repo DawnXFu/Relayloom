@@ -5,6 +5,7 @@ import { TasksService, WorkspaceService } from '../../bindings/relayloom/interna
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
 import { failureMessage, read, ServiceError } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
+import { queryKeys, queryScope } from '../../shared/queryKeys';
 
 const pendingMs = 60_000;
 
@@ -29,11 +30,11 @@ export function useSourceDetection() {
   const client = useQueryClient();
   const { message } = App.useApp();
   const query = useQuery({
-    queryKey: ['tasks'],
+    queryKey: queryKeys.tasks(),
     queryFn: async () => (await read(TasksService.List({ limit: 75 }))) ?? [],
   });
   const kernels = useQuery({
-    queryKey: ['workspace', 'kernels'],
+    queryKey: queryKeys.workspaceKernels(),
     queryFn: () => read(WorkspaceService.ListKernelAdapters()),
   });
   const tasks = query.data ?? [];
@@ -61,7 +62,7 @@ export function useSourceDetection() {
     }
     try {
       await read(TasksService.StartDetection({ scope, subjectId, requestId: crypto.randomUUID() }));
-      await client.invalidateQueries({ queryKey: ['tasks'] });
+      await client.invalidateQueries({ queryKey: queryScope.tasks });
       return true;
     } catch (err) {
       if (isKernelMissingError(err)) {
@@ -105,7 +106,7 @@ export function useSourceDetection() {
   async function cancelTask(id: string) {
     try {
       await read(TasksService.Cancel({ id }));
-      await client.invalidateQueries({ queryKey: ['tasks'] });
+      await client.invalidateQueries({ queryKey: queryScope.tasks });
     } catch (err) {
       message.info(failureMessage(err));
     }
@@ -113,6 +114,7 @@ export function useSourceDetection() {
 
   return {
     tasks,
+    hasActiveKernel,
     activeTask,
     detectScope,
     detectDefinition,

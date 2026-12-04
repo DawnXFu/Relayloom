@@ -44,12 +44,27 @@ export function routingTemplates(): RoutingTemplate[] {
   ];
 }
 
-export function templateRuleSetIds(keys: string[], sets: { id: string; name: string }[]): string[] {
+export interface RuleSetLike {
+  id: string;
+  name: string;
+  /** Immutable catalog key persisted for builtin pack sets. */
+  builtinKey?: string | null;
+}
+
+/**
+ * Resolves template catalog keys to workspace rule-set IDs. The immutable
+ * BuiltinKey wins so renamed sets and locale switches keep matching; rows
+ * without a key (historical imports) fall back to the localized set name.
+ */
+export function templateRuleSetIds(keys: string[], sets: RuleSetLike[]): string[] {
   const active = getLocale();
   const other = active === 'zh-CN' ? 'en-US' : 'zh-CN';
   return keys.flatMap((key) => {
     const label = `pack.set.${key}.name`;
-    const set = sets.find(({ name }) => name === lookup(label, active)) ?? sets.find(({ name }) => name === lookup(label, other));
+    const set =
+      sets.find((item) => item.builtinKey === key) ??
+      sets.find(({ name }) => name === lookup(label, active)) ??
+      sets.find(({ name }) => name === lookup(label, other));
     return set ? [set.id] : [];
   });
 }

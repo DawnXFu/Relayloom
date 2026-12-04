@@ -1,14 +1,31 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Button, Drawer, Empty, Input, Modal, Segmented, Space, Spin, Tag, Tooltip } from 'antd';
-import { ArrowDownOutlined, ArrowUpOutlined, CloseOutlined, ExclamationCircleFilled } from '@ant-design/icons';
+import { Alert, Button, Drawer, Input, Modal, Segmented, Space } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
+import type { QueryKey } from '@tanstack/react-query';
 import { failureMessage, fieldIssueText, ServiceError } from './api';
-import { draftChanged, leaveDecision } from './presentation';
+import { leaveDecision } from './presentation';
+import { invalidateScopes } from './queryKeys';
 import { t } from './i18nCore';
+import {
+  loadPersistedIntent,
+  persistNavigationIntent,
+  resolveNavigationIntent,
+  sameNavigationIntent,
+} from './navigation';
+import type { NavigationIntent, NavigationReturnTarget, PageId } from './navigation';
+import { UIFoundationProvider } from '../ui/foundation/uiContext';
+import type { ActiveDraft, DraftGuardBridge, ErrorFormatter } from '../ui/foundation/uiContext';
+import { DataState } from '../ui/patterns/DataState';
 
-type ActiveDraft = { save: () => Promise<boolean>; discard: () => void };
+export type { PageId, NavigationReturnTarget, NavigationIntent };
+
 type Location = { title: string; close: () => void } | undefined;
+
+type NavigateOptions = {
+  isReturn?: boolean;
+};
+
 type Workbench = {
   guard(action: () => void): void;
   register(draft: ActiveDraft): () => void;
@@ -16,6 +33,12 @@ type Workbench = {
   closeDrawer(): void;
   locate(location: Location): void;
   location: Location;
+  intent: NavigationIntent;
+  isReturnNavigation: boolean;
+  navigate(next: NavigationIntent, options?: NavigateOptions): void;
+  navNotice?: string;
+  clearNavNotice(): void;
+  fallbackMissingObject(page: PageId): void;
 };
 
 const WorkbenchContext = createContext<Workbench | null>(null);
@@ -24,27 +47,113 @@ export function useWorkbench() {
   return useContext(WorkbenchContext)!;
 }
 
+const formatServiceError: ErrorFormatter = (err) => ({
+  title: failureMessage(err),
+  description: err instanceof ServiceError && err.problem?.fieldIssues?.length
+    ? err.problem.fieldIssues.map((issue) => `${issue.path} · ${fieldIssueText(issue)}`).join(t('workbench.fieldIssueSeparator'))
+    : undefined,
+});
+
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const active = useRef<ActiveDraft[]>([]);
   const [pending, setPending] = useState<{ action: () => void; draft: ActiveDraft }>();
   const [saving, setSaving] = useState(false);
-  const [drawer, setDrawer] = useState<{ title: string; content: ReactNode }>();
-  const [location, locate] = useState<Location>();
-  const methods: Workbench = {
-    guard(action) {
-      const draft = active.current.at(-1);
-      if (draft) setPending({ action, draft });
-      else action();
-    },
-    register(draft) {
-      active.current.push(draft);
-      return () => { active.current = active.current.filter((item) => item !== draft); };
-    },
-    drawer(title, content) { setDrawer({ title, content }); },
-    closeDrawer() { setDrawer(undefined); },
+  const [drawerState, setDrawerState] = useState<{ title: string; content: ReactNode }>();
+  const [location, setLocation] = useState<Location>();
+  const [intent, setIntent] = useState<NavigationIntent>(() =>
+    loadPersistedIntent(typeof localStorage !== 'undefined' ? localStorage : null),
+  );
+  const [isReturnNavigation, setIsReturnNavigation] = useState(false);
+  const [navNotice, setNavNotice] = useState<string>();
+
+  useEffect(() => {
+    persistNavigationIntent(intent, typeof localStorage !== 'undefined' ? localStorage : null);
+  }, [intent]);
+
+  const guard = useCallback((action: () => void) => {
+    const draft = active.current.at(-1);
+    if (draft) setPending({ action, draft });
+    else action();
+  }, []);
+
+  const register = useCallback((draft: ActiveDraft) => {
+    active.current.push(draft);
+    return () => { active.current = active.current.filter((item) => item !== draft); };
+  }, []);
+
+  const openDrawer = useCallback((title: string, content: ReactNode) => {
+    setDrawerState({ title, content });
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    setDrawerState(undefined);
+  }, []);
+
+  const locate = useCallback((nextLocation: Location) => {
+    setLocation((current) => {
+      if (current === undefined && nextLocation === undefined) return current;
+      if (current && nextLocation && current.title === nextLocation.title && current.close === nextLocation.close) {
+        return current;
+      }
+      return nextLocation;
+    });
+  }, []);
+
+  const clearNavNotice = useCallback(() => {
+    setNavNotice(undefined);
+  }, []);
+
+  const navigate = useCallback((next: NavigationIntent, options?: NavigateOptions) => {
+    const resolved = resolveNavigationIntent(next);
+    guard(() => {
+      closeDrawer();
+      setLocation(undefined);
+      setNavNotice(undefined);
+      setIsReturnNavigation(Boolean(options?.isReturn));
+      setIntent((current) => (sameNavigationIntent(current, resolved) ? current : resolved));
+    });
+  }, [guard, closeDrawer]);
+
+  const fallbackMissingObject = useCallback((page: PageId) => {
+    setLocation(undefined);
+    setIsReturnNavigation(false);
+    setIntent((current) => {
+      if (current.page === page && !current.objectId) return current;
+      return { page };
+    });
+    setNavNotice(t('nav.fallback.missingObject'));
+  }, []);
+
+  const draftGuard = useMemo<DraftGuardBridge>(() => ({ guard, register }), [guard, register]);
+
+  const methods = useMemo<Workbench>(() => ({
+    guard,
+    register,
+    drawer: openDrawer,
+    closeDrawer,
     locate,
     location,
-  };
+    intent,
+    isReturnNavigation,
+    navigate,
+    navNotice,
+    clearNavNotice,
+    fallbackMissingObject,
+  }), [
+    guard,
+    register,
+    openDrawer,
+    closeDrawer,
+    locate,
+    location,
+    intent,
+    isReturnNavigation,
+    navigate,
+    navNotice,
+    clearNavNotice,
+    fallbackMissingObject,
+  ]);
+
   async function resolve(choice: 'save' | 'discard' | 'stay') {
     if (!pending || saving) return;
     let saved = false;
@@ -61,20 +170,46 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     setPending(undefined);
     if (leaveDecision(choice, saved)) action();
   }
-  return <WorkbenchContext.Provider value={methods}>
-    {children}
-    <Drawer title={drawer?.title} open={Boolean(drawer)} onClose={methods.closeDrawer} size="min(460px, 100vw)"
-      keyboard zIndex={1060} destroyOnHidden>
-      {drawer?.content}
-    </Drawer>
-    <Modal title={t('app.unsaved.title')} open={Boolean(pending)} onCancel={() => void resolve('stay')} zIndex={1100}
-      closable={!saving} keyboard={!saving} mask={{ closable: false }}
-      footer={<Space><Button disabled={saving} onClick={() => void resolve('stay')}>{t('app.unsaved.stay')}</Button>
-        <Button disabled={saving} onClick={() => void resolve('discard')}>{t('app.unsaved.discard')}</Button>
-        <Button type="primary" loading={saving} onClick={() => void resolve('save')}>{t('app.unsaved.save')}</Button></Space>}>
-      <p>{t('app.unsaved.description')}</p>
-    </Modal>
-  </WorkbenchContext.Provider>;
+
+  return (
+    <WorkbenchContext.Provider value={methods}>
+      <UIFoundationProvider
+        formatError={formatServiceError}
+        draftGuard={draftGuard}
+      >
+        {children}
+      </UIFoundationProvider>
+      <Drawer
+        title={drawerState?.title}
+        open={Boolean(drawerState)}
+        onClose={closeDrawer}
+        size="min(460px, 100vw)"
+        keyboard
+        zIndex={1060}
+        destroyOnHidden
+      >
+        {drawerState?.content}
+      </Drawer>
+      <Modal
+        title={t('app.unsaved.title')}
+        open={Boolean(pending)}
+        onCancel={() => void resolve('stay')}
+        zIndex={1100}
+        closable={!saving}
+        keyboard={!saving}
+        mask={{ closable: false }}
+        footer={
+          <Space>
+            <Button disabled={saving} onClick={() => void resolve('stay')}>{t('app.unsaved.stay')}</Button>
+            <Button disabled={saving} onClick={() => void resolve('discard')}>{t('app.unsaved.discard')}</Button>
+            <Button type="primary" loading={saving} onClick={() => void resolve('save')}>{t('app.unsaved.save')}</Button>
+          </Space>
+        }
+      >
+        <p>{t('app.unsaved.description')}</p>
+      </Modal>
+    </WorkbenchContext.Provider>
+  );
 }
 
 export function useDraftGuard(dirty: boolean, save: () => Promise<boolean>, discard: () => void) {
@@ -83,123 +218,15 @@ export function useDraftGuard(dirty: boolean, save: () => Promise<boolean>, disc
   actions.current = { save, discard };
   useEffect(() => {
     if (dirty) return workbench.register({ save: () => actions.current.save(), discard: () => actions.current.discard() });
-    // Keep registration stable while reading new callbacks through the ref.
-  }, [dirty]);
+  }, [dirty, workbench.register]);
 }
-
-export function DetailModal<T>({ title, initial, save, close, okText = t('common.save'), children }: {
-  title: string; initial: T; save: (value: T) => Promise<void>; close: () => void; okText?: string;
-  children: (value: T, update: (value: T) => void) => ReactNode;
-}) {
-  const [value, setValue] = useState(initial);
-  const [error, setError] = useState<unknown>();
-  const [busy, setBusy] = useState(false);
-  const wb = useWorkbench();
-  const dirty = draftChanged(initial, value);
-  async function commit() {
-    if (busy) return false;
-    setError(undefined);
-    setBusy(true);
-    try {
-      await save(value);
-      close();
-      return true;
-    } catch (err) {
-      setError(err);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-  useDraftGuard(dirty, commit, close);
-  return <Modal title={title} open centered width={920} okText={okText} cancelText={t('common.cancel')} confirmLoading={busy}
-    mask={{ closable: false }} onOk={() => void commit()} onCancel={() => { if (!busy) wb.guard(close); }}
-    styles={{ body: { maxHeight: 'min(64vh, 640px)', overflowY: 'auto', paddingInlineEnd: 6 } }}>
-    <div className="editor-grid">
-      {error != null && <Alert showIcon type="error" title={failureMessage(error)}
-        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => `${issue.path} · ${fieldIssueText(issue)}`).join(t('workbench.fieldIssueSeparator'))} />}
-      {children(value, setValue)}
-    </div>
-  </Modal>;
-}
-
-export type ConfirmCard = {
-  /** Short action title, e.g. "删除来源". */
-  title: string;
-  /** The object the action applies to; rendered in a highlighted bar. */
-  subject?: ReactNode;
-  /** What happens and what is kept. */
-  description?: ReactNode;
-  /** Structured summary of affected objects (groups, configurations, ...). */
-  detail?: ReactNode;
-  confirmText?: string;
-  tone?: 'danger' | 'warning';
-  onConfirm: () => Promise<void>;
-};
 
 /**
- * Centred confirmation card for destructive actions. Replaces the side drawer
- * so the decision reads as a focused dialog. Esc closes unless a save is in
- * flight, and the confirm button guards against double submits.
+ * Runs a mutation with busy/error handling. Pass the cache scopes the mutation
+ * touches (`queryScope.*`) so only the changed domains reload; omit them only
+ * for whole-workspace operations such as restore or workspace switch.
  */
-export function ConfirmCardModal({ card, close }: { card?: ConfirmCard; close: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
-  useEffect(() => { setError(undefined); }, [card]);
-  async function confirm() {
-    if (!card || busy) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      await card.onConfirm();
-      close();
-    } catch (err) {
-      setError(err);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const tone = card?.tone ?? 'danger';
-  return <Modal open={Boolean(card)} centered width={460} destroyOnHidden keyboard={!busy}
-    mask={{ closable: false }} onCancel={() => { if (!busy) close(); }}
-    title={<span className="confirm-title">
-      <ExclamationCircleFilled className={'confirm-icon ' + tone} />
-      {card?.title}
-    </span>}
-    footer={<Space>
-      <Button disabled={busy} onClick={close}>{t('common.cancel')}</Button>
-      <Button danger={tone === 'danger'} type="primary" loading={busy} onClick={() => void confirm()}>
-        {card?.confirmText ?? (tone === 'danger' ? t('common.confirmDelete') : t('common.confirm'))}
-      </Button>
-    </Space>}>
-    <div className="confirm-card">
-      {error != null && <Alert showIcon type="error" title={failureMessage(error)} />}
-      {card?.subject != null && <div className="confirm-subject">{card.subject}</div>}
-      {card?.description != null && <div className="confirm-desc">{card.description}</div>}
-      {card?.detail != null && <div className="confirm-detail">{card.detail}</div>}
-    </div>
-  </Modal>;
-}
-
-export function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}</label>;
-}
-
-export function DataState({ error, loading, empty, text, subtext, action, children }: {
-  error?: unknown; loading?: boolean; empty?: boolean; text?: string; subtext?: string; action?: ReactNode; children: ReactNode;
-}) {
-  if (error) return <Alert showIcon type="error" title={failureMessage(error)} />;
-  if (loading) return <div className="feedback"><Spin aria-label={t('app.loading')} /></div>;
-  if (empty) return <div className="empty-state">
-    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={null} />
-    <div className="empty-state-title">{text || t('app.empty')}</div>
-    {subtext && <div className="empty-state-subtext">{subtext}</div>}
-    {action && <div className="empty-state-action">{action}</div>}
-  </div>;
-  return <>{children}</>;
-}
-
-export function useAction() {
+export function useAction(...invalidate: QueryKey[]) {
   const query = useQueryClient();
   const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
@@ -210,7 +237,10 @@ export function useAction() {
       if (busy) return;
       setError(undefined);
       setBusy(true);
-      void action().then(() => query.invalidateQueries()).catch(setError).finally(() => setBusy(false));
+      void action()
+        .then(() => (invalidate.length ? invalidateScopes(query, ...invalidate) : query.invalidateQueries()))
+        .catch(setError)
+        .finally(() => setBusy(false));
     },
   };
 }
@@ -231,34 +261,20 @@ export function ResourcePicker<T>({ options, selected, onPick, onClose }: {
   const categorised = options.some((row) => row.kind);
   const shown = options.filter((row) => (category === 'all' || row.kind === category) &&
     (!search || (row.label + ' ' + (row.description ?? '')).toLocaleLowerCase().includes(search.toLocaleLowerCase())));
-  return <div className="editor-grid">
-    <Input.Search aria-label={t('workbench.searchResource')} placeholder={t('workbench.searchResource')} value={search} onChange={(e) => setSearch(e.target.value)} />
-    {categorised && <Segmented value={category} options={pickerKinds.map((kind) => ({ value: kind.value, label: t(kind.label) }))} onChange={(value) => setCategory(String(value))} />}
-    <DataState empty={!shown.length} text={t('workbench.noMatch')}>
-      {shown.map((row) => <div className="picker-row" key={row.key}>
-        <span><strong>{row.label}</strong>{row.description && <small>{row.description}</small>}</span>
-        <Button disabled={row.disabled || selected.includes(row.key)} onClick={() => { onPick(row.value); onClose(); }}>
-          {selected.includes(row.key) ? t('common.chosen') : row.disabled ? t('common.unavailable') : t('common.choose')}
-        </Button>
-      </div>)}
-    </DataState>
-  </div>;
-}
-
-export function Reorder({ index, count, move, remove }: { index: number; count: number; move: (to: number) => void; remove?: () => void }) {
-  return <Space size={4}>
-    <Tooltip title={t('common.moveUp')}><Button size="small" aria-label={t('common.moveUp')} icon={<ArrowUpOutlined />} disabled={index === 0} onClick={() => move(index - 1)} /></Tooltip>
-    <Tooltip title={t('common.moveDown')}><Button size="small" aria-label={t('common.moveDown')} icon={<ArrowDownOutlined />} disabled={index >= count - 1} onClick={() => move(index + 1)} /></Tooltip>
-    {remove && <Tooltip title={t('common.remove')}><Button size="small" aria-label={t('common.remove')} icon={<CloseOutlined />} onClick={remove} /></Tooltip>}
-  </Space>;
-}
-
-export function moved<T>(values: T[], from: number, to: number): T[] {
-  const next = [...values];
-  next.splice(to, 0, ...next.splice(from, 1));
-  return next;
-}
-
-export function ScopeTags({ items }: { items: string[] }) {
-  return items.length ? <Space wrap>{items.map((value) => <Tag key={value}>{value}</Tag>)}</Space> : <span className="muted">{t('common.none')}</span>;
+  return (
+    <div className="editor-grid">
+      <Input.Search aria-label={t('workbench.searchResource')} placeholder={t('workbench.searchResource')} value={search} onChange={(e) => setSearch(e.target.value)} />
+      {categorised && <Segmented value={category} options={pickerKinds.map((kind) => ({ value: kind.value, label: t(kind.label) }))} onChange={(value) => setCategory(String(value))} />}
+      <DataState empty={!shown.length} text={t('workbench.noMatch')}>
+        {shown.map((row) => (
+          <div className="picker-row" key={row.key}>
+            <span><strong>{row.label}</strong>{row.description && <small>{row.description}</small>}</span>
+            <Button disabled={row.disabled || selected.includes(row.key)} onClick={() => { onPick(row.value); onClose(); }}>
+              {selected.includes(row.key) ? t('common.chosen') : row.disabled ? t('common.unavailable') : t('common.choose')}
+            </Button>
+          </div>
+        ))}
+      </DataState>
+    </div>
+  );
 }

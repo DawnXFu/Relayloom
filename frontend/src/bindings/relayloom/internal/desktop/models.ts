@@ -116,8 +116,10 @@ export interface ConfigurationChange {
     "fixed"?: resources$0.Ref | null;
     "groupName"?: string;
     "groupMode"?: string;
-    "routing"?: resources$0.EmbeddedRouting | null;
-    "dns"?: resources$0.EmbeddedDNS | null;
+    "routingPolicyRef"?: string;
+    "categoryBindings"?: { [_ in string]?: resources$0.Ref } | null;
+    "dnsPolicyRef"?: string;
+    "resolverOutboundBindings"?: { [_ in string]?: resources$0.Ref } | null;
     "targets"?: resources$0.Target[] | null;
     "scope"?: resources$0.Ref[] | null;
     "confirmed"?: boolean;
@@ -175,10 +177,12 @@ export interface ConfigurationTree {
     "revision": string;
     "sources": ConfigurationTreeSource[] | null;
     "members": resources$0.MemberEdge[] | null;
-    "routingMode": string;
-    "dnsMode": string;
-    "localRouting": resources$0.EmbeddedRouting;
-    "localDns": resources$0.EmbeddedDNS;
+    "routingPolicyRef"?: string;
+    "routingMode"?: string;
+    "localRouting"?: resources$0.RoutingRule[] | null;
+    "dnsPolicyRef"?: string;
+    "dnsMode"?: string;
+    "localDns"?: resources$0.DNSDefinition | null;
     "remote": boolean;
     "hasOrigin": boolean;
     "managedGroups": string[] | null;
@@ -208,6 +212,11 @@ export interface ConfigurationTreeSource {
     "managed": boolean;
     "missing": boolean;
     "nodes": ConfigurationTreeNode[] | null;
+}
+
+export interface CopyPolicyRequest {
+    "id": string;
+    "name": string;
 }
 
 export interface DefinitionSummary {
@@ -260,6 +269,11 @@ export interface DiagnosticQuery {
     "subjectId"?: string;
     "targetId"?: string;
     "severity"?: string;
+}
+
+export interface DnsPolicyDraft {
+    "definition": resources$0.DnsPolicy;
+    "expectedRevision": string;
 }
 
 export interface EntryRefresh {
@@ -441,6 +455,35 @@ export interface PickedImportFile {
     "cancelled": boolean;
 }
 
+export interface PolicyDeleteImpact {
+    "revision": string;
+    "token": string;
+    "expiresAt": string;
+    "referencingIds": string[] | null;
+    "targetIds": string[] | null;
+    "usage": resources$0.PolicyUsage[] | null;
+}
+
+export interface PolicyDeleteImpactRequest {
+    "id": string;
+    "expectedRevision": string;
+}
+
+export interface PolicyDeleteRequest {
+    "id": string;
+    "expectedRevision": string;
+    "token": string;
+    "confirmed": boolean;
+}
+
+export interface PolicyUsageRequest {
+    /**
+     * "routing_policy" | "dns_policy"
+     */
+    "kind": string;
+    "id": string;
+}
+
 /**
  * Problem is the one error shape every desktop call returns.
  * Message is always populated: it carries the text for the locale that was
@@ -515,14 +558,17 @@ export interface RetryDetectionRequest {
     "requestId": string;
 }
 
+export interface RoutingPolicyDraft {
+    "definition": resources$0.RoutingPolicy;
+    "expectedRevision": string;
+}
+
 export interface RuleImpactRequest {
     "id": string;
     "expectedRevision": string;
 }
 
 export interface RulePackCommitRequest {
-    "configId": string;
-    "expectedRevision"?: string;
     "builtinPackId"?: string;
     "pack"?: resources$0.RulePack | null;
     "selectedSetKeys"?: string[] | null;
@@ -540,7 +586,6 @@ export interface RulePackExport {
 }
 
 export interface RulePackExportRequest {
-    "configId": string;
     "ruleSetIds": string[] | null;
     "packMeta": resources$0.RulePackMeta;
 }
@@ -548,6 +593,21 @@ export interface RulePackExportRequest {
 export interface RulePackPreview {
     "cancelled": boolean;
     "pack"?: resources$0.RulePack | null;
+}
+
+export interface RuleSetDeleteImpact {
+    "revision": string;
+    "token": string;
+    "expiresAt": string;
+    "routingPolicyIds": string[] | null;
+    "dnsPolicyIds": string[] | null;
+    "configurationIds": string[] | null;
+    "targetIds": string[] | null;
+}
+
+export interface RuleSetDraft {
+    "definition": resources$0.RuleSet;
+    "expectedRevision": string;
 }
 
 export interface ScopePreviewRequest {

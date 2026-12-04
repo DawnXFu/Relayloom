@@ -1,0 +1,219 @@
+/* ---------- 0040 Phase D: Sources & Nodes, Groups, Rule Sets ---------- */
+
+.rl-config-section + .rl-config-section {
+  padding-top: var(--rl-space-4);
+  border-top: 1px solid var(--rl-border-decorative);
+}
+
+.rl-toolbar-select {
+  min-width: 180px;
+  max-width: 280px;
+}
+
+.rl-toolbar-select-sm {
+  min-width: 132px;
+  max-width: 200px;
+}
+
+.rl-suppressed-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--rl-space-2);
+  padding: var(--rl-space-1) 0;
+}
+
+.rl-suppressed-row + .rl-suppressed-row {
+  border-top: 1px solid var(--rl-border-decorative);
+  padding-top: var(--rl-space-2);
+}
+
+.rl-suppressed-name {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rl-space-2);
+  font-size: 13px;
+  color: var(--rl-text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* Node Card with strict 3-way field separation */
+
+.rl-node-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rl-space-2);
+  min-width: 0;
+  padding: var(--rl-space-3);
+  background: var(--rl-surface-sidebar);
+  border: 1px solid var(--rl-border-decorative);
+  border-radius: var(--rl-radius-lg);
+  transition:
+    border-color var(--rl-duration-fast) var(--rl-ease),
+    background var(--rl-duration-fast) var(--rl-ease);
+}
+
+.rl-node-card.rl-clickable {
+  cursor: pointer;
+}
+
+.rl-node-card.rl-clickable:hover {
+  border-color: var(--rl-brand-primary);
+  background: var(--rl-surface-card);
+}
+
+.rl-node-card.rl-clickable:focus-visible {
+  outline: var(--rl-focus-outline);
+  outline-offset: -1px;
+}
+
+.rl-node-card.rl-node-missing {
+  border-style: dashed;
+  background: var(--rl-surface-inset);
+}
+
+.rl-node-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rl-space-2);
+  min-width: 0;
+}
+
+.rl-node-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--rl-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rl-node-card-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+.rl-node-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.15fr) minmax(0, 1.15fr);
+  gap: var(--rl-space-2);
+  padding-top: var(--rl-space-2);
+  border-top: 1px solid var(--rl-border-decorative);
+  min-width: 0;
+}
+
+.rl-node-fact {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rl-node-fact + .rl-node-fact {
+  padding-inline-start: var(--rl-space-2);
+  border-inline-start: 1px solid var(--rl-border-decorative);
+}
+
+.rl-node-fact dt {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--rl-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rl-node-fact dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--rl-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.rl-node-fact dd.rl-node-fact-protocol {
+  font-family: var(--rl-font-mono);
+  color: var(--rl-brand-primary);
+}
+
+.rl-node-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: var(--rl-space-1);
+  border-top: 1px solid var(--rl-surface-subtle);
+}
+
+.rl-node-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Rule Sets catalog & detail */
+
+.rl-ruleset-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rl-space-2);
+  min-width: 0;
+}
+
+.rl-ruleset-preview {
+  margin: 0;
+  font-family: var(--rl-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--rl-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rl-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--rl-space-2);
+  padding: var(--rl-space-2) var(--rl-space-3);
+  border-radius: var(--rl-radius-lg);
+  background: var(--rl-surface-selected);
+  border: 1px solid var(--rl-brand-selected-border);
+}
+
+@media (max-width: 640px) {
+  .rl-toolbar-select,
+  .rl-toolbar-select-sm {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .log-line {
+    flex-wrap: wrap;
+    row-gap: var(--rl-space-1);
+  }
+
+  .log-subitem {
+    flex-wrap: wrap;
+  }
+
+  .rl-node-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--rl-space-1);
+  }
+
+  .rl-node-fact + .rl-node-fact {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+    padding-top: var(--rl-space-1);
+    border-top: 1px solid var(--rl-surface-subtle);
+  }
+}

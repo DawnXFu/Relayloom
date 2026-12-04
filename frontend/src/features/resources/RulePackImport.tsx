@@ -1,18 +1,19 @@
 import { useState } from 'react';
-import { Button, Checkbox, Divider, Input, Modal, Space } from 'antd';
+import { Button, Checkbox, Divider, Input, Space } from 'antd';
 import { ImportOutlined } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
-import { ConfigService } from '../../bindings/relayloom/internal/desktop';
+import { PolicyService } from '../../bindings/relayloom/internal/desktop';
 import type { RulePackPreview } from '../../bindings/relayloom/internal/desktop/models';
 import { read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
 import { packDescription, packImportOutcome, packImportRequest, packName, packSetName, packSetSample, packSetSummary } from '../../shared/rulePack';
 import type { DuplicateMode, PackSource } from '../../shared/rulePack';
-import { DataState, ScopeTags, useAction } from '../../shared/workbench';
+import { ActionBar, DataState, PickerModal, ScopeTags } from '../../ui/patterns';
+import { queryKeys, queryScope } from '../../shared/queryKeys';
+import { useAction } from '../../shared/workbench';
 
-export function RulePackImport({ configId, expectedRevision, close, onDone }: {
-  configId: string;
-  expectedRevision: string;
+/** Workspace-level rule pack import; imported sets become workspace rule sets. */
+export function RulePackImport({ close, onDone }: {
   close: () => void;
   onDone: (notice: string) => void;
 }) {
@@ -20,8 +21,11 @@ export function RulePackImport({ configId, expectedRevision, close, onDone }: {
   const [packText, setPackText] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [conflict, setConflict] = useState<{ source: PackSource; names: string[] }>();
-  const action = useAction();
-  const builtins = useQuery({ queryKey: ['rule-packs', 'builtin'], queryFn: () => read(ConfigService.ListBuiltinPacks()) });
+  const action = useAction(
+    queryScope.ruleSets, queryScope.configurations, queryScope.artifact,
+    queryScope.routingPolicies, queryScope.dnsPolicies,
+  );
+  const builtins = useQuery({ queryKey: queryKeys.builtinPacks(), queryFn: () => read(PolicyService.ListBuiltinPacks()) });
 
   function showExternal(result: RulePackPreview) {
     if (result.cancelled || !result.pack) return;
@@ -31,7 +35,7 @@ export function RulePackImport({ configId, expectedRevision, close, onDone }: {
 
   function commit(source: PackSource, mode?: DuplicateMode) {
     action.run(async () => {
-      const data = await read(ConfigService.CommitImportPack({ ...packImportRequest(configId, source, selected, mode), expectedRevision }));
+      const data = await read(PolicyService.ImportRulePack(packImportRequest(source, selected, mode)));
       const result = packImportOutcome(data);
       if (result.kind === 'duplicates') {
         setConflict({ source, names: result.names });
@@ -49,21 +53,8 @@ export function RulePackImport({ configId, expectedRevision, close, onDone }: {
     else close();
   };
 
-  return <Modal open centered width={760} mask={{ closable: false }} keyboard={!action.busy}
-    styles={{ body: { maxHeight: '65vh', overflowY: 'auto' } }}
-    onCancel={() => { if (!action.busy) back(); }}
-    title={conflict ? t('res.pack.duplicatesTitle') : t('res.import.title')}
-    footer={<Space wrap>
-      {conflict ? <>
-        <Button disabled={action.busy} onClick={back}>{t('common.cancel')}</Button>
-        <Button disabled={action.busy} onClick={() => commit(conflict.source, 'copy')}>{t('res.pack.copyDuplicates')}</Button>
-        <Button type="primary" disabled={action.busy} onClick={() => commit(conflict.source, 'skip')}>{t('res.pack.skipDuplicates')}</Button>
-      </> : <>
-        <Button disabled={action.busy} onClick={back}>{preview ? t('res.import.back') : t('common.cancel')}</Button>
-        {preview && <Button type="primary" loading={action.busy} disabled={!preview.builtin && selected.length === 0}
-          onClick={() => commit(preview)}>{t(preview.builtin ? 'res.pack.import' : 'res.import.commit')}</Button>}
-      </>}
-    </Space>}>
+  return <PickerModal width={760} close={() => { if (!action.busy) back(); }}
+    title={conflict ? t('res.pack.duplicatesTitle') : t('res.import.title')}>
     <div className="modal-stack">
       {action.notice}
       {conflict ? <>
@@ -113,13 +104,30 @@ export function RulePackImport({ configId, expectedRevision, close, onDone }: {
         <Divider titlePlacement="start" plain>{t('res.import.fromFile')}</Divider>
         <Space wrap>
           <Button icon={<ImportOutlined />} disabled={action.busy}
-            onClick={() => action.run(async () => showExternal(await read(ConfigService.PreviewImportPackFromFile())))}>{t('res.import.pickFile')}</Button>
+            onClick={() => action.run(async () => {
+              const picked = await read(PolicyService.PickImportPackFile());
+              if (!picked.cancelled && picked.handle) {
+                showExternal(await read(PolicyService.PreviewImportPackFile(picked.handle)));
+              }
+            })}>{t('res.import.pickFile')}</Button>
         </Space>
         <Input.TextArea rows={4} value={packText} placeholder={t('res.import.paste')} disabled={action.busy}
           onChange={(e) => setPackText(e.target.value)} />
         <Button disabled={!packText.trim() || action.busy}
-          onClick={() => action.run(async () => showExternal(await read(ConfigService.PreviewImportPackJSON(packText))))}>{t('res.import.parse')}</Button>
+          onClick={() => action.run(async () => showExternal(await read(PolicyService.PreviewImportPackJSON(packText))))}>{t('res.import.parse')}</Button>
       </>}
+
+      <ActionBar>
+        {conflict ? <>
+          <Button disabled={action.busy} onClick={back}>{t('common.cancel')}</Button>
+          <Button disabled={action.busy} onClick={() => commit(conflict.source, 'copy')}>{t('res.pack.copyDuplicates')}</Button>
+          <Button type="primary" disabled={action.busy} onClick={() => commit(conflict.source, 'skip')}>{t('res.pack.skipDuplicates')}</Button>
+        </> : <>
+          <Button disabled={action.busy} onClick={back}>{preview ? t('res.import.back') : t('common.cancel')}</Button>
+          {preview && <Button type="primary" loading={action.busy} disabled={!preview.builtin && selected.length === 0}
+            onClick={() => commit(preview)}>{t(preview.builtin ? 'res.pack.import' : 'res.import.commit')}</Button>}
+        </>}
+      </ActionBar>
     </div>
-  </Modal>;
+  </PickerModal>;
 }

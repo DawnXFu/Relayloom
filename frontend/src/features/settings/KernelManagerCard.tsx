@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Alert, App, Button, Descriptions, Modal, Progress, Space } from 'antd';
-import { CheckCircleOutlined, CloudDownloadOutlined, DeleteOutlined, FolderOpenOutlined, StopOutlined } from '@ant-design/icons';
+import { App, Descriptions, Progress, Space } from 'antd';
+import {
+  CheckCircleOutlined,
+  CloudDownloadOutlined,
+  DeleteOutlined,
+  FolderOpenOutlined,
+  StopOutlined,
+} from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
 import { KernelInstallProgress } from '../../bindings/events';
 import { WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { KernelAdapterStatus, LocalKernelPreview } from '../../bindings/relayloom/internal/desktop/models';
-import { Pill } from '../../shared/CardList';
 import { failureMessage, read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
-import { DataState } from '../../shared/workbench';
+import { queryKeys } from '../../shared/queryKeys';
+import { ConfirmImpactModal, DataState, DetailModal, SectionGroup } from '../../ui/patterns';
+import type { ConfirmCard } from '../../ui/patterns';
+import { Button, Notice, Pill, StatusPill } from '../../ui/primitives';
 
 type InstallProgressPayload = {
   adapterId: string;
@@ -19,10 +27,10 @@ type InstallProgressPayload = {
 };
 
 export function KernelManagerCard() {
-  const { modal, message } = App.useApp();
+  const { message } = App.useApp();
   const client = useQueryClient();
   const kernels = useQuery({
-    queryKey: ['workspace', 'kernels'],
+    queryKey: queryKeys.workspaceKernels(),
     queryFn: () => read(WorkspaceService.ListKernelAdapters()),
   });
   const [installingId, setInstallingId] = useState<string>();
@@ -30,6 +38,7 @@ export function KernelManagerCard() {
   const [localPreview, setLocalPreview] = useState<LocalKernelPreview>();
   const [busyId, setBusyId] = useState<string>();
   const [error, setError] = useState<unknown>();
+  const [uninstallCard, setUninstallCard] = useState<ConfirmCard>();
 
   useEffect(() => {
     const off = Events.On(KernelInstallProgress, (event) => {
@@ -42,8 +51,8 @@ export function KernelManagerCard() {
   }, []);
 
   async function refreshKernels() {
-    await client.invalidateQueries({ queryKey: ['workspace', 'kernels'] });
-    await client.invalidateQueries({ queryKey: ['workspace', 'settings'] });
+    await client.invalidateQueries({ queryKey: queryKeys.workspaceKernels() });
+    await client.invalidateQueries({ queryKey: queryKeys.workspaceSettings() });
   }
 
   async function installOfficial(adapter: KernelAdapterStatus) {
@@ -135,12 +144,12 @@ export function KernelManagerCard() {
   }
 
   function uninstall(adapter: KernelAdapterStatus) {
-    modal.confirm({
+    setUninstallCard({
       title: t('settings.kernel.uninstallTitle', { name: adapter.name }),
-      content: t('settings.kernel.uninstallDesc'),
-      okText: t('settings.kernel.uninstall'),
-      okButtonProps: { danger: true },
-      onOk: async () => {
+      description: t('settings.kernel.uninstallDesc'),
+      confirmText: t('settings.kernel.uninstall'),
+      tone: 'danger',
+      onConfirm: async () => {
         setError(undefined);
         await read(WorkspaceService.UninstallKernel(adapter.id));
         await refreshKernels();
@@ -150,76 +159,140 @@ export function KernelManagerCard() {
 
   const adapters = kernels.data ?? [];
 
-  return <section className="settings-card">
-    <h2>{t('settings.kernel.title')}</h2>
-    <div className="setting-note">
-      <p className="setting-desc">{t('settings.kernel.description')}</p>
-    </div>
-    {error != null && <div className="setting-note"><Alert showIcon type="error" title={failureMessage(error)} closable onClose={() => setError(undefined)} /></div>}
-    <DataState loading={kernels.isPending} error={kernels.error}>
-      <div className="kernel-list">
-        {adapters.map((adapter) => {
-          const installing = installingId === adapter.id;
-          const progress = progressMap[adapter.id];
-          const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100)) : undefined;
-          const busy = busyId === adapter.id;
-          return <div className={'kernel-row' + (adapter.active ? ' active' : '')} key={adapter.id}>
-            <div className="kernel-main">
-              <div className="kernel-title-line">
-                <strong>{adapter.name}</strong>
-                <Pill tone="muted">{adapter.license}</Pill>
-                {adapter.installed
-                  ? <Pill tone="success">{t('settings.kernel.installed', { version: adapter.installedVersion || adapter.officialVersion })}</Pill>
-                  : <Pill tone="warn">{t('settings.kernel.notInstalled')}</Pill>}
-                {adapter.active && <Pill tone="accent">{t('settings.kernel.active')}</Pill>}
-                {adapter.trustedLocal && <Pill>{t('settings.kernel.localCustom')}</Pill>}
-              </div>
-              <div className="kernel-protocols">
-                {(adapter.supportedProtocols ?? []).map((proto) => <Pill key={proto}>{proto}</Pill>)}
-              </div>
-              {installing && <div className="kernel-progress">
-                <Progress percent={percent ?? 0} status="active" size="small" />
-                <span className="muted">{progress?.stage ?? 'downloading'}</span>
-              </div>}
-            </div>
-            <Space className="kernel-actions" wrap>
-              {installing
-                ? <Button size="small" danger icon={<StopOutlined />} onClick={() => void cancelInstall(adapter.id)}>{t('common.cancel')}</Button>
-                : <>
-                  {adapter.installed && !adapter.active && (
-                    <Button size="small" type="primary" icon={<CheckCircleOutlined />} loading={busy} disabled={Boolean(installingId)}
-                      onClick={() => void setActive(adapter)}>{t('settings.kernel.setActive')}</Button>
-                  )}
-                  <Button size="small" icon={<CloudDownloadOutlined />} disabled={Boolean(installingId) || busy}
-                    onClick={() => void installOfficial(adapter)}>
-                    {adapter.installed ? t('settings.kernel.reinstallOfficial') : t('settings.kernel.installOfficial')}
-                  </Button>
-                  <Button size="small" icon={<FolderOpenOutlined />} loading={busy} disabled={Boolean(installingId)}
-                    onClick={() => void pickLocal(adapter)}>{t('settings.kernel.importLocal')}</Button>
-                  {adapter.installed && (
-                    <Button size="small" danger icon={<DeleteOutlined />} disabled={Boolean(installingId) || busy}
-                      onClick={() => uninstall(adapter)}>{t('settings.kernel.uninstall')}</Button>
-                  )}
-                </>}
-            </Space>
-          </div>;
-        })}
-      </div>
-    </DataState>
+  return (
+    <SectionGroup
+      title={t('settings.kernel.title')}
+      description={t('settings.kernel.description')}
+      surface="card"
+    >
+      {error != null && (
+        <Notice
+          tone="error"
+          title={failureMessage(error)}
+          closable
+          onClose={() => setError(undefined)}
+        />
+      )}
+      <DataState loading={kernels.isPending} error={kernels.error}>
+        <div className="kernel-list">
+          {adapters.map((adapter) => {
+            const installing = installingId === adapter.id;
+            const progress = progressMap[adapter.id];
+            const percent = progress && progress.total > 0
+              ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+              : undefined;
+            const busy = busyId === adapter.id;
 
-    <Modal open={Boolean(localPreview)} centered width={540} title={t('settings.kernel.trustTitle')}
-      okText={t('settings.kernel.trustConfirm')} cancelText={t('common.cancel')}
-      confirmLoading={Boolean(busyId)}
-      onCancel={() => setLocalPreview(undefined)}
-      onOk={() => void confirmTrustLocal()}>
-      <div className="modal-stack">
-        <Alert showIcon type="warning" title={t('settings.kernel.trustWarning')} />
-        <Descriptions column={1} size="small" items={[
-          { key: 'adapter', label: t('settings.kernel.adapter'), children: localPreview?.adapterId ?? '' },
-          { key: 'version', label: t('settings.kernel.version'), children: localPreview?.version || t('common.unknown') },
-          { key: 'sha256', label: 'SHA-256', children: <code className="sensitive-address">{localPreview?.sha256 ?? ''}</code> },
-        ]} />
-      </div>
-    </Modal>
-  </section>;
+            return (
+              <div className={'kernel-row' + (adapter.active ? ' active' : '')} key={adapter.id}>
+                <div className="kernel-main">
+                  <div className="kernel-title-line">
+                    <strong>{adapter.name}</strong>
+                    <Pill tone="muted">{adapter.license}</Pill>
+                    {adapter.installed
+                      ? <StatusPill tone="success" text={t('settings.kernel.installed', { version: adapter.installedVersion || adapter.officialVersion })} />
+                      : <StatusPill tone="warning" text={t('settings.kernel.notInstalled')} />}
+                    {adapter.active && <StatusPill tone="accent" text={t('settings.kernel.active')} />}
+                    {adapter.trustedLocal && <Pill>{t('settings.kernel.localCustom')}</Pill>}
+                  </div>
+                  <div className="kernel-protocols">
+                    {(adapter.supportedProtocols ?? []).map((proto) => <Pill key={proto}>{proto}</Pill>)}
+                  </div>
+                  {installing && (
+                    <div className="kernel-progress">
+                      <Progress percent={percent ?? 0} status="active" size="small" />
+                      <span className="muted">{progress?.stage ?? 'downloading'}</span>
+                    </div>
+                  )}
+                </div>
+                <Space className="kernel-actions" wrap>
+                  {installing ? (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon={<StopOutlined />}
+                      onClick={() => void cancelInstall(adapter.id)}
+                    >
+                      {t('common.cancel')}
+                    </Button>
+                  ) : (
+                    <>
+                      {adapter.installed && !adapter.active && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          icon={<CheckCircleOutlined />}
+                          loading={busy}
+                          disabled={Boolean(installingId)}
+                          onClick={() => void setActive(adapter)}
+                        >
+                          {t('settings.kernel.setActive')}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        icon={<CloudDownloadOutlined />}
+                        disabled={Boolean(installingId) || busy}
+                        onClick={() => void installOfficial(adapter)}
+                      >
+                        {adapter.installed ? t('settings.kernel.reinstallOfficial') : t('settings.kernel.installOfficial')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        icon={<FolderOpenOutlined />}
+                        loading={busy}
+                        disabled={Boolean(installingId)}
+                        onClick={() => void pickLocal(adapter)}
+                      >
+                        {t('settings.kernel.importLocal')}
+                      </Button>
+                      {adapter.installed && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          icon={<DeleteOutlined />}
+                          disabled={Boolean(installingId) || busy}
+                          onClick={() => uninstall(adapter)}
+                        >
+                          {t('settings.kernel.uninstall')}
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </Space>
+              </div>
+            );
+          })}
+        </div>
+      </DataState>
+
+      {localPreview && (
+        <DetailModal
+          title={t('settings.kernel.trustTitle')}
+          okText={t('settings.kernel.trustConfirm')}
+          width={540}
+          initial={{}}
+          close={() => { if (!busyId) setLocalPreview(undefined); }}
+          save={async () => { await confirmTrustLocal(); }}
+        >
+          {() => (
+            <div className="modal-stack">
+              <Notice tone="warning" title={t('settings.kernel.trustWarning')} />
+              <Descriptions
+                column={1}
+                size="small"
+                items={[
+                  { key: 'adapter', label: t('settings.kernel.adapter'), children: localPreview.adapterId ?? '' },
+                  { key: 'version', label: t('settings.kernel.version'), children: localPreview.version || t('common.unknown') },
+                  { key: 'sha256', label: 'SHA-256', children: <code className="sensitive-address">{localPreview.sha256 ?? ''}</code> },
+                ]}
+              />
+            </div>
+          )}
+        </DetailModal>
+      )}
+
+      <ConfirmImpactModal card={uninstallCard} close={() => setUninstallCard(undefined)} />
+    </SectionGroup>
+  );
 }

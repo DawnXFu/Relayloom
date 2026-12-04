@@ -7,7 +7,8 @@ import { createRoot } from 'react-dom/client';
 import { AppShell } from './AppShell';
 import { WorkspaceService } from './bindings/relayloom/internal/desktop';
 import { read } from './shared/api';
-import { relayloomTheme } from './shared/antdTheme';
+import { queryKeys } from './shared/queryKeys';
+import { relayloomTheme } from './ui/foundation/theme';
 import { I18nProvider, isLocale, resolveLanguage } from './shared/i18n';
 import type { Locale } from './shared/i18n';
 import { WorkbenchProvider } from './shared/workbench';
@@ -23,7 +24,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false 
  */
 function Root() {
   const settings = useQuery({
-    queryKey: ['workspace', 'settings'],
+    queryKey: queryKeys.workspaceSettings(),
     queryFn: () => read(WorkspaceService.GetSettings()),
   });
   const [locale, setLocale] = useState<Locale>(() => resolveLanguage());

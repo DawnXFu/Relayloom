@@ -1,5 +1,5 @@
 import type {
-  Configuration, DNSResolver, Group, Ref, RoutingRule, RuleSet,
+  Configuration, DNSResolver, Group, Ref, RoutingPolicy, RoutingRule,
 } from '../../bindings/relayloom/internal/domain/resources/models.ts';
 import { reorderItems } from '../../shared/editorJson.ts';
 import { t } from '../../shared/i18nCore.ts';
@@ -8,6 +8,15 @@ export type ConfigPreset = 'blank' | 'standard';
 
 export const DIRECT_REF: Ref = { kind: 'builtin', id: 'DIRECT' };
 export const REJECT_REF: Ref = { kind: 'builtin', id: 'REJECT' };
+
+/** Deterministic ids used by the standard preset so bindings survive creation. */
+export const STANDARD_PRESET_GROUP_ID = 'grp-proxy';
+export const STANDARD_PRESET_FINAL_RULE_ID = 'rule-final';
+
+export type PresetRoutingPolicy = {
+  policy: RoutingPolicy;
+  categoryBindings: Record<string, Ref>;
+};
 
 export function refToKey(ref?: Ref | null): string {
   if (!ref || !ref.kind || !ref.id) return '';
@@ -20,12 +29,17 @@ export function keyToRef(key: string): Ref {
   return { kind: key.slice(0, slash), id: key.slice(slash + 1) };
 }
 
+/**
+ * RoutingRule no longer carries an outbound; the concrete outbound lives on
+ * Configuration.CategoryBindings. This helper only guarantees the policy's
+ * mandatory single trailing fallback.
+ */
 export function ensureFinalRule(rules: RoutingRule[]): RoutingRule[] {
   const nonFinal = rules.filter((rule) => !rule.isFinal);
   const existingFinal = rules.find((rule) => rule.isFinal);
   const finalRule: RoutingRule = existingFinal
     ? { ...existingFinal, ruleSetIds: [], isFinal: true }
-    : { id: 'rule-final', name: t('cfg.routing.finalDefault'), ruleSetIds: [], outbound: { ...DIRECT_REF }, isFinal: true };
+    : { id: STANDARD_PRESET_FINAL_RULE_ID, name: t('cfg.routing.finalDefault'), ruleSetIds: [], isFinal: true };
   return [...nonFinal, finalRule];
 }
 
@@ -36,55 +50,55 @@ export function reorderRoutingRules(rules: RoutingRule[], from: number, to: numb
   return [...reorderItems(nonFinal, from, to), finalRule];
 }
 
+/** Standard preset needs one workspace routing policy bound to its private group. */
+export function standardPresetRoutingPolicy(): PresetRoutingPolicy {
+  const finalRule: RoutingRule = {
+    id: STANDARD_PRESET_FINAL_RULE_ID,
+    name: t('cfg.routing.finalDefault'),
+    ruleSetIds: [],
+    isFinal: true,
+  };
+  return {
+    policy: {
+      id: '',
+      name: t('cfg.preset.routingPolicy'),
+      revision: '',
+      mode: 'replace',
+      localRules: [finalRule],
+      subscriptionRules: [],
+      updatedAt: '',
+    },
+    categoryBindings: {
+      [finalRule.id]: { kind: 'group', id: STANDARD_PRESET_GROUP_ID },
+    },
+  };
+}
+
+/**
+ * A new manual configuration owns only private resources, policy references and
+ * outbound bindings. Policy definitions are created separately through
+ * PolicyService so nothing is fabricated in the frontend.
+ */
 export function createEmptyConfig(name: string, formats: string[], preset: ConfigPreset = 'blank'): Configuration {
   const targets = formats.map((format) => ({ id: '', format }));
-  if (preset === 'standard') {
-    const proxyGroupId = 'grp-proxy';
-    const lanRuleSetId = 'rs-lan';
-    const groups: Group[] = [{
-      id: proxyGroupId,
-      name: t('cfg.preset.proxyGroup'),
-      mode: 'select',
-      members: [{ ...DIRECT_REF }],
-    }];
-    const ruleSets: RuleSet[] = [{
-      id: lanRuleSetId,
-      name: t('cfg.preset.lanRuleSet'),
-      sourceKind: 'manual',
-      atoms: [
-        { kind: 'cidr', value: '10.0.0.0/8' },
-        { kind: 'cidr', value: '172.16.0.0/12' },
-        { kind: 'cidr', value: '192.168.0.0/16' },
-      ],
-    }];
-    const rules: RoutingRule[] = [
-      { id: 'rule-lan', name: t('cfg.preset.lanRule'), ruleSetIds: [lanRuleSetId], outbound: { ...DIRECT_REF }, isFinal: false },
-      { id: 'rule-final', name: t('cfg.routing.finalDefault'), ruleSetIds: [], outbound: { kind: 'group', id: proxyGroupId }, isFinal: true },
-    ];
-    return {
-      id: '',
-      revision: '',
-      name,
-      scope: [],
-      groups,
-      ruleSets,
-      routing: { rules },
-      dns: { enabled: false, resolvers: [], matches: [], defaultResolverId: '' },
-      connectionPreferences: [],
-      targets,
-    };
-  }
+  const groups: Group[] = preset === 'standard'
+    ? [{
+        id: STANDARD_PRESET_GROUP_ID,
+        name: t('cfg.preset.proxyGroup'),
+        mode: 'select',
+        members: [{ ...DIRECT_REF }],
+      }]
+    : [];
   return {
     id: '',
     revision: '',
     name,
     scope: [],
-    groups: [],
-    ruleSets: [],
-    routing: {
-      rules: [{ id: 'rule-final', name: t('cfg.routing.finalDefault'), ruleSetIds: [], outbound: { ...DIRECT_REF }, isFinal: true }],
-    },
-    dns: { enabled: false, resolvers: [], matches: [], defaultResolverId: '' },
+    groups,
+    routingPolicyRef: '',
+    categoryBindings: {},
+    dnsPolicyRef: '',
+    resolverOutboundBindings: {},
     connectionPreferences: [],
     targets,
   };
@@ -141,6 +155,5 @@ export function createDefaultResolver(): DNSResolver {
     name: '',
     protocol: 'https',
     address: 'https://dns.google/dns-query',
-    outbound: { ...DIRECT_REF },
   };
 }

@@ -1,13 +1,12 @@
 import { useState } from 'react';
 import { Alert, AutoComplete, Button, Checkbox, Input, Select } from 'antd';
 import type { RuleAtom, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
-import { Pill } from '../../shared/CardList';
+import { Field, Pill } from '../../ui/primitives';
 import { atomToRuleLine, parseRuleSetJson, reorderItems, ruleAtomLabel, serializeRuleSetJson } from '../../shared/editorJson';
 import { geoCodeSuggestions, geoKindOptions, geoRuleLabel, geoURLIssue, validGeoCode } from '../../shared/geo';
 import { t } from '../../shared/i18nCore';
 import { SplitEditorModal, SortableCardList } from '../../shared/SplitEditor';
-import { draftChanged } from '../../shared/presentation';
-import { Field } from '../../shared/workbench';
+import { draftChanged, requireName } from '../../shared/presentation';
 import { ruleSourceKindOptions } from './ruleLabels';
 
 function mihomoFormats() {
@@ -66,7 +65,7 @@ function atomCount(count: number): string {
 
 export function RuleSetEditor({ existing, onSave, close }: {
   existing?: RuleSet;
-  onSave: (ruleSet: RuleSet) => void;
+  onSave: (ruleSet: RuleSet) => void | Promise<void>;
   close: () => void;
 }) {
   const shared = existing?.remote;
@@ -151,9 +150,7 @@ export function RuleSetEditor({ existing, onSave, close }: {
       const current = override
         ? { ...draft, name: override.name || draft.name, atoms: override.atoms }
         : draft;
-      if (!current.name.trim()) {
-        throw new Error(t('res.rule.error.nameRequired'));
-      }
+      requireName(current.name);
       if (current.sourceKind === 'remote' && current.dual && !current.sharedFallback && !current.mihomo.enabled && !current.singbox.enabled) {
         throw new Error(t('res.rule.error.noTarget'));
       }
@@ -192,7 +189,7 @@ export function RuleSetEditor({ existing, onSave, close }: {
       } else {
         next.atoms = current.atoms;
       }
-      onSave(next);
+      await onSave(next);
     }}
     left={draft.sourceKind === 'remote'
       ? <div className="rule-form">

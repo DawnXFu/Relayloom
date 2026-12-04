@@ -7,10 +7,12 @@ import type { DefinitionSummary, SourceNodeSummary, SourceSummary } from '../../
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
 import type { Result as DetectionResult } from '../../bindings/relayloom/internal/domain/detection/models';
 import { read } from '../../shared/api';
-import { IconAction, MiniItemCard, MiniNodeGrid, Pill, ProbeResultBadge } from '../../shared/CardList';
 import { t, tk } from '../../shared/i18nCore';
 import { detectionUrlHost, diagnosticLabel } from '../../shared/presentation';
-import { DataState } from '../../shared/workbench';
+import { queryKeys } from '../../shared/queryKeys';
+import { DataState, ObjectGrid } from '../../ui/patterns';
+import { IconButton } from '../../ui/primitives';
+import { NodeCard } from './presentation/NodeCard';
 import { isActiveDetection } from './useSourceDetection';
 
 export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect, onCancel, onEdit, onDelete }: {
@@ -23,70 +25,96 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
   onEdit: (definition: DefinitionSummary) => void;
   onDelete: (definition: DefinitionSummary) => void;
 }) {
-  const nodes = useQuery({ queryKey: ['sources', source.id, 'nodes'],
-    queryFn: () => read(SourceService.ListNodes({ sourceId: source.id })) });
-  const results = useQuery({ queryKey: ['detection', 'source', source.id, 'results'],
-    queryFn: () => read(TasksService.ListDetectionResults({ scope: 'source', subjectId: source.id })) });
-  const settings = useQuery({ queryKey: ['settings'], queryFn: () => read(WorkspaceService.GetSettings()) });
+  const nodes = useQuery({
+    queryKey: queryKeys.sourceNodes(source.id),
+    queryFn: () => read(SourceService.ListNodes({ sourceId: source.id })),
+  });
+  const results = useQuery({
+    queryKey: queryKeys.detectionResults(source.id),
+    queryFn: () => read(TasksService.ListDetectionResults({ scope: 'source', subjectId: source.id })),
+  });
+  const settings = useQuery({
+    queryKey: queryKeys.workspaceSettings(),
+    queryFn: () => read(WorkspaceService.GetSettings()),
+  });
+
   const batchTask = tasks.find((item) => isActiveDetection(item) &&
     (item.scope === 'all' || (item.scope === 'source' && item.subjectId === source.id)));
+
   const latest = useMemo(() => {
     const map = new Map<string, DetectionResult>();
     for (const row of results.data ?? []) {
       const previous = map.get(row.definitionId);
-      if (!previous || new Date(row.checkedAt).getTime() >= new Date(previous.checkedAt).getTime()) map.set(row.definitionId, row);
+      if (!previous || new Date(row.checkedAt).getTime() >= new Date(previous.checkedAt).getTime()) {
+        map.set(row.definitionId, row);
+      }
     }
     return map;
   }, [results.data]);
+
   function label(node: SourceNodeSummary, definition: DefinitionSummary) {
     return definition.name && definition.name !== node.name ? `${node.name} / ${definition.name}` : node.name;
   }
+
   const editable = source.manual || source.kind !== 'url';
   const activeTarget = settings.data?.detectionTargets?.find(
-    (target) => target.id === settings.data?.activeDetectionTargetId);
+    (target) => target.id === settings.data?.activeDetectionTargetId,
+  );
   const endpointName = activeTarget?.name ?? detectionUrlHost(settings.data?.detectionUrl);
-  return <DataState loading={nodes.isPending} error={nodes.error} empty={!nodes.data?.length} text={t('src.nodes.emptyTitle')}
-    subtext={t('src.nodes.emptySubtext')}>
-    <MiniNodeGrid>
-      {(nodes.data ?? []).flatMap((node) => (node.definitions ?? []).map((definition) => {
-        const result = latest.get(definition.id);
-        const text = label(node, definition);
-        const task = tasks.find((item) => isActiveDetection(item) &&
-          item.scope === 'definition' && item.subjectId === definition.id);
-        // A batch starts spinning every node that has no result from this run,
-        // so results light up one by one as the probes finish.
-        const batchStartedAt = batchTask?.startedAt ? new Date(batchTask.startedAt).getTime() : undefined;
-        const waitingInBatch = Boolean(batchTask || scopePending) &&
-          (!result || batchStartedAt == null || new Date(result.checkedAt).getTime() < batchStartedAt);
-        // The click frame marks the definition as pending before the IPC round
-        // trip returns, so the spinner starts immediately and never remounts.
-        const pendingAt = pendingDefs[definition.id];
-        const optimistic = pendingAt != null && (!result || new Date(result.checkedAt).getTime() < pendingAt);
-        const loading = Boolean(task || waitingInBatch || optimistic);
-        return <MiniItemCard key={definition.id} title={text}
-          pills={<>
-            <Pill tone="accent">{definition.protocol}</Pill>
-            {definition.transport && <Pill>{definition.transport}</Pill>}
-            {definition.tls && <Pill>TLS</Pill>}
-            {definition.udp && <Pill>UDP</Pill>}
-            {definition.manual && <Pill tone="muted">{t('src.node.manual')}</Pill>}
-          </>}
-          right={<ProbeResultBadge result={result} loading={loading}
-            endpointName={result ? endpointName : undefined} />}
-          actions={<>
-            {loading
-              ? (task
-                ? <IconAction title={t('src.action.cancelDetection')} danger icon={<StopOutlined />} onClick={() => onCancel(task.id)} />
-                : <IconAction title={t('src.action.detecting')} icon={<ThunderboltOutlined />} disabled onClick={() => {}} />)
-              : <IconAction title={t('src.action.detect')} icon={<ThunderboltOutlined />} onClick={() => onDetect(definition)} />}
-            {editable && <IconAction title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => onEdit(definition)} />}
-            {editable && <IconAction title={t('src.action.deleteNode')} danger icon={<DeleteOutlined />} onClick={() => onDelete(definition)} />}
-          </>}
-          onClick={() => { if (!loading) onDetect(definition); }}
-        />;
-      }))}
-    </MiniNodeGrid>
-  </DataState>;
+
+  return (
+    <DataState
+      loading={nodes.isPending}
+      error={nodes.error}
+      empty={!nodes.data?.length}
+      text={t('src.nodes.emptyTitle')}
+      subtext={t('src.nodes.emptySubtext')}
+    >
+      <ObjectGrid>
+        {(nodes.data ?? []).flatMap((node) => (node.definitions ?? []).map((definition) => {
+          const result = latest.get(definition.id);
+          const text = label(node, definition);
+          const task = tasks.find((item) => isActiveDetection(item) &&
+            item.scope === 'definition' && item.subjectId === definition.id);
+          const batchStartedAt = batchTask?.startedAt ? new Date(batchTask.startedAt).getTime() : undefined;
+          const waitingInBatch = Boolean(batchTask || scopePending) &&
+            (!result || batchStartedAt == null || new Date(result.checkedAt).getTime() < batchStartedAt);
+          const pendingAt = pendingDefs[definition.id];
+          const optimistic = pendingAt != null && (!result || new Date(result.checkedAt).getTime() < pendingAt);
+          const loading = Boolean(task || waitingInBatch || optimistic);
+
+          return (
+            <NodeCard
+              key={definition.id}
+              title={text}
+              fields={{
+                protocol: definition.protocol,
+                transport: definition.transport,
+                tls: definition.tls,
+                udp: definition.udp,
+                manual: definition.manual,
+              }}
+              probeResult={result}
+              probeLoading={loading}
+              endpointName={endpointName}
+              onClick={() => { if (!loading) onDetect(definition); }}
+              actions={
+                <>
+                  {loading
+                    ? (task
+                        ? <IconButton title={t('src.action.cancelDetection')} danger icon={<StopOutlined />} onClick={() => onCancel(task.id)} />
+                        : <IconButton title={t('src.action.detecting')} icon={<ThunderboltOutlined />} disabled onClick={() => {}} />)
+                    : <IconButton title={t('src.action.detect')} icon={<ThunderboltOutlined />} onClick={() => onDetect(definition)} />}
+                  {editable && <IconButton title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => onEdit(definition)} />}
+                  {editable && <IconButton title={t('src.action.deleteNode')} danger icon={<DeleteOutlined />} onClick={() => onDelete(definition)} />}
+                </>
+              }
+            />
+          );
+        }))}
+      </ObjectGrid>
+    </DataState>
+  );
 }
 
 const parseStateKey: Record<string, string> = {
@@ -97,19 +125,41 @@ const parseStateKey: Record<string, string> = {
 };
 
 export function RawRecords({ entryId }: { entryId: string }) {
-  const records = useInfiniteQuery({ queryKey: ['sources', 'records', entryId], initialPageParam: 0,
+  const records = useInfiniteQuery({
+    queryKey: queryKeys.sourceRecords(entryId),
+    initialPageParam: 0,
     queryFn: ({ pageParam }) => read(SourceService.ListRawRecords({ entryId, after: pageParam })),
-    getNextPageParam: (page) => page.next || undefined });
-  return <DataState loading={records.isPending} error={records.error}>
-    <Table rowKey="index" pagination={false} size="small" dataSource={records.data?.pages.flatMap((page) => page.items ?? [])}
-      columns={[
-        { title: t('src.records.index'), dataIndex: 'index', width: 70 }, { title: t('src.records.protocol'), dataIndex: 'protocol', width: 110 },
-        { title: t('src.records.state'), dataIndex: 'state', width: 110, render: (state: string) => {
-          const key = parseStateKey[state];
-          return key ? tk(key, undefined, state) : state;
-        } },
-        { title: t('src.records.diagnostic'), render: (_, record) => record.identityConflict ? t('src.records.identityConflict') : record.code && diagnosticLabel(record.code) },
-      ]} />
-    {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>{t('src.records.more')}</Button>}
-  </DataState>;
+    getNextPageParam: (page) => page.next || undefined,
+  });
+
+  return (
+    <DataState loading={records.isPending} error={records.error}>
+      <Table
+        rowKey="index"
+        pagination={false}
+        size="small"
+        dataSource={records.data?.pages.flatMap((page) => page.items ?? [])}
+        columns={[
+          { title: t('src.records.index'), dataIndex: 'index', width: 70 },
+          { title: t('src.records.protocol'), dataIndex: 'protocol', width: 110 },
+          {
+            title: t('src.records.state'),
+            dataIndex: 'state',
+            width: 110,
+            render: (state: string) => {
+              const key = parseStateKey[state];
+              return key ? tk(key, undefined, state) : state;
+            },
+          },
+          {
+            title: t('src.records.diagnostic'),
+            render: (_, record) => record.identityConflict
+              ? t('src.records.identityConflict')
+              : record.code && diagnosticLabel(record.code),
+          },
+        ]}
+      />
+      {records.hasNextPage && <Button onClick={() => void records.fetchNextPage()}>{t('src.records.more')}</Button>}
+    </DataState>
+  );
 }

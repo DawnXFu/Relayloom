@@ -4,7 +4,7 @@ import { read } from '../../shared/api';
 import { useResourceNames } from '../../shared/catalog';
 import { t } from '../../shared/i18nCore';
 import { missingReferenceLabel } from '../../shared/presentation';
-import type { ConfirmCard } from '../../shared/workbench';
+import type { ConfirmCard } from '../../ui/patterns';
 
 export function DependencySummary({ groups, configurations }: { groups: string[]; configurations: string[] }) {
   if (!groups.length && !configurations.length) {

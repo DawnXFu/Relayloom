@@ -7,11 +7,12 @@ import type { DefinitionSummary, ManualImportIssue, ManualImportResult, SourceSu
 import { read } from '../../shared/api';
 import { parseManualUrisJson, reorderItems, serializeManualUrisJson } from '../../shared/editorJson';
 import { t } from '../../shared/i18nCore';
+import { requireName } from '../../shared/presentation';
+import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
 import { SortableCardList, SplitEditorModal } from '../../shared/SplitEditor';
-import { IconAction, Pill } from '../../shared/CardList';
-import { DetailModal, Field } from '../../shared/workbench';
-import type { ConfirmCard } from '../../shared/workbench';
-import { ConfirmCardModal } from '../../shared/workbench';
+import { ConfirmImpactModal, DetailModal } from '../../ui/patterns';
+import type { ConfirmCard } from '../../ui/patterns';
+import { Field, IconButton, Pill } from '../../ui/primitives';
 import { previewNodeRemoval } from './sourceImpact';
 
 export function ManualEditor({ existing, sourceId, close }: {
@@ -22,7 +23,7 @@ export function ManualEditor({ existing, sourceId, close }: {
     await read(SourceService.UpdateManualDefinition({
       ...value, definitionId: existing.id, expectedRevision: existing.revision, sourceId,
     }));
-    await client.invalidateQueries();
+    await invalidateScopes(client, queryScope.sources, queryScope.configurations, queryScope.detection);
   }}>{(value, update) => <>
     <Field label={t('src.field.nodeName')}><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
     <Field label={t('src.field.newUri')}><Input.Password value={value.uri} placeholder={t('src.field.newUri.placeholder')}
@@ -52,7 +53,7 @@ function SourceAddressEditor({ source, close }: { source: SourceSummary; close: 
       if (url.trim()) {
         await read(SourceService.UpdateEntry({ entryId: source.entryId, url: url.trim(), expectedRevision: revision }));
       }
-      await client.invalidateQueries();
+      await invalidateScopes(client, queryScope.sources, queryScope.configurations, queryScope.detection);
     }}>{(value, update) => <>
       <Field label={t('src.field.sourceName')}><Input value={value.name} onChange={(e) => update({ ...value, name: e.target.value })} /></Field>
       <Field label={t('src.field.subscriptionUrl')}>
@@ -67,7 +68,7 @@ function SourceAddressEditor({ source, close }: { source: SourceSummary; close: 
 function SourceNodesEditor({ source, close }: { source: SourceSummary; close: () => void }) {
   const client = useQueryClient();
   const list = useQuery({
-    queryKey: ['sources', source.id, 'editable'],
+    queryKey: queryKeys.sourceEditable(source.id),
     queryFn: () => read(SourceService.ListEditableDefinitions({ sourceId: source.id })),
   });
   const [name, setName] = useState(source.name);
@@ -91,7 +92,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
     setRevision(result.revision);
     setHighlight((result.added ?? []).map((item) => item.id));
     setIssues(result.issues ?? []);
-    void client.invalidateQueries({ queryKey: ['sources'] });
+    void client.invalidateQueries({ queryKey: queryScope.sources });
   }
   async function batch(position: 'prepend' | 'append') {
     if (!text.trim() || busy) return;
@@ -137,7 +138,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
       const { card, needsConfirmation } = await previewNodeRemoval(definition, source.id, async () => {
         setConfirm(undefined);
         await list.refetch();
-        await client.invalidateQueries({ queryKey: ['sources'] });
+        await client.invalidateQueries({ queryKey: queryScope.sources });
       });
       if (needsConfirmation) {
         setConfirm(card);
@@ -158,7 +159,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
     onClose={close}
     headerBar={<Field label={t('src.field.sourceName')}><Input value={name} onChange={(event) => setName(event.target.value)} /></Field>}
     onSave={async (override) => {
-      if (!name.trim()) throw new Error(t('src.editor.nameRequired'));
+      requireName(name, 'src.editor.nameRequired');
       let current = revision;
       if (override) {
         const result = await read(SourceService.ReplaceManualDefinitions({
@@ -176,7 +177,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
       }
       if (name.trim() !== source.name) {
         await read(SourceService.Update({ id: source.id, name: name.trim(), expectedRevision: current }));
-        await client.invalidateQueries({ queryKey: ['sources'] });
+        await client.invalidateQueries({ queryKey: queryScope.sources });
       }
       return true;
     }}
@@ -200,7 +201,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
         highlightKeys={highlight}
         onReorder={(from, to) => void reorder(from, to)}
         onDelete={(item) => void previewDelete(item)}
-        extraActions={(item) => <IconAction title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => setEditing(item)} />}
+        extraActions={(item) => <IconButton title={t('src.action.editNode')} icon={<EditOutlined />} onClick={() => setEditing(item)} />}
         renderCard={(item) => <>
           <div className="sortable-card-line"><span className="sortable-card-title">{item.name}</span></div>
           <div className="sortable-card-pills">
@@ -222,7 +223,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
       notice: <Alert type="warning" showIcon title={t('src.editor.jsonNotice')} />,
     }}
   />
-  <ConfirmCardModal card={confirm} close={() => setConfirm(undefined)} />
+  <ConfirmImpactModal card={confirm} close={() => setConfirm(undefined)} />
   {editing && <ManualEditor existing={editing} sourceId={source.id} close={() => setEditing(undefined)} />}
   </>;
 }

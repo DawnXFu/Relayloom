@@ -1,0 +1,97 @@
+:root {
+  /* Surfaces (5-level visual hierarchy) */
+  --rl-surface-canvas: #F5F6F8;
+  --rl-surface-sidebar: #FAFBFD;
+  --rl-surface-region: #F4F7FA;
+  --rl-surface-card: #FFFFFF;
+  --rl-surface-inset: #F2F5F8;
+  --rl-surface-selected: #EDF4FB;
+  --rl-surface-hover: #F7FAFD;
+  --rl-surface-subtle: #F0F3F7;
+
+  /* Borders */
+  --rl-border-decorative: #E7EBF0;
+  --rl-border-control: #768899;
+  --rl-border-global: #8393A3;
+  --rl-border-hover: #DDE4EC;
+
+  /* Text */
+  --rl-text-primary: #233446;
+  --rl-text-secondary: #5E6C7C;
+  --rl-text-muted: #7B8794;
+  --rl-text-inverse: #FFFFFF;
+
+  /* Brand */
+  --rl-brand-primary: #216FAE;
+  --rl-brand-hover: #1C6097;
+  --rl-brand-active: #194F7D;
+  --rl-brand-soft: #DCEAF8;
+  --rl-brand-selected-border: #C7DFF4;
+
+  /* Status */
+  --rl-status-success: #24765D;
+  --rl-status-success-bg: #F0FAF5;
+  --rl-status-success-border: #C9E7DB;
+  --rl-status-warning: #905B19;
+  --rl-status-warning-bg: #FDF7EC;
+  --rl-status-warning-border: #F0DCB8;
+  --rl-status-error: #B44343;
+  --rl-status-error-bg: #FDF2F2;
+  --rl-status-error-border: #F2CCCC;
+
+  /* Latency traffic-light readout */
+  --rl-latency-good: #1E8E5A;
+  --rl-latency-fair: #C68A00;
+  --rl-latency-slow: #D95F18;
+  --rl-latency-bad: #D93025;
+
+  /* Focus ring */
+  --rl-focus-ring: 0 0 0 2px rgba(33, 111, 174, 0.28);
+  --rl-focus-outline: 2px solid var(--rl-brand-primary);
+
+  /* Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 */
+  --rl-space-1: 4px;
+  --rl-space-2: 8px;
+  --rl-space-3: 12px;
+  --rl-space-4: 16px;
+  --rl-space-6: 24px;
+  --rl-space-8: 32px;
+
+  /* Radius scale: 4 / 6 / 8 (+10 card) */
+  --rl-radius-sm: 4px;
+  --rl-radius-md: 6px;
+  --rl-radius-lg: 8px;
+  --rl-radius-card: 10px;
+  --rl-radius-pill: 999px;
+
+  /* Control heights: 28 / 32 / 36 */
+  --rl-control-sm: 28px;
+  --rl-control-md: 32px;
+  --rl-control-lg: 36px;
+
+  /* Transitions: 100-160ms */
+  --rl-duration-fast: 100ms;
+  --rl-duration-normal: 140ms;
+  --rl-duration-slow: 160ms;
+  --rl-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Floating overlay shadow only */
+  --rl-shadow-float: 0 6px 24px rgba(20, 45, 75, 0.12);
+
+  /* Typography */
+  --rl-font-sans: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --rl-font-mono: Consolas, "Cascadia Mono", ui-monospace, monospace;
+
+  /* Shell dimensions */
+  --sidebar-width: 212px;
+  --topbar-height: 44px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

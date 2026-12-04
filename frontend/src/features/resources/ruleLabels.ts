@@ -1,4 +1,4 @@
-import { t } from '../../shared/i18nCore';
+import { t } from '../../shared/i18nCore.ts';
 
 /** Source kinds are resolved per render so the label follows the locale. */
 export function ruleSourceKind(kind: string): string {

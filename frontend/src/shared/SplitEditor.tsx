@@ -5,7 +5,7 @@ import {
   DeleteOutlined, HolderOutlined, PlusOutlined, VerticalAlignTopOutlined,
 } from '@ant-design/icons';
 import { failureMessage, ServiceError } from './api';
-import { IconAction, Pill } from './CardList';
+import { IconButton, Pill } from '../ui/primitives';
 import { t } from './i18nCore';
 import { useDraftGuard, useWorkbench } from './workbench';
 
@@ -250,8 +250,8 @@ export function SortableCardList<T>({
             <div className="sortable-card-main">{renderCard(item, index)}</div>
             <div className="sortable-card-actions" onClick={(event) => event.stopPropagation()}>
               {extraActions?.(item, index)}
-              {showMoveTop && onReorder && index > 0 && <IconAction title={t('common.moveTop')} icon={<VerticalAlignTopOutlined />} onClick={() => onReorder(index, 0)} />}
-              {onDelete && <IconAction title={t('common.delete')} danger icon={<DeleteOutlined />} onClick={() => onDelete(item, index)} />}
+              {showMoveTop && onReorder && index > 0 && <IconButton title={t('common.moveTop')} icon={<VerticalAlignTopOutlined />} onClick={() => onReorder(index, 0)} />}
+              {onDelete && <IconButton title={t('common.delete')} danger icon={<DeleteOutlined />} onClick={() => onDelete(item, index)} />}
             </div>
           </div>;
         })}

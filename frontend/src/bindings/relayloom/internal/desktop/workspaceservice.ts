@@ -76,6 +76,12 @@ export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.RequestQuit");
 }
 
+/**
+ * RestoreConfirm replaces the workspace database with the previewed backup and
+ * then rebinds the services that cache workspace state. The three phases run in
+ * a fixed order without the workspace lock held: stop background work, replace
+ * the database, rebind delivery.
+ */
 export function RestoreConfirm(confirmation: $models.RestoreConfirmation): $CancellablePromise<$models.Result<$models.WorkspaceStatus>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.RestoreConfirm", confirmation);
 }

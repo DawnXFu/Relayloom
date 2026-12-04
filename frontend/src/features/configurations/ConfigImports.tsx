@@ -1,57 +1,89 @@
 import { useState } from 'react';
-import { Alert, Button, Input, Modal, Radio, Space } from 'antd';
+import { Button, Input, Radio, Space } from 'antd';
 import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Configuration } from '../../bindings/relayloom/internal/domain/resources/models';
-import { failureMessage, fieldIssueText, read, ServiceError } from '../../shared/api';
+import { failureMessage, fieldIssueText, read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
-import { DetailModal, Field } from '../../shared/workbench';
+import { DetailModal } from '../../ui/patterns';
+import { Field, Notice } from '../../ui/primitives';
+
+type ImportDraft = { mode: 'file' | 'url'; name: string; fileHandle: string; url: string };
 
 export function ConfigurationImportModal({ close, onImported }: {
   close: () => void;
   onImported: (config: Configuration, summary: string, issues: string[]) => void;
 }) {
-  const [mode, setMode] = useState<'file' | 'url'>('file');
-  const [name, setName] = useState('');
-  const [fileHandle, setFileHandle] = useState('');
-  const [url, setUrl] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
+  return (
+    <DetailModal<ImportDraft>
+      title={t('cfg.import.title')}
+      okText={t('cfg.import.submit')}
+      width={560}
+      initial={{ mode: 'file', name: '', fileHandle: '', url: '' }}
+      close={close}
+      save={async (draft) => {
+        const result = await read(ConfigService.ImportConfiguration({
+          name: draft.name.trim(),
+          ...(draft.mode === 'file' ? { fileHandle: draft.fileHandle } : { url: draft.url.trim() }),
+        }));
+        onImported(
+          result.configuration,
+          t('cfg.import.summary', { sources: result.sourceCount, nodes: result.nodeCount }),
+          (result.issues ?? []).map((issue) => `${issue.path} · ${fieldIssueText(issue)}`),
+        );
+      }}
+    >
+      {(value, update) => <ImportFields value={value} update={update} />}
+    </DetailModal>
+  );
+}
 
-  async function run(operation: () => Promise<void>) {
-    if (busy) return;
-    setBusy(true);
+function ImportFields({ value, update }: { value: ImportDraft; update: (next: ImportDraft) => void }) {
+  const [error, setError] = useState<unknown>();
+  const [picking, setPicking] = useState(false);
+
+  async function pick() {
+    if (picking) return;
+    setPicking(true);
     setError(undefined);
-    try { await operation(); } catch (err) { setError(err); } finally { setBusy(false); }
+    try {
+      const selected = await read(ConfigService.PickConfigurationFile());
+      if (!selected.cancelled && selected.handle) update({ ...value, fileHandle: selected.handle });
+    } catch (err) {
+      setError(err);
+    } finally {
+      setPicking(false);
+    }
   }
 
-  return <Modal open centered title={t('cfg.import.title')} onCancel={() => !busy && close()}
-    cancelText={t('common.cancel')} okText={t('cfg.import.submit')} confirmLoading={busy} mask={{ closable: false }}
-    okButtonProps={{ disabled: !name.trim() || !(mode === 'file' ? fileHandle : url.trim()) }}
-    onOk={() => void run(async () => {
-      const result = await read(ConfigService.ImportConfiguration({ name: name.trim(),
-        ...(mode === 'file' ? { fileHandle } : { url: url.trim() }) }));
-      onImported(result.configuration, t('cfg.import.summary', { sources: result.sourceCount, nodes: result.nodeCount }),
-        (result.issues ?? []).map((issue) => `${issue.path} · ${fieldIssueText(issue)}`));
-    })}>
-    <div className="editor-grid">
-      {error != null && <Alert showIcon type="error" title={failureMessage(error)}
-        description={error instanceof ServiceError && error.problem?.fieldIssues?.map((issue) => `${issue.path} · ${fieldIssueText(issue)}`).join(t('workbench.fieldIssueSeparator'))} />}
-      <Radio.Group value={mode} onChange={(event) => { setMode(event.target.value); setError(undefined); }}>
+  return (
+    <>
+      {error != null && <Notice tone="error" title={failureMessage(error)} />}
+      <Radio.Group value={value.mode} onChange={(event) => update({ ...value, mode: event.target.value })}>
         <Radio value="file">{t('cfg.import.file')}</Radio>
         <Radio value="url">{t('cfg.import.url')}</Radio>
       </Radio.Group>
-      <Field label={t('cfg.config.field.displayName')}><Input autoFocus value={name} onChange={(event) => setName(event.target.value)} /></Field>
-      {mode === 'file' ? <Space wrap>
-        <Button disabled={busy} onClick={() => void run(async () => {
-          const selected = await read(ConfigService.PickConfigurationFile());
-          if (!selected.cancelled && selected.handle) setFileHandle(selected.handle);
-        })}>{t('cfg.import.chooseFile')}</Button>
-        {fileHandle && <span>{t('common.chosen')}</span>}
-      </Space> : <Field label={t('cfg.import.url')}>
-        <Input.Password value={url} autoComplete="off" spellCheck={false} onChange={(event) => setUrl(event.target.value)} />
-      </Field>}
-    </div>
-  </Modal>;
+      <Field label={t('cfg.config.field.displayName')}>
+        <Input autoFocus value={value.name} onChange={(event) => update({ ...value, name: event.target.value })} />
+      </Field>
+      {value.mode === 'file' ? (
+        <Space wrap>
+          <Button disabled={picking} loading={picking} onClick={() => void pick()}>
+            {t('cfg.import.chooseFile')}
+          </Button>
+          {value.fileHandle && <span>{t('common.chosen')}</span>}
+        </Space>
+      ) : (
+        <Field label={t('cfg.import.url')}>
+          <Input.Password
+            value={value.url}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(event) => update({ ...value, url: event.target.value })}
+          />
+        </Field>
+      )}
+    </>
+  );
 }
 
 export function OwnedResourceImportModal({ config, kind, close, onSaved }: {

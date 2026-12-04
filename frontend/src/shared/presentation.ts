@@ -1,4 +1,5 @@
 import { t, tk } from './i18nCore.ts';
+import type { MessageKey } from './i18nCore.ts';
 
 export function draftChanged<T>(initial: T, current: T) {
   return JSON.stringify(initial) !== JSON.stringify(current);
@@ -90,6 +91,19 @@ export function defaultDetectionTargets(): DetectionTargetLike[] {
 export function validDetectionTargetName(name: string) {
   const trimmed = name.trim();
   return trimmed.length > 0 && [...trimmed].length <= 48;
+}
+
+/**
+ * Trimmed name for a save action, or the localized failure a modal reports.
+ * Domain rules stay authoritative on the server; this only guards an empty field.
+ */
+export function requireName(
+  value: string,
+  messageKey: MessageKey = 'res.rule.error.nameRequired',
+) {
+  const trimmed = value.trim();
+  if (!trimmed) throw new Error(t(messageKey));
+  return trimmed;
 }
 
 /**

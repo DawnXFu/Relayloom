@@ -52,7 +52,18 @@
     "activity.workspace.backupCreated": "工作区备份已创建",
     "activity.workspace.backupDetail": "备份文件已写入所选位置。",
     "activity.workspace.restored": "工作区已恢复",
-    "activity.workspace.restoredDetail": "已从备份恢复工作区并重新加载设置。"
+    "activity.workspace.restoredDetail": "已从备份恢复工作区并重新加载设置。",
+    "activity.policy.routingSavedTitle": "路由策略已保存",
+    "activity.policy.routingCopiedTitle": "路由策略已复制",
+    "activity.policy.dnsSavedTitle": "DNS 策略已保存",
+    "activity.policy.dnsCopiedTitle": "DNS 策略已复制",
+    "activity.policy.ruleSetSavedTitle": "规则集已保存",
+    "activity.policy.ruleSetCopiedTitle": "规则集已复制",
+    "activity.policy.packImportedTitle": "规则包已导入",
+    "activity.policy.packImportedDetail": "已新增 {count} 个工作区规则集。",
+    "activity.policy.deletedTitle": "工作区策略对象已删除",
+    "activity.policy.savedDetail": "已保存「{name}」。",
+    "activity.policy.deletedDetail": "已删除 {kind}（{id}）。"
   },
   "en-US": {
     "activity.redacted.link": "[link hidden]",
@@ -107,6 +118,17 @@
     "activity.workspace.backupCreated": "Workspace backup created",
     "activity.workspace.backupDetail": "The backup file was written to the chosen location.",
     "activity.workspace.restored": "Workspace restored",
-    "activity.workspace.restoredDetail": "The workspace was restored from the backup and settings were reloaded."
+    "activity.workspace.restoredDetail": "The workspace was restored from the backup and settings were reloaded.",
+    "activity.policy.routingSavedTitle": "Routing policy saved",
+    "activity.policy.routingCopiedTitle": "Routing policy copied",
+    "activity.policy.dnsSavedTitle": "DNS policy saved",
+    "activity.policy.dnsCopiedTitle": "DNS policy copied",
+    "activity.policy.ruleSetSavedTitle": "Rule set saved",
+    "activity.policy.ruleSetCopiedTitle": "Rule set copied",
+    "activity.policy.packImportedTitle": "Rule pack imported",
+    "activity.policy.packImportedDetail": "Added {count} workspace rule sets.",
+    "activity.policy.deletedTitle": "Workspace policy deleted",
+    "activity.policy.savedDetail": "Saved \"{name}\".",
+    "activity.policy.deletedDetail": "Deleted {kind} ({id})."
   }
 }

@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { ConfigService, SourceService } from '../bindings/relayloom/internal/desktop';
+import { ConfigService, PolicyService, SourceService } from '../bindings/relayloom/internal/desktop';
 import type { Ref } from '../bindings/relayloom/internal/domain/resources/models';
 import { read } from './api';
 import { t } from './i18nCore';
+import { queryKeys } from './queryKeys';
 
 export const refKey = (ref: Ref) => ref.kind + '/' + ref.id;
 
@@ -21,7 +22,7 @@ export function refKind(kind: string): string {
 }
 
 export function useSources() {
-  return useQuery({ queryKey: ['sources', 'list'], queryFn: async () => {
+  return useQuery({ queryKey: queryKeys.sourceList(), queryFn: async () => {
     let page = await read(SourceService.List({ limit: 200 }));
     const result = [...(page.items ?? [])];
     while (page.nextCursor) {
@@ -33,18 +34,35 @@ export function useSources() {
 }
 
 export function useConfigurations() {
-  return useQuery({ queryKey: ['configurations'], queryFn: async () => (await read(ConfigService.List())) ?? [] });
+  return useQuery({ queryKey: queryKeys.configurations(), queryFn: async () => (await read(ConfigService.List())) ?? [] });
+}
+
+export function useRuleSets() {
+  return useQuery({ queryKey: queryKeys.ruleSets(), queryFn: async () => (await read(PolicyService.ListRuleSets())) ?? [] });
+}
+
+export function useRoutingPolicies() {
+  return useQuery({ queryKey: queryKeys.routingPolicies(), queryFn: async () => (await read(PolicyService.ListRoutingPolicies())) ?? [] });
+}
+
+export function useDnsPolicies() {
+  return useQuery({ queryKey: queryKeys.dnsPolicies(), queryFn: async () => (await read(PolicyService.ListDnsPolicies())) ?? [] });
 }
 
 export function useResourceNames() {
   const configs = useConfigurations();
   const sources = useSources();
+  const ruleSets = useRuleSets();
+  const routingPolicies = useRoutingPolicies();
+  const dnsPolicies = useDnsPolicies();
   const names = new Map<string, string>();
   for (const c of configs.data ?? []) {
     names.set(c.id, c.name);
     for (const g of c.groups ?? []) names.set(g.id, g.name);
-    for (const r of c.ruleSets ?? []) names.set(r.id, r.name);
   }
+  for (const ruleSet of ruleSets.data ?? []) names.set(ruleSet.id, ruleSet.name);
+  for (const policy of routingPolicies.data ?? []) names.set(policy.id, policy.name);
+  for (const policy of dnsPolicies.data ?? []) names.set(policy.id, policy.name);
   for (const src of sources.data ?? []) names.set(src.id, src.name);
   return names;
 }

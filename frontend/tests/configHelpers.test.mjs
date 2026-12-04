@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setLocale } from '../src/shared/i18nCore.ts';
 import {
   buildOutboundOptions, createEmptyConfig, createGroupFromSource, ensureFinalRule, keyToRef, refToKey,
-  reorderRoutingRules,
+  reorderRoutingRules, standardPresetRoutingPolicy, STANDARD_PRESET_GROUP_ID,
 } from '../src/features/configurations/configHelpers.ts';
 
 test('createEmptyConfig builds valid blank and standard starter configurations', () => {
@@ -11,17 +11,25 @@ test('createEmptyConfig builds valid blank and standard starter configurations',
   const blank = createEmptyConfig('空白', ['mihomo'], 'blank');
   equal(blank.name, '空白');
   equal(blank.targets?.length, 1);
-  equal(blank.routing.rules?.length, 1);
-  equal(blank.routing.rules?.[0].isFinal, true);
-  equal(blank.dns.enabled, false);
+  equal(blank.routingPolicyRef, '');
+  equal(blank.dnsPolicyRef, '');
+  deepEqual(blank.categoryBindings, {});
+  deepEqual(blank.groups, []);
 
   const std = createEmptyConfig('标准', ['mihomo', 'singbox'], 'standard');
   equal(std.groups?.length, 1);
-  equal(std.ruleSets?.length, 1);
-  equal(std.routing.rules?.length, 2);
-  equal(std.routing.rules?.[0].isFinal, false);
-  equal(std.routing.rules?.[1].isFinal, true);
-  deepEqual(std.routing.rules?.[1].outbound, { kind: 'group', id: std.groups?.[0].id });
+  equal(std.groups?.[0].id, STANDARD_PRESET_GROUP_ID);
+  equal(std.routingPolicyRef, '');
+  equal(std.dnsPolicyRef, '');
+
+  const preset = standardPresetRoutingPolicy();
+  equal(preset.policy.mode, 'replace');
+  equal(preset.policy.localRules?.length, 1);
+  equal(preset.policy.localRules?.[0].isFinal, true);
+  deepEqual(preset.categoryBindings[preset.policy.localRules?.[0].id], {
+    kind: 'group',
+    id: std.groups?.[0].id,
+  });
 });
 
 test('ensureFinalRule and reorderRoutingRules keep the final rule pinned at the bottom', () => {

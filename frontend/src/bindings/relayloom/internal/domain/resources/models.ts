@@ -7,9 +7,10 @@ export interface Configuration {
     "revision": string;
     "scope": Ref[] | null;
     "groups": Group[] | null;
-    "ruleSets": RuleSet[] | null;
-    "routing": EmbeddedRouting;
-    "dns": EmbeddedDNS;
+    "routingPolicyRef"?: string;
+    "categoryBindings": { [_ in string]?: Ref } | null;
+    "dnsPolicyRef"?: string;
+    "resolverOutboundBindings": { [_ in string]?: Ref } | null;
     "connectionPreferences": ConnectionPreference[] | null;
     "targets": Target[] | null;
 }
@@ -20,29 +21,47 @@ export interface ConnectionPreference {
     "definitionId": string;
 }
 
-export interface DNSMatch {
-    "ruleSetId": string;
-    "resolverId": string;
-}
-
-export interface DNSResolver {
-    "id": string;
-    "name": string;
-    "protocol": string;
-    "address": string;
-    "bootstrapId"?: string;
-    "outbound": Ref;
-}
-
-export interface EmbeddedDNS {
+export interface DNSDefinition {
     "enabled": boolean;
     "resolvers": DNSResolver[] | null;
     "matches": DNSMatch[] | null;
     "defaultResolverId": string;
 }
 
-export interface EmbeddedRouting {
-    "rules": RoutingRule[] | null;
+export interface DNSMatch {
+    "ruleSetId": string;
+    "resolverId": string;
+}
+
+/**
+ * DNSResolver defines a logical DNS endpoint and its logical outbound
+ * requirement; concrete outbound bindings live on Configuration.
+ */
+export interface DNSResolver {
+    "id": string;
+    "name": string;
+    "protocol": string;
+    "address": string;
+    "bootstrapId"?: string;
+    "outboundReq"?: string;
+}
+
+/**
+ * DnsPolicy is a workspace-level reusable DNS policy.
+ */
+export interface DnsPolicy {
+    "id": string;
+    "name": string;
+    "revision": string;
+
+    /**
+     * "follow" | "local"
+     */
+    "mode": string;
+    "localDns": DNSDefinition;
+    "subscriptionDns": DNSDefinition;
+    "origin"?: PolicyOrigin | null;
+    "updatedAt": string;
 }
 
 /**
@@ -74,6 +93,31 @@ export interface MemberEdge {
 
 export type MemberID = string;
 
+/**
+ * PolicyOrigin identifies the imported subscription configuration that owns
+ * the upstream snapshot of a workspace-level RoutingPolicy or DnsPolicy.
+ */
+export interface PolicyOrigin {
+    "sourceConfigId"?: string;
+    "originId"?: string;
+    "upstreamKey"?: string;
+    "updatedAt"?: string;
+}
+
+/**
+ * PolicyUsage summarizes how one Configuration references and binds a policy.
+ */
+export interface PolicyUsage {
+    "configId": string;
+    "configName": string;
+
+    /**
+     * "ok" | "missing_binding" | "missing_policy" | "incompatible"
+     */
+    "bindingState": string;
+    "targetSummary": string[] | null;
+}
+
 export interface Ref {
     "kind": string;
     "id": string;
@@ -93,11 +137,34 @@ export interface RemoteVariants {
     "singbox"?: RemoteRule | null;
 }
 
+/**
+ * RoutingPolicy is a workspace-level reusable routing policy.
+ */
+export interface RoutingPolicy {
+    "id": string;
+    "name": string;
+    "revision": string;
+
+    /**
+     * "follow" | "overlay" | "replace"
+     */
+    "mode": string;
+    "localRules": RoutingRule[] | null;
+    "subscriptionRules": RoutingRule[] | null;
+    "origin"?: PolicyOrigin | null;
+    "updatedAt": string;
+}
+
+/**
+ * RoutingRule preserves a stable category identity ID and references workspace
+ * public RuleSets. OutboundHint is advisory only; actual outbounds come from
+ * Configuration.CategoryBindings.
+ */
 export interface RoutingRule {
     "id": string;
     "name": string;
     "ruleSetIds": string[] | null;
-    "outbound": Ref;
+    "outboundHint"?: string;
     "isFinal": boolean;
 }
 
@@ -136,6 +203,14 @@ export interface RulePackSet {
 export interface RuleSet {
     "id": string;
     "name": string;
+
+    /**
+     * BuiltinKey is the immutable catalog key of a builtin pack set. It keeps
+     * preset matching stable after a set is renamed or the workspace language
+     * changes. Empty for user-authored sets.
+     */
+    "builtinKey"?: string;
+    "revision"?: string;
     "sourceKind": string;
     "atoms"?: RuleAtom[] | null;
     "remote"?: RemoteRule | null;
