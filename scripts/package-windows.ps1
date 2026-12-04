@@ -1,6 +1,9 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param([switch]$Msix)
+param(
+    [switch]$Msix,
+    [string]$OutDir = 'release'
+)
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -135,6 +138,8 @@ function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Outpu
 }
 
 Push-Location (Split-Path -Parent $PSScriptRoot)
+$repoRoot = (Get-Location).Path
+$buildExisted = Test-Path -LiteralPath 'build'
 try {
     $platform = go env GOOS GOARCH
     if (!$IsWindows -or ($platform -join '/') -ne 'windows/amd64') { throw 'Windows amd64 Go is required.' }
@@ -166,23 +171,29 @@ try {
     } finally {
         Remove-BuildScratch $bindings
     }
-    go build -mod=readonly -tags production -ldflags "-H windowsgui" -o build/relayloom.exe ./cmd/relayloom
 
-    $candidateRoot = (New-Item -ItemType Directory -Path build/candidate -Force).FullName
-    if ((Get-Item -LiteralPath $candidateRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw 'The candidate directory must be local to build.'
+    if ([string]::IsNullOrWhiteSpace($OutDir)) { throw 'OutDir cannot be empty.' }
+    $portable = if ([IO.Path]::IsPathRooted($OutDir)) {
+        [IO.Path]::GetFullPath($OutDir)
+    } else {
+        [IO.Path]::GetFullPath((Join-Path $repoRoot $OutDir))
     }
-    $portable = Join-Path $candidateRoot 'relayloom-windows-x64'
+    $portableParent = Split-Path -Parent $portable
+    New-Item -ItemType Directory -Path $portableParent -Force | Out-Null
+    if ((Get-Item -LiteralPath $portableParent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "The release parent directory cannot be a reparse point: $portableParent"
+    }
+
     $nonce = [guid]::NewGuid().ToString('N')
-    $stage = Join-Path $candidateRoot "stage-$nonce"
-    $prior = Join-Path $candidateRoot "prior-$nonce"
-    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt')
+    $stage = Join-Path $buildRoot "stage-$nonce"
+    $prior = Join-Path $buildRoot "prior-$nonce"
+    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt', 'relayloom-windows-x64.msix')
     if (!(Test-Path -LiteralPath 'LICENSE')) {
         throw 'Missing root LICENSE file.'
     }
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
-        Copy-Item -LiteralPath build/relayloom.exe -Destination (Join-Path $stage 'relayloom.exe')
+        go build -mod=readonly -tags production -ldflags "-H windowsgui" -o (Join-Path $stage 'relayloom.exe') ./cmd/relayloom
         Copy-Item -LiteralPath LICENSE -Destination (Join-Path $stage 'LICENSE')
         @'
 Relayloom G5 acceptance candidate for Windows 11 x64
@@ -235,7 +246,7 @@ requires G6 approval.
     } finally {
         Remove-BuildScratch $stage
     }
-    Write-Output "Portable candidate: $portable"
+    Write-Output "Portable release: $portable"
 
     if ($Msix) {
         $makeAppx = (Get-Command makeappx.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
@@ -246,13 +257,16 @@ requires G6 approval.
         }
         if ($makeAppx) {
             if ((Get-AuthenticodeSignature -LiteralPath $makeAppx).Status -ne 'Valid') { throw 'MakeAppx signature is not valid.' }
-            $msixPath = Join-Path $candidateRoot 'relayloom-windows-x64.msix'
+            $msixPath = Join-Path $portable 'relayloom-windows-x64.msix'
             Write-UnsignedMsix $makeAppx $portable $msixPath
-            Write-Output "Unsigned MSIX candidate: $msixPath"
+            Write-Output "Unsigned MSIX release: $msixPath"
         } else {
-            Write-Warning 'MakeAppx.exe unavailable. The portable candidate is ready.'
+            Write-Warning 'MakeAppx.exe unavailable. The portable release is ready.'
         }
     }
 } finally {
+    if ($buildRoot -and (Test-Path -LiteralPath $buildRoot) -and !$buildExisted -and (@(Get-ChildItem -LiteralPath $buildRoot -Force).Count -eq 0)) {
+        [IO.Directory]::Delete($buildRoot, $false)
+    }
     Pop-Location
 }

@@ -1,10 +1,17 @@
-
-# local
+# local & IDE caches
 backend/.venv/
 backend/tmp/
 node_modules/
 dist/
 /build/
+/release/
+.codegraph/
+.serena/
 backend/.pytest_cache/
 **/__pycache__/
 *.pyc
+
+# release / binary artifacts (never tracked in source)
+*.exe
+*.msix
+*.tmp
