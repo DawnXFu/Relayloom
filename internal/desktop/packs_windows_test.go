@@ -20,30 +20,25 @@ func newPackService(t *testing.T) (*ConfigService, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { workspace.Close() })
-	service := NewConfigService(NewWorkspaceService(workspace))
+	host := NewWorkspaceService(workspace)
+	service := NewConfigService(host)
+	rp := requireGenerationResult(t, NewPolicyService(host).CreateRoutingPolicy(t.Context(), RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Pack Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, service.Create(t.Context(), ConfigDraft{
 		Definition: resources.Configuration{
-			Name: "Pack Target",
-			Routing: resources.EmbeddedRouting{
-				Rules: []resources.RoutingRule{
-					{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true},
-				},
-			},
+			Name:             "Pack Target",
+			RoutingPolicyRef: rp.ID,
+			CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
 		},
 	}))
 	return service, cfg.ID
 }
 
-func configRuleSets(t *testing.T, ctx context.Context, service *ConfigService, configID string) []resources.RuleSet {
+func configRuleSets(t *testing.T, ctx context.Context, service *ConfigService, _ string) []resources.RuleSet {
 	t.Helper()
-	items := requireGenerationResult(t, service.List(ctx))
-	for _, item := range *items {
-		if item.ID == configID {
-			return item.RuleSets
-		}
-	}
-	t.Fatalf("configuration %s not found", configID)
-	return nil
+	return *requireGenerationResult(t, NewPolicyService(service.workspace).ListRuleSets(ctx))
 }
 
 func externalPack() resources.RulePack {
@@ -64,7 +59,7 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview := requireGenerationResult(t, service.PreviewImportPackJSON(string(plain)))
-	request := RulePackCommitRequest{ConfigID: configID, Pack: preview.Pack, SelectedSetKeys: []string{"domain"}}
+	request := RulePackCommitRequest{Pack: preview.Pack, SelectedSetKeys: []string{"domain"}}
 	original := requireGenerationResult(t, service.CommitImportPack(ctx, request))
 	if len(original.SetIDs) != 1 {
 		t.Fatalf("selected import: %+v", original)
@@ -89,7 +84,7 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 		t.Fatalf("copy did not create independent IDs: %+v", copied)
 	}
 	ids := append(slices.Clone(original.SetIDs), added.SetIDs...)
-	result := requireGenerationResult(t, service.ExportRulePack(ctx, RulePackExportRequest{ConfigID: configID, RuleSetIDs: ids}))
+	result := requireGenerationResult(t, service.ExportRulePack(ctx, RulePackExportRequest{RuleSetIDs: ids}))
 	for _, id := range ids {
 		if strings.Contains(result.JSON, id) {
 			t.Fatal("export leaked a workspace ID")
@@ -110,10 +105,10 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 	if got := configRuleSets(t, ctx, service, configID); len(got) != 0 {
 		t.Fatal("built-in rules were automatically installed")
 	}
-	if bad := service.CommitImportPack(ctx, RulePackCommitRequest{ConfigID: configID, BuiltinPackID: "builtin-remote", SelectedSetKeys: []string{"lan"}}); bad.OK {
+	if bad := service.CommitImportPack(ctx, RulePackCommitRequest{BuiltinPackID: "builtin-remote", SelectedSetKeys: []string{"lan"}}); bad.OK {
 		t.Fatal("partial built-in import accepted")
 	}
-	request := RulePackCommitRequest{ConfigID: configID, BuiltinPackID: "builtin-remote"}
+	request := RulePackCommitRequest{BuiltinPackID: "builtin-remote"}
 	first := requireGenerationResult(t, service.CommitImportPack(ctx, request))
 	if len(first.SetIDs) != 18 {
 		t.Fatalf("built-in import: %+v", first)
@@ -169,7 +164,7 @@ func TestLocalizedBuiltinPackSizes(t *testing.T) {
 			for _, set := range pack.RuleSets {
 				atoms += len(set.Atoms)
 			}
-			if err != nil || len(data) >= resources.MaxRulePackBytes || resources.ValidateRulePack(pack) != "" || pack.Pack.Name == "pack."+pack.Pack.ID+".name" {
+			if err != nil || len(data) >= resources.MaxRulePackBytes || !resources.ValidateRulePack(pack).OK() || pack.Pack.Name == "pack."+pack.Pack.ID+".name" {
 				t.Fatalf("%s %s is invalid: %d bytes, %v", language, pack.Pack.ID, len(data), err)
 			}
 			t.Logf("%s %s: %d B, %d sets, %d atoms", language, pack.Pack.ID, len(data), len(pack.RuleSets), atoms)

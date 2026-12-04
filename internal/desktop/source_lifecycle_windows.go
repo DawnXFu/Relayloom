@@ -2,8 +2,6 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +51,7 @@ func (s *SourceService) Update(ctx context.Context, request SourceUpdate) Result
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
 	row, err := w.ImportedSource(ctx, request.ID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if notFoundError(err) {
 		return problemKey[SourceSummary]("NOT_FOUND", "err.sourcelifecycle.notFound", nil)
 	}
 	if err != nil {
@@ -88,24 +86,26 @@ func sourceRevisionConflict[T any](revision string) Result[T] {
 
 func (s *SourceService) PreviewDelete(ctx context.Context, request SourceImpactRequest) Result[SourceDeleteImpact] {
 	if !validUUID(request.ID) {
-		return problemKey[SourceDeleteImpact]("INVALID_INPUT", "err.sourcelifecycle.invalidInput2", nil)
+		return problemKey[SourceDeleteImpact]("INVALID_INPUT", "err.sourcelifecycle.sourceIDInvalid", nil)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problemKey[SourceDeleteImpact]("WORKSPACE_UNAVAILABLE", "err.sourcelifecycle.workspaceUnavailable2", nil)
+		return problemKey[SourceDeleteImpact]("WORKSPACE_UNAVAILABLE", "err.sourcelifecycle.workspaceUnavailable", nil)
 	}
 	if revision := strconv.FormatInt(settings.Revision, 10); request.ExpectedRevision != revision {
 		return sourceRevisionConflict[SourceDeleteImpact](revision)
 	}
 	impact, err := w.SourceImpact(ctx, request.ID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return problemKey[SourceDeleteImpact]("NOT_FOUND", "err.sourcelifecycle.notFound2", nil)
+	if notFoundError(err) {
+		return problemKey[SourceDeleteImpact]("NOT_FOUND", "err.sourcelifecycle.notFound", nil)
 	}
 	if err != nil {
-		return problemKey[SourceDeleteImpact]("SOURCE_READ_FAILED", "err.sourcelifecycle.sourceReadFailed2", nil)
+		return problemKey[SourceDeleteImpact]("SOURCE_READ_FAILED", "err.sourcelifecycle.sourceReferenceReadFailed", nil)
 	}
 	result := SourceDeleteImpact{
 		EntryCount:       impact.EntryCount,
@@ -123,6 +123,8 @@ func (s *SourceService) PreviewDelete(ctx context.Context, request SourceImpactR
 }
 
 func (s *SourceService) Delete(ctx context.Context, confirmation GroupConfirmation) Result[string] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	pending := s.sourceDeletion
@@ -134,11 +136,11 @@ func (s *SourceService) Delete(ctx context.Context, confirmation GroupConfirmati
 		return problemKey[string]("STALE_CONFIRMATION", "err.sourcelifecycle.staleConfirmation", nil)
 	}
 	seq, err := s.workspace.workspace.DeleteOwnedObjects(ctx, pending.id, pending.seq, "source")
-	if errors.Is(err, sql.ErrNoRows) {
-		return problemKey[string]("STALE_CONFIRMATION", "err.sourcelifecycle.staleConfirmation2", nil)
+	if notFoundError(err) {
+		return problemKey[string]("STALE_CONFIRMATION", "err.sourcelifecycle.deleteStalePreview", nil)
 	}
 	if err != nil {
-		return problemKey[string]("SOURCE_SAVE_FAILED", "err.sourcelifecycle.sourceSaveFailed2", nil)
+		return problemKey[string]("SOURCE_SAVE_FAILED", "err.sourcelifecycle.sourceDeleteFailed", nil)
 	}
 	emitSourceDefinition(pending.id, seq)
 	return success(seq)

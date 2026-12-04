@@ -15,6 +15,22 @@ const (
 	maxBridgeBody = 1 << 20
 )
 
+// Wails bridge wire contract, pinned to github.com/wailsapp/wails/v3 v3.0.0.
+//
+// The frontend runtime posts a JSON envelope to /wails/runtime whose "object"
+// and "method" numeric ids are internal details of Wails v3, not a documented
+// contract. In v3.0.0 a bound service call uses object 0 and a call cancellation
+// uses object 10, both with method 0. Native dialogs and every other runtime
+// operation are forbidden because this app opens dialogs only from its own
+// services. If a Wails upgrade renumbers these ids this allow-list would start
+// rejecting every legitimate call, so TestDesktopBridgeBoundary pins each value
+// and the comment must be bumped together with a verified upgrade.
+const (
+	bridgeObjectCall   = 0
+	bridgeObjectCancel = 10
+	bridgeMethodCall   = 0
+)
+
 func desktopAssets(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -58,10 +74,9 @@ func desktopAssets(next http.Handler) http.Handler {
 			Object *int `json:"object"`
 			Method *int `json:"method"`
 		}
-		// Wails v3.0.0 object IDs 0 and 10 represent a bound service call
-		// and its cancellation. Native dialogs are opened only by our services.
 		if json.Unmarshal(body, &envelope) != nil || envelope.Object == nil || envelope.Method == nil ||
-			(*envelope.Object != 0 && *envelope.Object != 10) || *envelope.Method != 0 {
+			(*envelope.Object != bridgeObjectCall && *envelope.Object != bridgeObjectCancel) ||
+			*envelope.Method != bridgeMethodCall {
 			http.Error(w, "operation unavailable", http.StatusForbidden)
 			return
 		}

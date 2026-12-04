@@ -218,7 +218,7 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 	}
 	for _, cfg := range []resources.Configuration{first, second} {
 		got := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: cfg.ID}))
-		if len(got.Routing.Rules) != len(cfg.Routing.Rules) || got.DNS.Enabled != cfg.DNS.Enabled || !slices.Equal(got.Targets, cfg.Targets) {
+		if got.RoutingPolicyRef != cfg.RoutingPolicyRef || got.DnsPolicyRef != cfg.DnsPolicyRef || !slices.Equal(got.Targets, cfg.Targets) {
 			t.Fatal("policies, bindings or target IDs changed on reopen")
 		}
 		for _, target := range got.Targets {
@@ -232,8 +232,32 @@ func TestI18SyntheticMVPDeliveryAndReopen(t *testing.T) {
 	}
 }
 
-func i18Configure(t *testing.T, ctx context.Context, _ *WorkspaceService, configs *ConfigService, alpha, bravo []string, manual string) (resources.Configuration, resources.Configuration, string, string) {
+func i18Configure(t *testing.T, ctx context.Context, host *WorkspaceService, configs *ConfigService, alpha, bravo []string, manual string) (resources.Configuration, resources.Configuration, string, string) {
 	t.Helper()
+	policies := NewPolicyService(host)
+	rs := requireGenerationResult(t, policies.CreateRuleSet(ctx, RuleSetDraft{Definition: resources.RuleSet{
+		Name: "Example domain", SourceKind: "manual",
+		Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},
+	}}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "I18 Routing", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{
+			{ID: "r-match", Name: "Match", RuleSetIDs: []string{rs.ID}},
+			{ID: "r-final", Name: "Final", Final: true},
+		},
+	}}))
+	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
+		Name: "I18 DNS", Mode: resources.DNSLocal,
+		LocalDNS: resources.DNSDefinition{
+			Enabled:           true,
+			DefaultResolverID: "local",
+			Resolvers: []resources.DNSResolver{
+				{ID: "local", Name: "Local", Protocol: "udp", Address: "127.0.0.1:5300"},
+				{ID: "matched", Name: "Matched", Protocol: "https", Address: "127.0.0.1:8543/dns-query"},
+			},
+			Matches: []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "matched"}},
+		},
+	}}))
 	self := resources.Ref{Kind: "node", ID: manual}
 	sourceRefs := func(ids []string) []resources.Ref {
 		refs := make([]resources.Ref, 0, len(ids))
@@ -244,7 +268,7 @@ func i18Configure(t *testing.T, ctx context.Context, _ *WorkspaceService, config
 	}
 	makeConfig := func(name string, sources []string, final string) (resources.Configuration, string) {
 		t.Helper()
-		const pubID, privID, setID = "pub", "priv", "set"
+		const pubID, privID = "pub", "priv"
 		pubRef := resources.Ref{Kind: "group", ID: pubID}
 		privRef := resources.Ref{Kind: "group", ID: privID}
 		members := append(sourceRefs(sources), self)
@@ -255,21 +279,15 @@ func i18Configure(t *testing.T, ctx context.Context, _ *WorkspaceService, config
 				{ID: pubID, Name: name + " public", Mode: "select", Members: members},
 				{ID: privID, Name: name + " private", Mode: "fixed", Members: []resources.Ref{pubRef, self}, Selected: &pubRef},
 			},
-			RuleSets: []resources.RuleSet{
-				{ID: setID, Name: "Example domain", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}}},
+			RoutingPolicyRef: rp.ID,
+			CategoryBindings: map[string]resources.Ref{
+				"r-match": privRef,
+				"r-final": {Kind: "builtin", ID: final},
 			},
-			Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-				{ID: "r-match", Name: "Match", RuleSetIDs: []string{setID}, Outbound: privRef},
-				{ID: "r-final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: final}, Final: true},
-			}},
-			DNS: resources.EmbeddedDNS{
-				Enabled:           true,
-				DefaultResolverID: "local",
-				Resolvers: []resources.DNSResolver{
-					{ID: "local", Name: "Local", Protocol: "udp", Address: "127.0.0.1:5300", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}},
-					{ID: "matched", Name: "Matched", Protocol: "https", Address: "127.0.0.1:8543/dns-query", Outbound: privRef},
-				},
-				Matches: []resources.DNSMatch{{RuleSetID: setID, ResolverID: "matched"}},
+			DnsPolicyRef: dp.ID,
+			ResolverOutboundBindings: map[string]resources.Ref{
+				"local":   {Kind: "builtin", ID: "DIRECT"},
+				"matched": privRef,
 			},
 			Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 		}}))
@@ -287,11 +305,17 @@ func TestI18ArtifactSizeGuardPreservesLastValidBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer workspace.Close()
-	configs := NewConfigService(NewWorkspaceService(workspace))
+	host := NewWorkspaceService(workspace)
+	configs, policies := NewConfigService(host), NewPolicyService(host)
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Budget Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:    "Budget",
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true}}},
-		Targets: []resources.Target{{Format: "uri_base64"}},
+		Name:             "Budget",
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
+		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
 	id := cfg.Targets[0].ID
 	settings, err := workspace.Settings(ctx)

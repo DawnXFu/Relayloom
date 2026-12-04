@@ -324,7 +324,7 @@ func TestDetectionReservationRejectsBusyAndRunsSerially(t *testing.T) {
 			t.Fatalf("busy detection returned %+v", result)
 		}
 	}
-	release, ok := kernel.DetectionGate.TryLock()
+	release, ok := host.gate.TryLock()
 	if !ok {
 		t.Fatal("kernel gate unexpectedly occupied")
 	}
@@ -376,7 +376,7 @@ func TestDetectionReservationRejectsBusyAndRunsSerially(t *testing.T) {
 	}
 	finish <- struct{}{}
 	<-done
-	if kernel.DetectionGate.Busy() {
+	if host.gate.Busy() {
 		t.Fatal("finished task retained the kernel reservation")
 	}
 	if final := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID})); final.State != "succeeded" || final.Progress != 2 {

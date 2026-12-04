@@ -1,7 +1,7 @@
 package desktop
 
 import (
-	"database/sql"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -43,11 +43,7 @@ func open0039Workspace(t *testing.T, dir string) (*sqlite.Workspace, *WorkspaceS
 
 func countObjectIdentities(t *testing.T, dir string) int {
 	t.Helper()
-	dbPath := filepath.ToSlash(filepath.Join(dir, "workspace.sqlite"))
-	if !strings.HasPrefix(dbPath, "/") {
-		dbPath = "/" + dbPath
-	}
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(5000)")
+	db, err := sqlite.OpenRaw(dir, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,14 +111,15 @@ func findGroupByName(t *testing.T, cfg resources.Configuration, name string) res
 	return resources.Group{}
 }
 
-func findRuleSetByName(t *testing.T, cfg resources.Configuration, name string) resources.RuleSet {
+func findRuleSetByName(t *testing.T, ctx context.Context, policies *PolicyService, name string) resources.RuleSet {
 	t.Helper()
-	for _, rs := range cfg.RuleSets {
+	sets := requireGenerationResult(t, policies.ListRuleSets(ctx))
+	for _, rs := range *sets {
 		if rs.Name == name {
 			return rs
 		}
 	}
-	t.Fatalf("rule set %q not found in config %s", name, cfg.ID)
+	t.Fatalf("rule set %q not found in workspace", name)
 	return resources.RuleSet{}
 }
 
@@ -203,23 +200,31 @@ func Test0039AC01FullImportTreeAndAtomicRollback(t *testing.T) {
 
 	// 1. Full URL import + reopen + tree path scoping + diagnostics.
 	dir := filepath.Join(t.TempDir(), "workspace")
-	_, _, configs, close1 := open0039Workspace(t, dir)
+	_, host1, configs, close1 := open0039Workspace(t, dir)
+	policies1 := NewPolicyService(host1)
 	imported := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{
 		Name: "URL Full", URL: server.URL + "/config",
 	}))
 	if imported.SourceCount != 2 || imported.NodeCount != 4 ||
-		len(imported.Configuration.Groups) != 2 || len(imported.Configuration.Routing.Rules) != 4 ||
-		!imported.Configuration.DNS.Enabled || len(imported.Configuration.DNS.Matches) != 2 {
+		len(imported.Configuration.Groups) != 2 ||
+		imported.Configuration.RoutingPolicyRef == "" || imported.Configuration.DnsPolicyRef == "" {
 		t.Fatalf("unexpected full import summary: %+v", imported)
+	}
+	rp0 := requireGenerationResult(t, policies1.GetRoutingPolicy(ctx, imported.Configuration.RoutingPolicyRef))
+	dp0 := requireGenerationResult(t, policies1.GetDnsPolicy(ctx, imported.Configuration.DnsPolicyRef))
+	if len(rp0.SubscriptionRules) != 4 || !dp0.SubscriptionDNS.Enabled || len(dp0.SubscriptionDNS.Matches) != 2 {
+		t.Fatalf("unexpected imported policy content: rp=%+v dp=%+v", rp0, dp0)
 	}
 	cfgID := imported.Configuration.ID
 	assertNoMissingReference(t, configs, cfgID)
 	close1()
 
-	_, _, configs, _ = open0039Workspace(t, dir)
+	_, host2, configs, _ := open0039Workspace(t, dir)
+	policies2 := NewPolicyService(host2)
 	listed := requireGenerationResult(t, configs.List(ctx))
-	if len(*listed) != 1 || (*listed)[0].ID != cfgID || len((*listed)[0].RuleSets) != 4 {
-		t.Fatalf("reopen readback mismatch: %+v", *listed)
+	listedSets := requireGenerationResult(t, policies2.ListRuleSets(ctx))
+	if len(*listed) != 1 || (*listed)[0].ID != cfgID || len(*listedSets) != 4 {
+		t.Fatalf("reopen readback mismatch: configs=%+v sets=%+v", *listed, *listedSets)
 	}
 	reopenedCfg := (*listed)[0]
 	assertNoMissingReference(t, configs, cfgID)
@@ -405,12 +410,14 @@ dns:
 	server = httptest.NewServer(mux)
 	defer server.Close()
 
-	w, host, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
-	_, _ = w, host
+	_, _, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
 
 	imp1 := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{Name: "First", URL: server.URL + "/config"}))
 	imp2 := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{Name: "Second", URL: server.URL + "/config"}))
 	c1, c2 := imp1.Configuration, imp2.Configuration
+	if c1.RoutingPolicyRef == c2.RoutingPolicyRef {
+		t.Fatalf("duplicate imports shared RoutingPolicyRef %q", c1.RoutingPolicyRef)
+	}
 
 	collectSnapshotIDs := func(cfg resources.Configuration) map[string]bool {
 		ids := map[string]bool{cfg.ID: true}
@@ -427,14 +434,10 @@ dns:
 		for _, g := range cfg.Groups {
 			ids[g.ID] = true
 		}
-		for _, rs := range cfg.RuleSets {
-			ids[rs.ID] = true
-		}
-		for _, r := range cfg.Routing.Rules {
-			ids[r.ID] = true
-		}
-		for _, d := range cfg.DNS.Resolvers {
-			ids[d.ID] = true
+		for _, r := range cfg.Snapshot.Bindings {
+			if r.Kind == "group" || r.Kind == "source" || r.Kind == "node" {
+				ids[r.LocalID] = true
+			}
 		}
 		for _, tgt := range cfg.Targets {
 			ids[tgt.ID] = true
@@ -510,9 +513,12 @@ dns:
 		}
 	}
 	for _, b := range copied.Snapshot.Bindings {
-		if origIDs[b.LocalID] {
+		if (b.Kind == "group" || b.Kind == "source" || b.Kind == "node") && origIDs[b.LocalID] {
 			t.Fatalf("copy binding reused LocalID %q", b.LocalID)
 		}
+	}
+	if copied.RoutingPolicyRef != c1Latest.RoutingPolicyRef || copied.DnsPolicyRef != c1Latest.DnsPolicyRef {
+		t.Fatalf("copy did not share workspace policy refs")
 	}
 	for _, e := range copied.Snapshot.Edges {
 		if origIDs[e.GroupID] || (e.Target.Kind != "builtin" && origIDs[e.Target.ID]) {
@@ -528,7 +534,8 @@ dns:
 		t.Fatalf("expected 2 configs remaining after deleting copy, got %d", len(*afterDeleteList))
 	}
 	c1After := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: c1.ID}))
-	if !reflect.DeepEqual(c1After.Groups, c1Latest.Groups) || !reflect.DeepEqual(c1After.RuleSets, c1Latest.RuleSets) ||
+	if !reflect.DeepEqual(c1After.Groups, c1Latest.Groups) ||
+		c1After.RoutingPolicyRef != c1Latest.RoutingPolicyRef || c1After.DnsPolicyRef != c1Latest.DnsPolicyRef ||
 		len(c1After.Snapshot.Sources) != len(c1Latest.Snapshot.Sources) {
 		t.Fatal("deleting copy mutated original configuration")
 	}
@@ -597,7 +604,7 @@ rules:
 	defer server.Close()
 
 	w, host, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
-	_, _ = w, host
+	policies := NewPolicyService(host)
 
 	imp1 := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{Name: "Locked", URL: server.URL + "/config"}))
 	cfg1 := imp1.Configuration
@@ -605,10 +612,15 @@ rules:
 	provSourceID := string(cfg1.Snapshot.Sources[1].ID)
 
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	peerRP := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Peer Routing", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "peer-f", Name: "Final", Final: true}},
+	}}))
 	cfg2 := *requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:    "Writable Peer",
-		Groups:  []resources.Group{{ID: "peer-g", Name: "PeerGroup", Mode: "select", Members: []resources.Ref{direct}}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "peer-f", Name: "Final", Outbound: direct, Final: true}}},
+		Name:             "Writable Peer",
+		Groups:           []resources.Group{{ID: "peer-g", Name: "PeerGroup", Mode: "select", Members: []resources.Ref{direct}}},
+		RoutingPolicyRef: peerRP.ID,
+		CategoryBindings: map[string]resources.Ref{"peer-f": direct},
 	}}))
 
 	// Create a backup before modifications so Phase C can restore while a refresh is in-flight.
@@ -660,10 +672,10 @@ rules:
 	assertUpdating("ApplyConfigurationChange(set-scope)", r2.Error, r2.OK)
 
 	r3 := configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, Kind: "routing-overlay",
-		Routing: &resources.EmbeddedRouting{},
+		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, Kind: "set-category-bindings",
+		CategoryBindings: cfg1.CategoryBindings,
 	})
-	assertUpdating("ApplyConfigurationChange(routing-overlay)", r3.Error, r3.OK)
+	assertUpdating("ApplyConfigurationChange(set-category-bindings)", r3.Error, r3.OK)
 
 	r4 := configs.Update(ctx, ConfigDraft{Definition: cfg1, ExpectedRevision: cfg1.Revision})
 	assertUpdating("Update", r4.Error, r4.OK)
@@ -682,11 +694,7 @@ rules:
 		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, Name: "ExtraRS", Text: "DOMAIN,x.example",
 	})
 	assertUpdating("ImportRuleSet", r8.Error, r8.OK)
-
-	r9 := configs.CommitImportPack(ctx, RulePackCommitRequest{
-		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, BuiltinPackID: builtinPackID,
-	})
-	assertUpdating("CommitImportPack", r9.Error, r9.OK)
+	_ = builtinPackID
 
 	r10 := configs.SetSubscriptionEnabled(ctx, SubscriptionChange{ID: cfg1.Targets[0].ID, Enabled: true})
 	assertUpdating("SetSubscriptionEnabled", r10.Error, r10.OK)
@@ -702,8 +710,8 @@ rules:
 
 	// Unrelated second configuration remains writable.
 	cfg2 = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg2.ID, ExpectedRevision: cfg2.Revision, Kind: "routing-replace",
-		Routing: &resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "peer-f", Name: "Final", Outbound: direct, Final: true}}},
+		ConfigID: cfg2.ID, ExpectedRevision: cfg2.Revision, Kind: "set-category-bindings",
+		CategoryBindings: map[string]resources.Ref{"peer-f": direct},
 	}))
 	cfg2Draft := cfg2
 	cfg2Draft.Name = "Writable Peer Renamed"
@@ -830,7 +838,7 @@ rules:
 	// Also verify finishConfigurationRefresh rejects stale workspace epoch with WORKSPACE_CHANGED.
 	afterRestoreCfg := requireGenerationResult(t, configs.getConfiguration(ctx, GroupRequest{ID: cfg1.ID}))
 	staleWork := &configurationRefresh{ctx: ctx, cancel: func() {}, epoch: host.generation - 1}
-	staleRes := configs.finishConfigurationRefresh(ctx, afterRestoreCfg, *afterRestoreCfg, staleWork)
+	staleRes := configs.finishConfigurationRefresh(ctx, afterRestoreCfg, assembledMihomoImport{Configuration: *afterRestoreCfg}, staleWork)
 	if staleRes.OK || staleRes.Error.Code != "WORKSPACE_CHANGED" {
 		t.Fatalf("expected WORKSPACE_CHANGED for stale epoch, got %+v", staleRes)
 	}
@@ -904,8 +912,8 @@ proxy-groups:
 	provURIBody = "ss://aes-128-gcm:fp-pass@127.0.0.1:8320#URINode\n"
 	mu.Unlock()
 
-	w, host, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
-	_, _ = w, host
+	_, host, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
+	policies := NewPolicyService(host)
 
 	imp := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{
 		Name: "AC04", URL: server.URL + "/config",
@@ -921,7 +929,7 @@ proxy-groups:
 	suppressNode := findTreeNodeByName(t, inlineSrc, "SuppressNode")
 	manualGroup := findGroupByName(t, cfg, "ManualGroup")
 	extraGroup := findGroupByName(t, cfg, "ExtraGroup")
-	extraRS := findRuleSetByName(t, cfg, "ExtraRS")
+	extraRS := findRuleSetByName(t, ctx, policies, "ExtraRS")
 
 	// 1. UpstreamKey matching preserves Node.ID while updating DefinitionID on port/password change.
 	mu.Lock()
@@ -993,9 +1001,8 @@ proxy-groups:
 			t.Fatalf("suppression lost across disappear/reappear for %+v", suppressedRef)
 		}
 	}
-	if slices.ContainsFunc(cfg.Groups, func(g resources.Group) bool { return g.ID == extraGroup.ID }) ||
-		slices.ContainsFunc(cfg.RuleSets, func(r resources.RuleSet) bool { return r.ID == extraRS.ID }) {
-		t.Fatal("suppressed group or rule_set was re-added on refresh")
+	if slices.ContainsFunc(cfg.Groups, func(g resources.Group) bool { return g.ID == extraGroup.ID }) {
+		t.Fatal("suppressed group was re-added on refresh")
 	}
 
 	// 5. Sticky invalidation on manually managed group across disappearance, return, and explicit Reselect.
@@ -1159,7 +1166,7 @@ dns:
 	defer server.Close()
 
 	w, host, configs, _ := open0039Workspace(t, filepath.Join(t.TempDir(), "workspace"))
-	_, _ = w, host
+	policies := NewPolicyService(host)
 
 	imp := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{
 		Name: "AC05", URL: server.URL + "/config",
@@ -1208,21 +1215,30 @@ dns:
 		return mDoc, sDoc
 	}
 
-	// 1. routing-overlay + RefreshConfiguration: manual conditional rules precede subscription rules with one trailing MATCH/final.
+	// 1. routing overlay + RefreshConfiguration: manual conditional rules precede subscription rules with one trailing MATCH/final.
+	rp := requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
+	rp.Mode = resources.RoutingOverlay
+	rp.LocalRules = []resources.RoutingRule{
+		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}},
+	}
+	rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
+		Definition: *rp, ExpectedRevision: rp.Revision,
+	}))
+	cfg.CategoryBindings["manual-1"] = backupGroupRef
 	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: rsManual.Revision, Kind: "routing-overlay",
-		Routing: &resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-			{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
-		}},
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
+		CategoryBindings: cfg.CategoryBindings,
 	}))
 	mu.Lock()
 	subRuleDomain = "sub-v2.example"
 	mu.Unlock()
 	cfg = *requireGenerationResult(t, configs.RefreshConfiguration(ctx, ConfigurationRefreshRequest{ConfigID: cfg.ID}))
 
-	if len(cfg.Routing.Rules) != 3 || cfg.Routing.Rules[0].ID != "manual-1" || cfg.Routing.Rules[0].Final ||
-		cfg.Routing.Rules[1].Final || !cfg.Routing.Rules[2].Final {
-		t.Fatalf("unexpected effective routing overlay order: %+v", cfg.Routing.Rules)
+	rp = requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
+	effRules, err := rp.EffectiveRules()
+	if err != nil || len(effRules) != 3 || effRules[0].ID != "manual-1" || effRules[0].Final ||
+		effRules[1].Final || !effRules[2].Final {
+		t.Fatalf("unexpected effective routing overlay order: %+v (%v)", effRules, err)
 	}
 	mDoc, sDoc := readArtifacts()
 	mRules := mDoc["rules"].([]any)
@@ -1250,13 +1266,20 @@ dns:
 		t.Fatalf("sing-box overlay route mismatch: manualIdx=%d subIdx=%d route=%+v", manualIdx, subIdx, sRoute)
 	}
 
-	// 2. routing-replace governs compiled output while SubscriptionRouting continues updating.
+	// 2. routing replace governs compiled output while SubscriptionRules continue updating.
+	rp.Mode = resources.RoutingReplace
+	rp.LocalRules = []resources.RoutingRule{
+		{ID: "replace-1", Name: "ReplaceCond", RuleSetIDs: []string{rsManual.ID}},
+		{ID: "replace-final", Name: "ReplaceFinal", Final: true},
+	}
+	rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
+		Definition: *rp, ExpectedRevision: rp.Revision,
+	}))
+	cfg.CategoryBindings["replace-1"] = backupGroupRef
+	cfg.CategoryBindings["replace-final"] = directRef
 	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "routing-replace",
-		Routing: &resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-			{ID: "replace-1", Name: "ReplaceCond", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
-			{ID: "replace-final", Name: "ReplaceFinal", Outbound: directRef, Final: true},
-		}},
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
+		CategoryBindings: cfg.CategoryBindings,
 	}))
 	mu.Lock()
 	subRuleDomain = "sub-v3.example"
@@ -1273,12 +1296,15 @@ dns:
 		t.Fatalf("sing-box replace route mismatch: %+v", sRoute)
 	}
 
-	// Switching back to routing-follow reveals updated SubscriptionRouting.
-	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "routing-follow",
+	// Switching back to routing follow reveals updated SubscriptionRules.
+	rp = requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
+	rp.Mode = resources.PolicyFollow
+	rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
+		Definition: *rp, ExpectedRevision: rp.Revision,
 	}))
-	if len(cfg.Routing.Rules) != 2 || cfg.Routing.Rules[1].Outbound != mainGroupRef {
-		t.Fatalf("routing-follow did not expose updated SubscriptionRouting: %+v", cfg.Routing.Rules)
+	effFollow, err := rp.EffectiveRules()
+	if err != nil || len(effFollow) != 2 || cfg.CategoryBindings[effFollow[1].ID] != mainGroupRef {
+		t.Fatalf("routing-follow did not expose updated SubscriptionRules: %+v (%v)", effFollow, err)
 	}
 	mDoc, _ = readArtifacts()
 	if !reflect.DeepEqual(mDoc["rules"].([]any), []any{"DOMAIN-SUFFIX,sub-v3.example,group-" + mainGroup.ID, wantMatch}) {
@@ -1300,17 +1326,26 @@ dns:
 		t.Fatalf("dns-follow did not update sing-box DNS: %+v", sDoc["dns"])
 	}
 
-	manualDNS := resources.EmbeddedDNS{
+	manualDNS := resources.DNSDefinition{
 		Enabled:           true,
 		DefaultResolverID: "local-default",
 		Resolvers: []resources.DNSResolver{
-			{ID: "local-default", Name: "LocalDefault", Protocol: "udp", Address: "9.9.9.9", Outbound: directRef},
-			{ID: "local-policy", Name: "LocalPolicy", Protocol: "udp", Address: "9.9.9.11", Outbound: backupGroupRef},
+			{ID: "local-default", Name: "LocalDefault", Protocol: "udp", Address: "9.9.9.9"},
+			{ID: "local-policy", Name: "LocalPolicy", Protocol: "udp", Address: "9.9.9.11"},
 		},
 		Matches: []resources.DNSMatch{{RuleSetID: rsManual.ID, ResolverID: "local-policy"}},
 	}
+	dp := requireGenerationResult(t, policies.GetDnsPolicy(ctx, cfg.DnsPolicyRef))
+	dp.Mode = resources.DNSLocal
+	dp.LocalDNS = manualDNS
+	dp = requireGenerationResult(t, policies.UpdateDnsPolicy(ctx, DnsPolicyDraft{
+		Definition: *dp, ExpectedRevision: dp.Revision,
+	}))
+	cfg.ResolverOutboundBindings["local-default"] = directRef
+	cfg.ResolverOutboundBindings["local-policy"] = backupGroupRef
 	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "dns-local", DNS: &manualDNS,
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-resolver-bindings",
+		ResolverOutboundBindings: cfg.ResolverOutboundBindings,
 	}))
 	mu.Lock()
 	subDNSServer = "4.2.2.1"
@@ -1329,16 +1364,24 @@ dns:
 		sDNS["servers"].([]any)[1].(map[string]any)["detour"] != "group-"+backupGroup.ID {
 		t.Fatalf("dns-local did not retain manual sing-box DNS across refresh: %+v", sDNS)
 	}
-	if cfg.Snapshot.Policy.SubscriptionDNS.Resolvers[0].Address != "4.2.2.1" {
-		t.Fatalf("SubscriptionDNS did not update under dns-local: %+v", cfg.Snapshot.Policy.SubscriptionDNS)
+	dpAfter := requireGenerationResult(t, policies.GetDnsPolicy(ctx, cfg.DnsPolicyRef))
+	if dpAfter.SubscriptionDNS.Resolvers[0].Address != "4.2.2.1" {
+		t.Fatalf("SubscriptionDNS did not update under dns-local: %+v", dpAfter.SubscriptionDNS)
 	}
 
 	// 4. Missing/deleted required outbound blocks generation, retains previous valid digest & marks stale, never falls back to DIRECT.
+	rp = requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
+	rp.Mode = resources.RoutingOverlay
+	rp.LocalRules = []resources.RoutingRule{
+		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}},
+	}
+	_ = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
+		Definition: *rp, ExpectedRevision: rp.Revision,
+	}))
+	cfg.CategoryBindings["manual-1"] = backupGroupRef
 	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "routing-overlay",
-		Routing: &resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-			{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
-		}},
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
+		CategoryBindings: cfg.CategoryBindings,
 	}))
 	readArtifacts()
 	prevMihomoStatus := requireGenerationResult(t, configs.GetArtifactStatus(ctx, GroupRequest{ID: mihomoTarget.ID}))

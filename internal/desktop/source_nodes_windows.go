@@ -118,13 +118,13 @@ func (s *SourceService) ListEntries(ctx context.Context, request SourceRequest) 
 	}
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problemKey[[]SourceEntrySummary]("WORKSPACE_UNAVAILABLE", "err.sourcenodes.workspaceUnavailable2", nil)
+		return problemKey[[]SourceEntrySummary]("WORKSPACE_UNAVAILABLE", "err.sourcenodes.workspaceUnavailable", nil)
 	}
 	rows := make([]SourceEntrySummary, 0, len(list))
 	for _, entry := range list {
 		input, err := s.savedEntry(ctx, entry.ID)
 		if err != nil {
-			return problemKey[[]SourceEntrySummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed2", nil)
+			return problemKey[[]SourceEntrySummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed", nil)
 		}
 		status := input.Refresh
 		if input.Profile == nil {
@@ -138,13 +138,13 @@ func (s *SourceService) ListEntries(ctx context.Context, request SourceRequest) 
 
 func (s *SourceService) ListNodes(ctx context.Context, request SourceRequest) Result[[]SourceNodeSummary] {
 	if !validUUID(request.SourceID) {
-		return problemKey[[]SourceNodeSummary]("INVALID_INPUT", "err.sourcenodes.invalidInput2", nil)
+		return problemKey[[]SourceNodeSummary]("INVALID_INPUT", "err.sourcenodes.invalidInput", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	nodes, err := s.listNodes(ctx, request.SourceID)
 	if err != nil {
-		return problemKey[[]SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed3", nil)
+		return problemKey[[]SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)
 	}
 	return success(nodes)
 }
@@ -154,7 +154,7 @@ func (s *SourceService) GetNode(ctx context.Context, request GroupRequest) Resul
 	defer s.workspace.mu.Unlock()
 	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
 	if err != nil {
-		return problemKey[SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed4", nil)
+		return problemKey[SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)
 	}
 	nodes, err := s.listNodes(ctx, catalog.Identities[request.ID].Owner)
 	if err == nil {
@@ -172,7 +172,7 @@ func (s *SourceService) getDefinition(ctx context.Context, request GroupRequest)
 	defer s.workspace.mu.Unlock()
 	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
 	if err != nil {
-		return problemKey[DefinitionSummary]("SOURCE_READ_FAILED", "err.sourcenodes.sourceReadFailed5", nil)
+		return problemKey[DefinitionSummary]("SOURCE_READ_FAILED", "err.sourcenodes.connectionDefinitionReadFailed", nil)
 	}
 	nodes, err := s.listNodes(ctx, catalog.Identities[catalog.Identities[request.ID].Owner].Owner)
 	if err == nil {
@@ -184,7 +184,7 @@ func (s *SourceService) getDefinition(ctx context.Context, request GroupRequest)
 			}
 		}
 	}
-	return problemKey[DefinitionSummary]("NOT_FOUND", "err.sourcenodes.notFound2", nil)
+	return problemKey[DefinitionSummary]("NOT_FOUND", "err.sourcenodes.connectionNotFound", nil)
 }
 
 func (s *SourceService) listNodes(ctx context.Context, owner string) ([]SourceNodeSummary, error) {

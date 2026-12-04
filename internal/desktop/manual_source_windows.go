@@ -2,9 +2,7 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +37,7 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 		if code == "" {
 			code = "INVALID_INPUT"
 		}
-		return problem[DefinitionSummary](code, manualParseMessage(code))
+		return manualParseProblem[DefinitionSummary](code)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -54,22 +52,21 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable2", nil)
+		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceKeyReadFailed", nil)
 	}
 	defer clear(key)
 	candidate := manualCandidate{name: record.Name, record: record}
 	next, accepted, issues := buildManualInput(collection.input, collection.graph, []manualCandidate{candidate}, "append", key)
 	if len(accepted) == 0 {
 		code := "INVALID_INPUT"
-		message := manualParseMessage(code)
 		if len(issues) > 0 {
-			code, message = issues[0].Code, issues[0].Message
+			code = issues[0].Code
 		}
-		return problem[DefinitionSummary](code, message)
+		return manualParseProblem[DefinitionSummary](code)
 	}
 	seq, reconciled, err := s.commitManualInput(ctx, collection, next, settings.Revision)
 	if err != nil {
-		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed2", nil)
+		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.manualNodeSaveFailed", nil)
 	}
 	revision := s.notifyEditedSource(ctx, collection.id, seq, collection.graph.State, reconciled.State)
 	index := len(collection.input.Input.Records) + 1
@@ -78,80 +75,88 @@ func (s *SourceService) CreateManualDefinition(ctx context.Context, draft Manual
 			return success(definitionSummary(link, collection.id, next, revision))
 		}
 	}
-	return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed3", nil)
+	return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.nodeAssociationFailed", nil)
 }
 
-func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft ManualDefinitionDraft) Result[DefinitionSummary] {
+// manualDefinitionUpdate is a validated definition edit. A nil parsed record
+// keeps the stored connection, which is how a pure rename is expressed.
+type manualDefinitionUpdate struct {
+	name   string
+	parsed *source.Record
+}
+
+func validateManualUpdate(draft ManualDefinitionDraft) (manualDefinitionUpdate, *Problem) {
 	name := strings.TrimSpace(draft.Name)
 	if !validManualName(name) || !validUUID(draft.DefinitionID) {
-		return problem[DefinitionSummary]("INVALID_INPUT", manualParseMessage("INVALID_INPUT"))
+		return manualDefinitionUpdate{}, manualParseProblem[DefinitionSummary]("INVALID_INPUT").Error
 	}
 	// An empty URI renames the node only and keeps its connection parameters.
-	uri := strings.TrimSpace(draft.URI)
-	var parsed source.Record
-	if uri != "" {
-		var parseCode string
-		parsed, parseCode = parseManual(ManualDefinitionDraft{Name: name, URI: draft.URI})
-		if parseCode != "" {
-			return problem[DefinitionSummary](parseCode, manualParseMessage(parseCode))
-		}
+	if strings.TrimSpace(draft.URI) == "" {
+		return manualDefinitionUpdate{name: name}, nil
 	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	w := s.workspace.workspace
-	collection, code := s.readEditableSource(ctx, draft.SourceID)
+	parsed, code := parseManual(ManualDefinitionDraft{Name: name, URI: draft.URI})
 	if code != "" {
-		return editableSourceProblem[DefinitionSummary](code)
+		return manualDefinitionUpdate{}, manualParseProblem[DefinitionSummary](code).Error
 	}
-	settings, err := w.Settings(ctx)
-	if err != nil || strconv.FormatInt(settings.Revision, 10) != draft.ExpectedRevision {
-		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict", nil)
-	}
-	linkIndex := -1
+	return manualDefinitionUpdate{name: name, parsed: &parsed}, nil
+}
+
+// manualUpdateLink locates the definition being edited in the editable graph.
+func manualUpdateLink(collection editableSource, definitionID string) (int, *Problem) {
 	for i, link := range collection.graph.Links {
-		if link.DefinitionID == draft.DefinitionID {
-			linkIndex = i
+		if link.DefinitionID != definitionID {
+			continue
+		}
+		if link.Index <= 0 || link.Index > len(collection.input.Input.Records) {
 			break
 		}
+		return i, nil
 	}
-	if linkIndex < 0 || collection.graph.Links[linkIndex].Index <= 0 || collection.graph.Links[linkIndex].Index > len(collection.input.Input.Records) {
-		return problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound", nil)
-	}
-	link := collection.graph.Links[linkIndex]
-	key, err := w.SourceRequestKey(ctx)
-	if err != nil {
-		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable3", nil)
-	}
-	defer clear(key)
-	oldRow := collection.input.Input.Records[link.Index-1]
-	if oldRow.Connection == nil {
-		return problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound2", nil)
-	}
-	row := oldRow
+	return 0, problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound", nil).Error
+}
+
+// manualUpdateFingerprint resolves the connection fingerprint the edited node
+// keeps and refuses a connection another definition already owns.
+func manualUpdateFingerprint(key []byte, collection editableSource, definitionID string, oldRow source.Record, update manualDefinitionUpdate) (string, *Problem) {
 	fingerprint, err := source.ConnectionFingerprint(key, *oldRow.Connection)
 	if err != nil {
-		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError", nil)
+		return "", problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError", nil).Error
 	}
-	if uri != "" {
-		row = parsed
-		fingerprint, err = source.ConnectionFingerprint(key, *row.Connection)
-		if err != nil {
-			return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError2", nil)
-		}
-		for _, definition := range collection.graph.State.Definitions {
-			if definition.Present && definition.ID != draft.DefinitionID && definition.Fingerprint == fingerprint {
-				return problem[DefinitionSummary]("DUPLICATE_DEFINITION", manualParseMessage("DUPLICATE_DEFINITION"))
-			}
+	if update.parsed == nil {
+		return fingerprint, nil
+	}
+	fingerprint, err = source.ConnectionFingerprint(key, *update.parsed.Connection)
+	if err != nil {
+		return "", problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError", nil).Error
+	}
+	for _, definition := range collection.graph.State.Definitions {
+		if definition.Present && definition.ID != definitionID && definition.Fingerprint == fingerprint {
+			return "", manualParseProblem[DefinitionSummary]("DUPLICATE_DEFINITION").Error
 		}
 	}
-	prior := collection.graph.State
-	prior.Nodes = slices.Clone(prior.Nodes)
-	prior.Definitions = slices.Clone(prior.Definitions)
+	return fingerprint, nil
+}
+
+// cloneIdentityState copies the anchors so an edit can mutate the live state
+// while the diff still sees the values it replaced.
+func cloneIdentityState(state source.IdentityState) source.IdentityState {
+	prior := state
+	prior.Nodes = slices.Clone(state.Nodes)
+	prior.Definitions = slices.Clone(state.Definitions)
 	for i := range prior.Nodes {
 		prior.Nodes[i].Names = slices.Clone(prior.Nodes[i].Names)
 	}
+	return prior
+}
+
+// retargetManualLink points the edited definition, its node name list and its
+// stored record at the new name and connection. It returns the prior state for
+// the change diff and the record list to commit.
+func retargetManualLink(collection *editableSource, linkIndex int, oldRow source.Record, update manualDefinitionUpdate, fingerprint string) (source.IdentityState, []source.Record) {
+	prior := cloneIdentityState(collection.graph.State)
+	link := collection.graph.Links[linkIndex]
 	for i, definition := range collection.graph.State.Definitions {
-		if definition.ID == draft.DefinitionID {
+		if definition.ID == link.DefinitionID {
 			collection.graph.State.Definitions[i].Fingerprint = fingerprint
 		}
 	}
@@ -165,34 +170,77 @@ func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft Manual
 				names = append(names, existingName)
 			}
 		}
-		if !slices.Contains(names, name) {
-			names = append(names, name)
+		if !slices.Contains(names, update.name) {
+			names = append(names, update.name)
 		}
 		collection.graph.State.Nodes[i].Names = names
 	}
-	collection.graph.Links[linkIndex].Name, collection.graph.Links[linkIndex].Fingerprint = name, fingerprint
+	collection.graph.Links[linkIndex].Name = update.name
+	collection.graph.Links[linkIndex].Fingerprint = fingerprint
+	row := oldRow
+	if update.parsed != nil {
+		row = *update.parsed
+	}
 	records := slices.Clone(collection.input.Input.Records)
-	records[link.Index-1] = manualRecord(name, row)
+	records[link.Index-1] = manualRecord(update.name, row)
+	return prior, records
+}
+
+func (s *SourceService) UpdateManualDefinition(ctx context.Context, draft ManualDefinitionDraft) Result[DefinitionSummary] {
+	update, problem := validateManualUpdate(draft)
+	if problem != nil {
+		return Result[DefinitionSummary]{Error: problem}
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	w := s.workspace.workspace
+	collection, code := s.readEditableSource(ctx, draft.SourceID)
+	if code != "" {
+		return editableSourceProblem[DefinitionSummary](code)
+	}
+	settings, err := w.Settings(ctx)
+	if err != nil || strconv.FormatInt(settings.Revision, 10) != draft.ExpectedRevision {
+		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict", nil)
+	}
+	linkIndex, problem := manualUpdateLink(collection, draft.DefinitionID)
+	if problem != nil {
+		return Result[DefinitionSummary]{Error: problem}
+	}
+	link := collection.graph.Links[linkIndex]
+	key, err := w.SourceRequestKey(ctx)
+	if err != nil {
+		return problemKey[DefinitionSummary]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceKeyReadFailed", nil)
+	}
+	defer clear(key)
+	oldRow := collection.input.Input.Records[link.Index-1]
+	if oldRow.Connection == nil {
+		return problemKey[DefinitionSummary]("NOT_FOUND", "err.manualsource.notFound", nil)
+	}
+	fingerprint, problem := manualUpdateFingerprint(key, collection, draft.DefinitionID, oldRow, update)
+	if problem != nil {
+		return Result[DefinitionSummary]{Error: problem}
+	}
+	prior, records := retargetManualLink(&collection, linkIndex, oldRow, update, fingerprint)
 	next := normalizeManualInput(records, collection.input.Manual)
 	payload, err := json.Marshal(next)
 	if err != nil {
-		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError3", nil)
+		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.connectionEncodeFailed", nil)
 	}
 	defer clear(payload)
 	graphBytes, err := json.Marshal(collection.graph)
 	if err != nil {
-		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.internalError4", nil)
+		return problemKey[DefinitionSummary]("INTERNAL_ERROR", "err.manualsource.connectionEncodeFailed", nil)
 	}
 	defer clear(graphBytes)
 	seq, err := w.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
 		SourceID: collection.id, EntryID: collection.entryID, Payload: payload, Graph: graphBytes, Identity: collection.graph.State,
 		ExpectedRevision: settings.Revision,
 	})
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
-		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict2", nil)
+	if staleError(err) {
+		return problemKey[DefinitionSummary]("REVISION_CONFLICT", "err.manualsource.revisionConflict", nil)
 	}
 	if err != nil {
-		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed4", nil)
+		return problemKey[DefinitionSummary]("SOURCE_SAVE_FAILED", "err.manualsource.connectionSaveFailed", nil)
 	}
 	revision := s.notifyEditedSource(ctx, collection.id, seq, prior, collection.graph.State)
 	return success(definitionSummary(collection.graph.Links[linkIndex], collection.id, next, revision))
@@ -202,6 +250,8 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	if !validUUID(request.ID) {
 		return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.manualsource.invalidInput", nil)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
@@ -211,7 +261,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	}
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable4", nil)
+		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.manualsource.workspaceUnavailable", nil)
 	}
 	if request.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[EntryRemovalPreview](strconv.FormatInt(settings.Revision, 10))
@@ -224,7 +274,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 		}
 	}
 	if removeIndex <= 0 || removeIndex > len(collection.input.Input.Records) {
-		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.manualsource.notFound3", nil)
+		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.manualsource.connectionNotFound", nil)
 	}
 	records := make([]source.Record, 0, len(collection.input.Input.Records)-1)
 	records = append(records, collection.input.Input.Records[:removeIndex-1]...)
@@ -232,11 +282,11 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	next := normalizeManualInput(records, collection.input.Manual)
 	payload, err := json.Marshal(next)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError5", nil)
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.removalImpactFailed", nil)
 	}
 	graphBytes, result, err := s.sourceGraph(ctx, collection.id, collection.entryID, payload)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError6", nil)
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.removalImpactFailed", nil)
 	}
 	roots := removedIdentities(collection.graph.State, result.State)
 	configIDs, err := s.workspace.workspace.ReferencingConfigurations(ctx, roots...)
@@ -249,7 +299,7 @@ func (s *SourceService) PreviewDeleteManualDefinition(ctx context.Context, reque
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.internalError7", nil)
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.manualsource.removalConfirmationFailed", nil)
 	}
 	s.manualRemoval = &pendingManualRemoval{
 		token: token.String(), expires: time.Now().Add(5 * time.Minute), expectedRevision: settings.Revision,
@@ -285,6 +335,8 @@ func removedIdentities(prior, next source.IdentityState) []string {
 }
 
 func (s *SourceService) DeleteManualDefinition(ctx context.Context, confirmation GroupConfirmation) Result[ImportedSourceChange] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	pending := s.manualRemoval
@@ -300,11 +352,11 @@ func (s *SourceService) DeleteManualDefinition(ctx context.Context, confirmation
 		SourceID: value.SourceID, EntryID: value.EntryID, Payload: value.Payload, Graph: value.Graph,
 		Identity: value.Identity, ExpectedRevision: pending.expectedRevision,
 	})
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
-		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.manualsource.staleConfirmation2", nil)
+	if staleError(err) {
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.manualsource.staleWorkspacePreview", nil)
 	}
 	if err != nil {
-		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.manualsource.sourceSaveFailed5", nil)
+		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.manualsource.entryRemoveFailed", nil)
 	}
 	revision := strconv.FormatInt(seq, 10)
 	emitSourceDefinition(value.SourceID, revision)

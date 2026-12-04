@@ -10,6 +10,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -22,11 +24,15 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs := NewConfigService(host)
+	configs, policies := NewConfigService(host), NewPolicyService(host)
 
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	childRef := resources.Ref{Kind: "group", ID: "child"}
 	parentRef := resources.Ref{Kind: "group", ID: "parent"}
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Main Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 
 	created := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Main",
@@ -34,12 +40,9 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 			{ID: "child", Name: "Child", Mode: "select", Members: []resources.Ref{direct}},
 			{ID: "parent", Name: "Parent", Mode: "fixed", Members: []resources.Ref{childRef}, Selected: &childRef},
 		},
-		Routing: resources.EmbeddedRouting{
-			Rules: []resources.RoutingRule{
-				{ID: "final", Name: "Final", Outbound: parentRef, Final: true},
-			},
-		},
-		Targets: []resources.Target{{Format: "uri_base64"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": parentRef},
+		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}})
 	if !created.OK {
 		t.Fatal(created.Error)
@@ -88,8 +91,12 @@ func TestBindingPreviewUsesUnsavedScopeAndEmbeddedGroups(t *testing.T) {
 	}
 	defer w.Close()
 	host := NewWorkspaceService(w)
-	configs := NewConfigService(host)
+	configs, policies := NewConfigService(host), NewPolicyService(host)
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Unsaved Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Unsaved scope",
 		Groups: []resources.Group{
@@ -97,11 +104,8 @@ func TestBindingPreviewUsesUnsavedScopeAndEmbeddedGroups(t *testing.T) {
 			{ID: "empty", Name: "Empty", Mode: "select"},
 			{ID: "outer", Name: "Nested empty", Mode: "select", Members: []resources.Ref{{Kind: "group", ID: "empty"}}},
 		},
-		Routing: resources.EmbeddedRouting{
-			Rules: []resources.RoutingRule{
-				{ID: "final", Name: "Final", Outbound: direct, Final: true},
-			},
-		},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": direct},
 	}}))
 	imported := requireGenerationResult(t, configs.ImportNodeLinks(ctx, ConfigurationResourceImport{
 		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Name: "New node",
@@ -142,9 +146,33 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 	}
 	defer w.Close()
 	host := NewWorkspaceService(w)
-	configs := NewConfigService(host)
+	configs, policies := NewConfigService(host), NewPolicyService(host)
 
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	rs, err := w.SaveRuleSet(ctx, resources.RuleSet{
+		ID: "rs-1", Name: "Domains", SourceKind: "manual",
+		Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example.com"}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Snap Routing", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{
+			{ID: "local-r", Name: "Local", RuleSetIDs: []string{rs.ID}},
+			{ID: "final", Name: "Final", Final: true},
+		},
+	}}))
+	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
+		Name: "Snap DNS", Mode: resources.DNSLocal,
+		LocalDNS: resources.DNSDefinition{
+			Enabled:           true,
+			DefaultResolverID: "local-dns",
+			Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1"}},
+			Matches:           []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "local-dns"}},
+		},
+	}}))
+
 	cfg := resources.Configuration{
 		ID:   "cfg-snap",
 		Name: "Snapshot Config",
@@ -155,11 +183,14 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 		Groups: []resources.Group{
 			{ID: "grp-1", Name: "Primary", Mode: "select", Members: []resources.Ref{{Kind: "node", ID: "n-1"}, direct}},
 		},
-		RuleSets: []resources.RuleSet{
-			{ID: "rs-1", Name: "Domains", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example.com"}}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{
+			"local-r": {Kind: "group", ID: "grp-1"},
+			"final":   direct,
 		},
-		Routing: resources.EmbeddedRouting{
-			Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: direct, Final: true}},
+		DnsPolicyRef: dp.ID,
+		ResolverOutboundBindings: map[string]resources.Ref{
+			"local-dns": {Kind: "group", ID: "grp-1"},
 		},
 		Targets: []resources.Target{{ID: "tgt-1", Format: "mihomo"}},
 		Snapshot: &resources.ConfigurationSnapshot{
@@ -179,22 +210,6 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 			},
 			Bindings: []resources.UpstreamBinding{
 				{Kind: "group", LocalID: "grp-1", UpstreamKey: "group:Primary", Managed: false},
-			},
-			Policy: resources.LocalPolicy{
-				RoutingMode: resources.PolicyFollow,
-				SubscriptionRouting: resources.EmbeddedRouting{
-					Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: direct, Final: true}},
-				},
-				LocalRouting: resources.EmbeddedRouting{
-					Rules: []resources.RoutingRule{{ID: "local-r", Name: "Local", RuleSetIDs: []string{"rs-1"}, Outbound: resources.Ref{Kind: "group", ID: "grp-1"}}},
-				},
-				DNSMode: resources.PolicyFollow,
-				LocalDNS: resources.EmbeddedDNS{
-					Enabled:           true,
-					DefaultResolverID: "local-dns",
-					Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1", Outbound: resources.Ref{Kind: "group", ID: "grp-1"}}},
-					Matches:           []resources.DNSMatch{{RuleSetID: "rs-1", ResolverID: "local-dns"}},
-				},
 			},
 		},
 	}
@@ -260,7 +275,11 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 	// ConfirmImpact and Delete preserve the confirmation token when CONFIGURATION_UPDATING.
 	configs.refreshingConfigs = map[string]*configurationRefresh{saved.ID: {}}
 	previewUpdate := requireGenerationResult(t, configs.PreviewImpact(ctx, ConfigDraft{
-		Definition:       resources.Configuration{ID: saved.ID, Name: "Snapshot Config", Scope: saved.Scope, Groups: saved.Groups, RuleSets: saved.RuleSets, Routing: saved.Routing, DNS: saved.DNS},
+		Definition: resources.Configuration{
+			ID: saved.ID, Name: "Snapshot Config", Scope: saved.Scope, Groups: saved.Groups,
+			RoutingPolicyRef: saved.RoutingPolicyRef, CategoryBindings: saved.CategoryBindings,
+			DnsPolicyRef: saved.DnsPolicyRef, ResolverOutboundBindings: saved.ResolverOutboundBindings,
+		},
 		ExpectedRevision: saved.Revision,
 	}))
 	updatingSave := configs.ConfirmImpact(ctx, GroupConfirmation{Token: previewUpdate.Token})
@@ -295,21 +314,45 @@ func TestConfigurationMessageKeysAndCancelledRefresh(t *testing.T) {
 		"UPSTREAM_OBJECT_NOT_FOUND":     "err.configurations.upstreamObjectNotFound",
 		"SOURCE_REQUEST_CANCELLED":      "err.sourcerefresh.sourceRequestCancelled",
 		"CONFIRMATION_REQUIRED":         "err.configurations.confirmationRequired",
-		"INVALID_CLASSIFICATION":        "err.configurations.invalidClassification",
-		"INVALID_DNS_RESOLVER":          "err.configurations.invalidDns",
-		"INVALID_DNS_BOOTSTRAP":         "err.configurations.invalidDns",
-		"DNS_BOOTSTRAP_CYCLE":           "err.configurations.invalidDns",
-		"DEFAULT_DNS_RESOLVER_REQUIRED": "err.configurations.invalidDns",
-		"DNS_RULE_INAPPLICABLE":         "err.configurations.invalidDns",
-		"INVALID_BINDING":               "err.configurations.code3",
-		"INVALID_REFERENCE":             "err.configurations.code3",
-		"CYCLE_DETECTED":                "err.configurations.code3",
+		"INVALID_CLASSIFICATION":        "err.validation.invalidClassification",
+		"INVALID_DNS_RESOLVER":          "err.validation.invalidDnsResolver",
+		"INVALID_DNS_BOOTSTRAP":         "err.validation.invalidDnsBootstrap",
+		"DNS_BOOTSTRAP_CYCLE":           "err.validation.dnsBootstrapCycle",
+		"DEFAULT_DNS_RESOLVER_REQUIRED": "err.validation.dnsDefaultResolverRequired",
+		"DNS_RULE_INAPPLICABLE":         "err.validation.dnsRuleInapplicable",
+		"INVALID_DNS_ADDRESS":           "err.validation.invalidDnsAddress",
+		"UNSUPPORTED_DNS_PROTOCOL":      "err.validation.unsupportedDnsProtocol",
+		"DNS_BOOTSTRAP_REQUIRED":        "err.validation.dnsBootstrapRequired",
+		"INVALID_DNS_REQUIREMENT":       "err.validation.invalidDnsRequirement",
+		"INVALID_BINDING":               "err.validation.invalidBinding",
+		"INVALID_REFERENCE":             "err.validation.invalidReference",
+		"CYCLE_DETECTED":                "err.validation.cycleDetected",
 	}
 	for code, wantKey := range cases {
 		res := invalidConfigurationChange(code)
 		if res.Error == nil || res.Error.MessageKey != wantKey {
 			t.Fatalf("code %s: got messageKey %v, want %s", code, res.Error, wantKey)
 		}
+	}
+
+	// Each issue keeps its own row and precise path instead of one generic key.
+	result := resources.ValidationResult{Issues: []resources.ValidationIssue{
+		{Code: "INVALID_DNS_BOOTSTRAP", Path: "localDns.resolvers[1].bootstrapId"},
+		{Code: "INVALID_DNS_ADDRESS", Path: "localDns.resolvers[2].address"},
+	}}
+	problem := validationProblem[resources.Configuration](result)
+	if problem.Error == nil || len(problem.Error.FieldIssues) != 2 {
+		t.Fatalf("expected two field issues, got %+v", problem.Error)
+	}
+	first, second := problem.Error.FieldIssues[0], problem.Error.FieldIssues[1]
+	if first.Path != "localDns.resolvers[1].bootstrapId" || first.MessageKey != "err.validation.invalidDnsBootstrap" {
+		t.Fatalf("unexpected first issue: %+v", first)
+	}
+	if second.Path != "localDns.resolvers[2].address" || second.MessageKey != "err.validation.invalidDnsAddress" {
+		t.Fatalf("unexpected second issue: %+v", second)
+	}
+	if problem.Error.Code != "INVALID_DNS_BOOTSTRAP" || problem.Error.MessageKey != first.MessageKey {
+		t.Fatalf("problem header should mirror the first issue: %+v", problem.Error)
 	}
 
 	// finishConfigurationRefresh uses err.sourcerefresh.sourceRequestCancelled when cancelled.
@@ -325,7 +368,7 @@ func TestConfigurationMessageKeysAndCancelledRefresh(t *testing.T) {
 	cancel()
 	work := &configurationRefresh{ctx: cancelledCtx, cancel: cancel, epoch: host.generation}
 	configs.refreshingConfigs = map[string]*configurationRefresh{"cfg-1": work}
-	cancelledRes := configs.finishConfigurationRefresh(ctx, &resources.Configuration{ID: "cfg-1"}, resources.Configuration{ID: "cfg-1"}, work)
+	cancelledRes := configs.finishConfigurationRefresh(ctx, &resources.Configuration{ID: "cfg-1"}, assembledMihomoImport{Configuration: resources.Configuration{ID: "cfg-1"}}, work)
 	if cancelledRes.OK || cancelledRes.Error.Code != "SOURCE_REQUEST_CANCELLED" || cancelledRes.Error.MessageKey != "err.sourcerefresh.sourceRequestCancelled" {
 		t.Fatalf("unexpected cancelled result: %+v", cancelledRes)
 	}
@@ -400,5 +443,36 @@ func TestLocalYamlEmptyProviderImportAndRestore(t *testing.T) {
 	}))
 	if unSuppressed.Snapshot.Sources[0].Suppressed || !unSuppressed.Snapshot.Sources[0].Managed {
 		t.Fatalf("suppressed HTTP provider restore failed on local YAML: %+v", unSuppressed.Snapshot.Sources[0])
+	}
+}
+
+func TestConfigurationReadFailureIsNotNotFound(t *testing.T) {
+	ctx := t.Context()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	configs := NewConfigService(NewWorkspaceService(workspace))
+	missing := uuid.NewString()
+
+	// A genuinely absent configuration is reported as NOT_FOUND.
+	notFound := configs.getConfiguration(ctx, GroupRequest{ID: missing})
+	if notFound.OK || notFound.Error.Code != "NOT_FOUND" {
+		t.Fatalf("expected NOT_FOUND for missing configuration, got %+v", notFound)
+	}
+
+	// A storage or decryption failure must be reported as a read failure, never
+	// disguised as NOT_FOUND.
+	failedCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	readFailed := configs.getConfiguration(failedCtx, GroupRequest{ID: missing})
+	if readFailed.OK || readFailed.Error.Code != "RESOURCE_READ_FAILED" {
+		t.Fatalf("expected RESOURCE_READ_FAILED for cancelled read, got %+v", readFailed)
+	}
+
+	tree := configs.GetConfigurationTree(failedCtx, ConfigurationTreeRequest{ConfigID: missing})
+	if tree.OK || tree.Error.Code != "RESOURCE_READ_FAILED" {
+		t.Fatalf("expected RESOURCE_READ_FAILED from tree read, got %+v", tree)
 	}
 }

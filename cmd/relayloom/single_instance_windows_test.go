@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +43,59 @@ func TestDesktopInstanceSignalsBeforeWindowExists(t *testing.T) {
 	if err != nil || status != uint32(windows.WAIT_TIMEOUT) {
 		t.Fatalf("activation did not reset: %v, %v", status, err)
 	}
+}
+
+// TestWatchActivationReportsWaitFailure drives the WaitForMultipleObjects error
+// branch through the injected wait function and asserts it is reported instead
+// of ending the watcher silently.
+func TestWatchActivationReportsWaitFailure(t *testing.T) {
+	reported := make(chan error, 1)
+	stop, err := watchActivation(0, closedSignal(), func() {
+		t.Fatal("restore ran after the wait failed")
+	}, func([]windows.Handle) (uint32, error) {
+		return 0, errors.New("wait failed")
+	}, func(err error) { reported <- err })
+	if err != nil {
+		t.Fatalf("start activation watcher: %v", err)
+	}
+	defer stop()
+	select {
+	case failure := <-reported:
+		if !strings.Contains(failure.Error(), "wait for desktop activation") || !strings.Contains(failure.Error(), "wait failed") {
+			t.Fatalf("unexpected report: %v", failure)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("activation wait failure was not reported")
+	}
+}
+
+// TestWatchActivationReportsUnexpectedStatus covers a successful wait that
+// returns an index the watcher does not recognise.
+func TestWatchActivationReportsUnexpectedStatus(t *testing.T) {
+	reported := make(chan error, 1)
+	stop, err := watchActivation(0, closedSignal(), func() {
+		t.Fatal("restore ran on an unexpected wait status")
+	}, func([]windows.Handle) (uint32, error) {
+		return windows.WAIT_OBJECT_0 + 2, nil
+	}, func(err error) { reported <- err })
+	if err != nil {
+		t.Fatalf("start activation watcher: %v", err)
+	}
+	defer stop()
+	select {
+	case failure := <-reported:
+		if !strings.Contains(failure.Error(), "unexpected status") {
+			t.Fatalf("unexpected report: %v", failure)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("unexpected activation wait status was not reported")
+	}
+}
+
+func closedSignal() <-chan struct{} {
+	signal := make(chan struct{})
+	close(signal)
+	return signal
 }
 
 type windowCalls []string

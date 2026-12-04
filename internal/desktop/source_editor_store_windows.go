@@ -107,7 +107,7 @@ func editableSourceProblem[T any](code string) Result[T] {
 	case "REMOTE_SOURCE":
 		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput", nil)
 	case "NOT_URI_LIST":
-		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput2", nil)
+		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.uriListRequired", nil)
 	case "NOT_FOUND":
 		return problemKey[T]("NOT_FOUND", "err.sourceeditorstore.notFound", nil)
 	case "SOURCE_SAVE_FAILED":
@@ -115,7 +115,7 @@ func editableSourceProblem[T any](code string) Result[T] {
 	case "SOURCE_READ_FAILED":
 		return problemKey[T]("SOURCE_READ_FAILED", "err.sourceeditorstore.sourceReadFailed", nil)
 	default:
-		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.invalidInput3", nil)
+		return problemKey[T]("INVALID_INPUT", "err.sourceeditorstore.sourceIDInvalid", nil)
 	}
 }
 
@@ -179,9 +179,7 @@ func (s *SourceService) commitManualInput(ctx context.Context, collection editab
 
 // Call after a snapshot is committed while the workspace lock is held.
 func (s *SourceService) notifyEditedSource(ctx context.Context, sourceID string, seq int64, prior, next source.IdentityState) string {
-	if s.workspace.autoDetection != nil {
-		s.workspace.autoDetection(ctx, sourceID, sourceIdentityDelta{prior: prior, next: next})
-	}
+	s.workspace.background.EnqueueDetection(ctx, sourceID, sourceIdentityDelta{prior: prior, next: next})
 	revision := strconv.FormatInt(seq, 10)
 	emitSourceDefinition(sourceID, revision)
 	return revision

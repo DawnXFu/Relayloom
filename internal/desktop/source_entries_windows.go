@@ -2,9 +2,7 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -91,8 +89,10 @@ func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Re
 
 func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryRequest) Result[EntryRemovalPreview] {
 	if !validUUID(request.EntryID) {
-		return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.invalidInput2", nil)
+		return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.entryIDInvalid", nil)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	return s.previewEntryRemoval(ctx, request.EntryID, "", false)
@@ -101,23 +101,23 @@ func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryReq
 func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expectedRevision string, manual bool) Result[EntryRemovalPreview] {
 	entry, err := s.workspace.workspace.SourceEntry(ctx, entryID)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.sourceentries.notFound2", nil)
+		return problemKey[EntryRemovalPreview]("NOT_FOUND", "err.sourceentries.entryMissing", nil)
 	}
 	if !manual {
 		if input, err := s.savedEntry(ctx, entryID); err == nil && input.Manual {
-			return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.invalidInput3", nil)
+			return problemKey[EntryRemovalPreview]("INVALID_INPUT", "err.sourceentries.manualNodeEditRequired", nil)
 		}
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.sourceentries.workspaceUnavailable2", nil)
+		return problemKey[EntryRemovalPreview]("WORKSPACE_UNAVAILABLE", "err.sourceentries.workspaceUnavailable", nil)
 	}
 	if manual && expectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[EntryRemovalPreview](strconv.FormatInt(settings.Revision, 10))
 	}
 	graph, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, nil)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.internalError2", nil)
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.removalImpactFailed", nil)
 	}
 	roots := []string{entry.ID}
 	for _, node := range result.State.Nodes {
@@ -132,7 +132,7 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 	}
 	configIDs, err := s.workspace.workspace.ReferencingConfigurations(ctx, roots...)
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.sourceentries.sourceReadFailed2", nil)
+		return problemKey[EntryRemovalPreview]("SOURCE_READ_FAILED", "err.sourceentries.entryReferenceReadFailed", nil)
 	}
 	dependents := make([]resources.Ref, 0, len(configIDs))
 	for _, id := range configIDs {
@@ -140,7 +140,7 @@ func (s *SourceService) previewEntryRemoval(ctx context.Context, entryID, expect
 	}
 	token, err := uuid.NewRandom()
 	if err != nil {
-		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.internalError3", nil)
+		return problemKey[EntryRemovalPreview]("INTERNAL_ERROR", "err.sourceentries.removalConfirmationFailed", nil)
 	}
 	if s.removal != nil {
 		clear(s.removal.value.Graph)
@@ -159,6 +159,8 @@ func (s *SourceService) RemoveEntry(ctx context.Context, confirmation EntryRemov
 }
 
 func (s *SourceService) confirmEntryRemoval(ctx context.Context, token string, manual bool) Result[ImportedSourceChange] {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	if s.removal == nil || s.removal.token != token || s.removal.manual != manual {
@@ -172,11 +174,11 @@ func (s *SourceService) confirmEntryRemoval(ctx context.Context, token string, m
 	value := pending.value
 	defer clear(value.Graph)
 	seq, err := s.workspace.workspace.RemoveSourceEntry(ctx, value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sourceentries.staleConfirmation2", nil)
+	if notFoundError(err) {
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sourceentries.staleWorkspacePreview", nil)
 	}
 	if err != nil {
-		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.sourceentries.sourceSaveFailed2", nil)
+		return problemKey[ImportedSourceChange]("SOURCE_SAVE_FAILED", "err.sourceentries.entryRemoveFailed", nil)
 	}
 	revision := strconv.FormatInt(seq, 10)
 	emitSourceDefinition(value.SourceID, revision)

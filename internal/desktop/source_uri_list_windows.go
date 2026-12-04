@@ -45,32 +45,44 @@ func validManualName(name string) bool {
 	return name != "" && len(name) <= 160 && !strings.ContainsFunc(name, unicode.IsControl) && !strings.Contains(name, "://")
 }
 
-func manualParseMessage(code string) string {
-	key := "err.manual.invalidInput"
+// manualParseKey names the dictionary key a manual parsing code renders with.
+// Every code resolves, so a failure can be re-rendered after a language switch.
+func manualParseKey(code string) string {
 	switch code {
 	case "", "INVALID_INPUT":
+		return "err.manual.invalidInput"
 	case "UNSUPPORTED_ANYTLS_OPTIONS":
-		key = "err.manual.unsupportedAnytls"
+		return "err.manual.unsupportedAnytls"
 	case "INVALID_ANYTLS_OPTIONS":
-		key = "err.manual.invalidAnytls"
+		return "err.manual.invalidAnytls"
 	case "INVALID_TLS_OPTIONS":
-		key = "err.manual.invalidTls"
+		return "err.manual.invalidTls"
 	case "INVALID_ENDPOINT":
-		key = "err.manual.invalidEndpoint"
+		return "err.manual.invalidEndpoint"
 	case "INVALID_URI":
-		key = "err.manual.invalidUri"
+		return "err.manual.invalidUri"
 	case "UNSUPPORTED_PROTOCOL":
-		key = "err.manual.unsupportedProtocol"
+		return "err.manual.unsupportedProtocol"
 	case "DUPLICATE_DEFINITION":
-		key = "err.manual.duplicate"
+		return "err.manual.duplicate"
 	case "EMPTY_INPUT":
-		key = "err.manual.empty"
-	default:
-		if reason, _, _ := diagnosticMessage(code); reason != "" {
-			return reason
-		}
+		return "err.manual.empty"
 	}
-	return locales.T(key, nil)
+	// Parsing codes come from the source adapter's diagnostics, so an
+	// unrecognised one shares the generic diagnostic reason.
+	if _, ok := locales.Lookup(locales.Active(), "diag."+code+".reason"); ok {
+		return "diag." + code + ".reason"
+	}
+	return "diag.UNKNOWN.reason"
+}
+
+// manualParseProblem builds a parsing failure that stays re-renderable.
+func manualParseProblem[T any](code string) Result[T] {
+	return problemKey[T](code, manualParseKey(code), nil)
+}
+
+func manualParseMessage(code string) string {
+	return locales.T(manualParseKey(code), nil)
 }
 
 type manualCandidate struct {

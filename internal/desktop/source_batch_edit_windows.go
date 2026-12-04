@@ -2,13 +2,10 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"strconv"
 
 	"relayloom/internal/adapters/sourceinput"
 	"relayloom/internal/domain/source"
-	"relayloom/internal/infrastructure/sqlite"
 )
 
 // BatchManualDraft accepts plain multi-line URIs or a Base64-wrapped URI list.
@@ -81,7 +78,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable2", nil)
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceKeyReadFailed", nil)
 	}
 	defer clear(key)
 	next, accepted, mergeIssues := buildManualInput(collection.input, collection.graph, candidates, position, key)
@@ -107,7 +104,7 @@ func (s *SourceService) BatchImportManualDefinitions(ctx context.Context, draft 
 
 func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft ManualReplaceDraft) Result[ManualImportResult] {
 	if len(draft.Text) > sourceinput.MaxInputBytes {
-		return problemKey[ManualImportResult]("INPUT_LIMIT", "err.sourcebatchedit.inputLimit2", nil)
+		return problemKey[ManualImportResult]("INPUT_LIMIT", "err.sourcebatchedit.inputLimit", nil)
 	}
 	candidates, issues := parseManualBatch(draft.Text)
 	if len(candidates) == 0 {
@@ -126,7 +123,7 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable3", nil)
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable", nil)
 	}
 	if draft.ExpectedRevision != "" && draft.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(settings.Revision, 10))
@@ -137,7 +134,7 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 	}
 	key, err := w.SourceRequestKey(ctx)
 	if err != nil {
-		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable4", nil)
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceKeyReadFailed", nil)
 	}
 	defer clear(key)
 	next, accepted, mergeIssues := buildManualInput(storedSourceInput{Manual: collection.input.Manual}, source.Reconciliation{}, candidates, "append", key)
@@ -168,12 +165,12 @@ func (s *SourceService) ReplaceManualDefinitions(ctx context.Context, draft Manu
 
 func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft ManualReorderDraft) Result[ManualImportResult] {
 	if len(draft.DefinitionIDs) == 0 {
-		return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.invalidInput2", nil)
+		return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.connectionsRequired", nil)
 	}
 	seen := make(map[string]bool)
 	for _, id := range draft.DefinitionIDs {
 		if !validUUID(id) || seen[id] {
-			return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.invalidInput3", nil)
+			return problemKey[ManualImportResult]("INVALID_INPUT", "err.sourcebatchedit.connectionIDInvalid", nil)
 		}
 		seen[id] = true
 	}
@@ -182,7 +179,7 @@ func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft Manu
 	w := s.workspace.workspace
 	settings, err := w.Settings(ctx)
 	if err != nil {
-		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable5", nil)
+		return problemKey[ManualImportResult]("WORKSPACE_UNAVAILABLE", "err.sourcebatchedit.workspaceUnavailable", nil)
 	}
 	if draft.ExpectedRevision != "" && draft.ExpectedRevision != strconv.FormatInt(settings.Revision, 10) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(settings.Revision, 10))
@@ -224,7 +221,7 @@ func (s *SourceService) ReorderManualDefinitions(ctx context.Context, draft Manu
 
 func (s *SourceService) saveEditableList(ctx context.Context, collection editableSource, next storedSourceInput, expected int64, issues []ManualImportIssue, failureKey string) Result[ManualImportResult] {
 	seq, reconciled, err := s.commitManualInput(ctx, collection, next, expected)
-	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, sqlite.ErrRevisionConflict) {
+	if staleError(err) {
 		return sourceRevisionConflict[ManualImportResult](strconv.FormatInt(expected, 10))
 	}
 	if err != nil {

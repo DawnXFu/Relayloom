@@ -19,7 +19,7 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	}
 	defer w.Close()
 	host := NewWorkspaceService(w)
-	sources, configs := NewSourceService(host), NewConfigService(host)
+	sources, configs, policies := NewSourceService(host), NewConfigService(host), NewPolicyService(host)
 	first := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Regular source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8100#first"}))
 	imported := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: first.Token}))
@@ -28,18 +28,19 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	second := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Second source", Kind: "text",
 		Text: "ss://aes-128-gcm:fixture@127.0.0.1:8101#second"}))
 	secondImport := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: second.Token}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Surviving Routing", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:  "Surviving config",
 		Scope: []resources.Ref{{Kind: "source", ID: imported.SourceID}},
 		Groups: []resources.Group{
 			{ID: "leaf", Name: "Leaf", Mode: "select", Members: []resources.Ref{{Kind: "source", ID: imported.SourceID}}},
 		},
-		Routing: resources.EmbeddedRouting{
-			Rules: []resources.RoutingRule{
-				{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "group", ID: "leaf"}, Final: true},
-			},
-		},
-		Targets: []resources.Target{{Format: "uri_base64"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "group", ID: "leaf"}},
+		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
 	configs.generatePending(ctx)
 	target := cfg.Targets[0].ID

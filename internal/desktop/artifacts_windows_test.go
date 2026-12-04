@@ -3,18 +3,16 @@ package desktop
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"io"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/infrastructure/platform"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -26,13 +24,18 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, sources := NewConfigService(host), NewSourceService(host)
+	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPolicyService(host)
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Test", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Reject Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Test", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
-		Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
+		Targets:          []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)
 	plans := make(map[string]sqlite.GenerationPlan)
@@ -51,8 +54,9 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 	}
 	// Unrelated configuration edit should not invalidate existing target artifacts.
 	_ = requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:    "Unrelated",
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true}}},
+		Name:             "Unrelated",
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
 	}}))
 	configs.generatePending(ctx)
 	for _, target := range cfg.Targets {
@@ -79,13 +83,18 @@ func TestGenerationCASDiscardsResolvedOlderSnapshot(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, sources := NewConfigService(host), NewSourceService(host)
+	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPolicyService(host)
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Fixture", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Fixture Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	config := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Fixture", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, Final: true}}},
-		Targets: []resources.Target{{Format: "uri_base64"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
+		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
 	jobs, retry := configs.generationJobs(ctx, nil)
 	if retry || len(jobs) != 1 {
@@ -114,19 +123,24 @@ func TestGenerationWorkerWakesAndPublishesLatestEdits(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	configs, sources := NewConfigService(host), NewSourceService(host)
+	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPolicyService(host)
 	var worker sync.WaitGroup
 	worker.Go(func() { configs.generationLoop(ctx) })
 	defer func() { cancel(); worker.Wait() }()
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Worker", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Worker Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Worker", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "兜底", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
-		Targets: []resources.Target{{Format: "mihomo"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
+		Targets:          []resources.Target{{Format: "mihomo"}},
 	}}))
 	for _, selection := range []string{"DIRECT", "REJECT", "DIRECT"} {
-		cfg.Routing.Rules[0].Outbound.ID = selection
+		cfg.CategoryBindings["final"] = resources.Ref{Kind: "builtin", ID: selection}
 		cfg = requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
 	}
 	ticks := time.NewTicker(20 * time.Millisecond)
@@ -185,7 +199,8 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := base64.RawURLEncoding.EncodeToString(entry.Token)
+	token := slices.Clone(entry.Token)
+	defer clear(token)
 	clear(entry.Token)
 	config.Scope = nil
 	updated := configs.Update(ctx, ConfigDraft{Definition: config, ExpectedRevision: config.Revision})
@@ -211,7 +226,7 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 	}
 	defer clear(state.Artifact)
 	path = filepath.Join(t.TempDir(), "export.txt")
-	if err := writeArtifact(path, state.Artifact); err != nil {
+	if err := platform.WriteFileRestricted(path, state.Artifact); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.ReadFile(path)
@@ -219,26 +234,8 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(file)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := listener.Addr().String()
-	server := configs.subscriptionHTTP(address)
-	defer server.Close()
-	go func() { _ = server.Serve(listener) }()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/s/"+token, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer response.Body.Close()
-	served, err := io.ReadAll(response.Body)
-	defer clear(served)
-	if err != nil || response.StatusCode != http.StatusOK || !bytes.Equal(served, file) {
+	served, media := configs.subscriptionContent(ctx, token)
+	if media == "" || !bytes.Equal(served, file) {
 		t.Fatal("persisted subscription and file export differ after restart")
 	}
 	config = *updated.Data

@@ -11,6 +11,7 @@ import (
 	"relayloom/internal/adapters/sourceinput"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
+	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
 
@@ -75,18 +76,12 @@ func (s *ConfigService) ImportConfiguration(ctx context.Context, request Configu
 	fetch := func(ctx context.Context, profile sourceinput.RequestProfile) ([]byte, string) {
 		return fetcher.FetchRaw(ctx, key, profile)
 	}
-	var raw []byte
-	if url != "" {
-		var code string
-		raw, code = fetch(ctx, sourceinput.RequestProfile{URL: url})
-		if code != "" {
-			return configurationImportFailure[ConfigurationImportResult](&sourceinput.MihomoIssue{Code: code, Path: "url"})
-		}
-	} else {
-		raw, err = s.importFiles.Consume(request.FileHandle, configurationImportPurpose)
-		if err != nil {
-			return problemKey[ConfigurationImportResult]("FILE_INPUT_INVALID", "err.sources.fileInputInvalid", nil)
-		}
+	raw, issue, problem := s.readConfigurationImport(ctx, url, request.FileHandle, fetch)
+	if problem != nil {
+		return Result[ConfigurationImportResult]{Error: problem}
+	}
+	if issue != nil {
+		return configurationImportFailure[ConfigurationImportResult](issue)
 	}
 	defer clear(raw)
 	draft, issue := sourceinput.ImportMihomo(ctx, raw, fetch)
@@ -94,27 +89,93 @@ func (s *ConfigService) ImportConfiguration(ctx context.Context, request Configu
 		return configurationImportFailure[ConfigurationImportResult](issue)
 	}
 	origin := &resources.InputOrigin{ID: resources.OriginID(uuid.NewString()), URL: url, Raw: raw}
-	config, _, err := assembleMihomo(draft, name, origin, key, nil)
+	assembled, _, err := assembleMihomo(draft, name, origin, key, nil, nil)
 	if err != nil {
 		return problemKey[ConfigurationImportResult]("INTERNAL_ERROR", "err.configurations.internalError", nil)
 	}
+	if issue := validateImportedConfiguration(assembled); issue != nil {
+		return configurationImportFailure[ConfigurationImportResult](issue)
+	}
+	return s.commitConfigurationImport(ctx, epoch, assembled, draft)
+}
+
+// readConfigurationImport loads the profile text from the URL or the picked
+// file handle. A remote profile reports its fetch code as a diagnostic issue,
+// while a spent picker handle is a request-level failure.
+func (s *ConfigService) readConfigurationImport(ctx context.Context, url, handle string, fetch func(context.Context, sourceinput.RequestProfile) ([]byte, string)) ([]byte, *sourceinput.MihomoIssue, *Problem) {
+	if url != "" {
+		raw, code := fetch(ctx, sourceinput.RequestProfile{URL: url})
+		if code != "" {
+			return nil, &sourceinput.MihomoIssue{Code: code, Path: "url"}, nil
+		}
+		return raw, nil, nil
+	}
+	raw, err := s.importFiles.Consume(handle, configurationImportPurpose)
+	if err != nil {
+		return nil, nil, problemKey[ConfigurationImportResult]("FILE_INPUT_INVALID", "err.sources.fileInputInvalid", nil).Error
+	}
+	return raw, nil, nil
+}
+
+// validateImportedConfiguration checks the assembled objects before anything is
+// stored, reporting the first object that cannot be saved.
+func validateImportedConfiguration(assembled assembledMihomoImport) *sourceinput.MihomoIssue {
+	config := assembled.Configuration
 	catalog := config.Snapshot.Catalog()
-	if code := resources.ValidateConfiguration(catalog, config, nil); code != "" {
-		if code != "INVALID_BINDING" || len(resources.ExpandScope(catalog, config).Empty) == 0 {
-			return configurationImportFailure[ConfigurationImportResult](&sourceinput.MihomoIssue{Code: code, Path: "configuration"})
+	if result := resources.ValidateConfiguration(catalog, config, resources.ConfigurationOptions{}); !result.OK() {
+		if result.Code() != "INVALID_BINDING" || len(resources.ExpandScope(catalog, config).Empty) == 0 {
+			return mihomoIssueFromResult(result, "configuration")
 		}
 	}
+	ruleSets := make(map[string]resources.RuleSet, len(assembled.RuleSets))
+	for _, set := range assembled.RuleSets {
+		if result := resources.ValidateRuleSet(set); !result.OK() && result.Code() != "INVALID_BINDING" {
+			return mihomoIssueFromResult(result, "rule-providers")
+		}
+		ruleSets[set.ID] = set
+	}
+	if assembled.RoutingPolicy != nil {
+		if result := resources.ValidateRoutingPolicy(*assembled.RoutingPolicy, ruleSets, resources.RoutingPolicyOptions{}); !result.OK() {
+			return mihomoIssueFromResult(result, "rules")
+		}
+	}
+	if assembled.DnsPolicy != nil {
+		if result := resources.ValidateDnsPolicy(*assembled.DnsPolicy, ruleSets, resources.DnsPolicyOptions{}); !result.OK() {
+			return mihomoIssueFromResult(result, "dns")
+		}
+	}
+	return nil
+}
+
+// commitConfigurationImport stores the validated import and announces every
+// object it created.
+func (s *ConfigService) commitConfigurationImport(ctx context.Context, epoch uint64, assembled assembledMihomoImport, draft sourceinput.MihomoDraft) Result[ConfigurationImportResult] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	if epoch != s.workspace.generation {
 		return configurationConflict[ConfigurationImportResult]("WORKSPACE_CHANGED", "")
 	}
-	saved := s.persist(ctx, config, nil)
-	if !saved.OK {
-		return Result[ConfigurationImportResult]{Error: saved.Error}
+	committed, err := s.workspace.workspace.CommitConfigurationImport(ctx, sqlite.ConfigurationImportCommit{
+		Configuration: assembled.Configuration,
+		RoutingPolicy: assembled.RoutingPolicy,
+		DnsPolicy:     assembled.DnsPolicy,
+		RuleSets:      assembled.RuleSets,
+	})
+	if err != nil {
+		return problemKey[ConfigurationImportResult]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
 	}
-	result := ConfigurationImportResult{Configuration: *saved.Data, SourceCount: len(config.Snapshot.Sources), Issues: []FieldIssue{}}
-	for _, item := range config.Snapshot.Sources {
+	for _, set := range committed.RuleSets {
+		emitResourceDefinition("rule_set", set.ID, set.Revision)
+	}
+	if committed.RoutingPolicy != nil {
+		emitResourceDefinition("routing_policy", committed.RoutingPolicy.ID, committed.RoutingPolicy.Revision)
+	}
+	if committed.DnsPolicy != nil {
+		emitResourceDefinition("dns_policy", committed.DnsPolicy.ID, committed.DnsPolicy.Revision)
+	}
+	emitResourceDefinition("configuration", committed.Configuration.ID, committed.Configuration.Revision)
+	result := ConfigurationImportResult{Configuration: committed.Configuration, SourceCount: len(committed.Configuration.Snapshot.Sources), Issues: []FieldIssue{}}
+	for _, item := range committed.Configuration.Snapshot.Sources {
 		result.NodeCount += len(item.Nodes)
 	}
 	for _, item := range draft.Issues {
@@ -128,6 +189,21 @@ func configurationImportFailure[T any](issue *sourceinput.MihomoIssue) Result[T]
 	result := problemKey[T](issue.Code, field.MessageKey, field.Params)
 	result.Error.FieldIssues = []FieldIssue{field}
 	return result
+}
+
+// mihomoIssueFromResult keeps the domain code and precise path of the first
+// validation issue, falling back to the import section name when the domain
+// issue carries no path of its own.
+func mihomoIssueFromResult(result resources.ValidationResult, fallbackPath string) *sourceinput.MihomoIssue {
+	issue, ok := result.First()
+	if !ok {
+		return &sourceinput.MihomoIssue{Code: "INVALID_INPUT", Path: fallbackPath}
+	}
+	path := issue.Path
+	if path == "" {
+		path = fallbackPath
+	}
+	return &sourceinput.MihomoIssue{Code: issue.Code, Path: path}
 }
 
 func importFieldIssue(issue *sourceinput.MihomoIssue) FieldIssue {
@@ -177,11 +253,11 @@ func (s *ConfigService) ImportNodeLinks(ctx context.Context, request Configurati
 	next.Snapshot = &private
 	next.Snapshot.Sources = append(slices.Clone(private.Sources), item)
 	next.Scope = append(slices.Clone(current.Scope), resources.Ref{Kind: "source", ID: string(item.ID)})
-	if code := resources.ValidateConfiguration(private.Catalog(), next, current); code != "" {
-		result := invalidConfigurationChange(code)
-		return Result[ConfigurationResourceResult]{Error: result.Error}
+	if result := resources.ValidateConfiguration(private.Catalog(), next, resources.ConfigurationOptions{Previous: current}); !result.OK() {
+		invalid := validationProblem[ConfigurationResourceResult](result)
+		return Result[ConfigurationResourceResult]{Error: invalid.Error}
 	}
-	saved := s.finishConfigurationRefresh(ctx, current, next, work)
+	saved := s.finishConfigurationRefresh(ctx, current, assembledMihomoImport{Configuration: next}, work)
 	if !saved.OK {
 		return Result[ConfigurationResourceResult]{Error: saved.Error}
 	}
@@ -189,7 +265,7 @@ func (s *ConfigService) ImportNodeLinks(ctx context.Context, request Configurati
 }
 
 func (s *ConfigService) ImportRuleSet(ctx context.Context, request ConfigurationResourceImport) Result[ConfigurationResourceResult] {
-	if request.ExpectedRevision == "" || request.URL != "" || len(request.Text) > maxImportSize {
+	if request.URL != "" || len(request.Text) > maxImportSize {
 		return problemKey[ConfigurationResourceResult]("INVALID_INPUT", "err.configurations.invalidInput", nil)
 	}
 	atoms, err := resources.ParseRuleFile(request.Text)
@@ -197,19 +273,25 @@ func (s *ConfigService) ImportRuleSet(ctx context.Context, request Configuration
 		return configurationImportFailure[ConfigurationResourceResult](&sourceinput.MihomoIssue{Code: "INVALID_RULE_FILE", Path: "text"})
 	}
 	item := resources.RuleSet{ID: uuid.NewString(), Name: strings.TrimSpace(request.Name), SourceKind: "file", Atoms: atoms}
+	if result := resources.ValidateRuleSet(item); !result.OK() {
+		return validationProblem[ConfigurationResourceResult](result)
+	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	current, failed := s.editableConfiguration(ctx, request.ConfigID, request.ExpectedRevision)
-	if failed != nil {
-		return Result[ConfigurationResourceResult]{Error: failed}
+	if request.ConfigID != "" {
+		if request.ExpectedRevision == "" {
+			return problemKey[ConfigurationResourceResult]("INVALID_INPUT", "err.configurations.invalidInput", nil)
+		}
+		if _, failed := s.editableConfiguration(ctx, request.ConfigID, request.ExpectedRevision, false); failed != nil {
+			return Result[ConfigurationResourceResult]{Error: failed}
+		}
 	}
-	next := *current
-	next.RuleSets = append(slices.Clone(next.RuleSets), item)
-	saved := s.saveOwnedConfiguration(ctx, next, current)
-	if !saved.OK {
-		return Result[ConfigurationResourceResult]{Error: saved.Error}
+	saved, err := s.workspace.workspace.SaveRuleSet(ctx, item, nil)
+	if err != nil {
+		return problemKey[ConfigurationResourceResult]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
 	}
-	return success(ConfigurationResourceResult{ID: item.ID, Revision: saved.Data.Revision})
+	emitResourceDefinition("rule_set", saved.ID, saved.Revision)
+	return success(ConfigurationResourceResult{ID: saved.ID, Revision: saved.Revision})
 }
 
 func ownedSource(draft sourceinput.MihomoSource, key []byte, managedNodes bool) (resources.OwnedSource, error) {

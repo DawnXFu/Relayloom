@@ -34,7 +34,7 @@ func (s *ConfigService) GetArtifactStatus(ctx context.Context, request GroupRequ
 	defer clear(state.Artifact)
 	plan, err := s.workspace.workspace.ReadGenerationPlan(ctx, request.ID)
 	if err != nil {
-		return problemKey[ArtifactStatus]("ARTIFACT_READ_FAILED", "err.artifacts.artifactReadFailed2", nil)
+		return problemKey[ArtifactStatus]("ARTIFACT_READ_FAILED", "err.artifacts.targetScheduleReadFailed", nil)
 	}
 	status := ArtifactStatus{State: "missing", Digest: state.Digest, LastSuccess: state.LastSuccess, Diagnostics: state.Diagnostics}
 	status.DesiredEpoch, status.AppliedEpoch = strconv.FormatInt(plan.DesiredEpoch, 10), strconv.FormatInt(plan.AppliedEpoch, 10)
@@ -66,10 +66,7 @@ func (s *ConfigService) ServiceShutdown() error {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	s.subscriptionActive = false
-	if s.subscriptionServer != nil {
-		_ = s.subscriptionServer.Close()
-		s.subscriptionServer = nil
-	}
+	s.subscriptions.Close()
 	return nil
 }
 

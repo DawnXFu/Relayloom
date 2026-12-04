@@ -21,7 +21,7 @@ func TestFullTargetsCompileFixtureAndRequireExplicitBinding(t *testing.T) {
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	sources, configs := NewSourceService(host), NewConfigService(host)
+	sources, configs, policies := NewSourceService(host), NewConfigService(host), NewPolicyService(host)
 	draft := sources.PreviewImport(ctx, ImportDraft{Name: "Local fixture", Kind: "text", Text: "ss://aes-128-gcm:fixture-credential@127.0.0.1:12345#loopback"})
 	if !draft.OK {
 		t.Fatal(draft.Error)
@@ -30,22 +30,31 @@ func TestFullTargetsCompileFixtureAndRequireExplicitBinding(t *testing.T) {
 	if !imported.OK {
 		t.Fatal(imported.Error)
 	}
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Fixture Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	unbound := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:    "Unbound fixture",
-		Scope:   []resources.Ref{{Kind: "source", ID: imported.Data.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}}},
-		Targets: []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
+		Name:             "Unbound fixture",
+		Scope:            []resources.Ref{{Kind: "source", ID: imported.Data.SourceID}},
+		RoutingPolicyRef: rp.ID,
+		Targets:          []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
 	}})
-	if unbound.OK || unbound.Error.Code != "INVALID_BINDING" {
-		t.Fatalf("expected INVALID_BINDING for unbound final, got %+v", unbound)
+	if !unbound.OK {
+		t.Fatal(unbound.Error)
+	}
+	for _, tgt := range unbound.Data.Targets {
+		_, _, issues, err := configs.compileTarget(ctx, *unbound.Data, tgt, nil)
+		if err != nil || len(issues) == 0 || issues[0].Code != "MISSING_CATEGORY_BINDING" {
+			t.Fatalf("expected MISSING_CATEGORY_BINDING for unbound final on %s, got issues=%+v err=%v", tgt.Format, issues, err)
+		}
 	}
 	config := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:  "Complete fixture",
-		Scope: []resources.Ref{{Kind: "source", ID: imported.Data.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-			{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true},
-		}},
-		Targets: []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
+		Name:             "Complete fixture",
+		Scope:            []resources.Ref{{Kind: "source", ID: imported.Data.SourceID}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
+		Targets:          []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
 	}})
 	if !config.OK {
 		t.Fatal(config.Error)
@@ -73,7 +82,7 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 	}
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
-	sources, configs := NewSourceService(host), NewConfigService(host)
+	sources, configs, policies := NewSourceService(host), NewConfigService(host), NewPolicyService(host)
 	draft := sources.PreviewImport(ctx, ImportDraft{Name: "Synthetic four protocols", Kind: "text", Text: strings.Join([]string{
 		"ss://aes-128-gcm:relayloom-fixture@127.0.0.1:12341#Alpha",
 		"vless://04e21f9e-b9c9-4b1b-a2fe-2ad8cf996305@127.0.0.1:12342?security=tls&type=ws&path=%2Ffixture&host=ws.example&sni=edge.example#Bravo",
@@ -97,20 +106,23 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 	fixedRef := resources.Ref{Kind: "group", ID: fixedID}
 	loopback := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	reject := resources.Ref{Kind: "builtin", ID: "REJECT"}
-	localSet := resources.RuleSet{
-		ID: "rs-local", Name: "Inline DNS match", SourceKind: "manual",
+	localSet := requireGenerationResult(t, policies.CreateRuleSet(ctx, RuleSetDraft{Definition: resources.RuleSet{
+		Name: "Inline DNS match", SourceKind: "manual",
 		Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "fixture.example"}},
-	}
-	dns := resources.EmbeddedDNS{
+	}}))
+	dns := resources.DNSDefinition{
 		Enabled:           true,
 		DefaultResolverID: "https",
 		Resolvers: []resources.DNSResolver{
-			{ID: "udp", Name: "UDP bootstrap", Protocol: "udp", Address: "127.0.0.1:5300", Outbound: loopback},
-			{ID: "https", Name: "HTTPS", Protocol: "https", Address: "resolver.fixture.example/dns-query", BootstrapID: "udp", Outbound: loopback},
-			{ID: "proxied", Name: "Proxied HTTPS", Protocol: "https", Address: "127.0.0.1:8543/dns-query", Outbound: fixedRef},
+			{ID: "udp", Name: "UDP bootstrap", Protocol: "udp", Address: "127.0.0.1:5300"},
+			{ID: "https", Name: "HTTPS", Protocol: "https", Address: "resolver.fixture.example/dns-query", BootstrapID: "udp"},
+			{ID: "proxied", Name: "Proxied HTTPS", Protocol: "https", Address: "127.0.0.1:8543/dns-query"},
 		},
 		Matches: []resources.DNSMatch{{RuleSetID: localSet.ID, ResolverID: "proxied"}},
 	}
+	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
+		Name: "Full DNS", Mode: resources.DNSLocal, LocalDNS: dns,
+	}}))
 	for _, tc := range []struct {
 		format, remoteFormat, groupKey, memberKey, nodeKey string
 		decode                                             func([]byte, any) error
@@ -119,12 +131,20 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 		{"singbox", "singbox_source", "outbounds", "outbounds", "outbounds", json.Unmarshal},
 	} {
 		t.Run(tc.format, func(t *testing.T) {
-			remoteSet := resources.RuleSet{
-				ID: "rs-remote", Name: "Remote " + tc.format, SourceKind: "remote",
+			remoteSet := requireGenerationResult(t, policies.CreateRuleSet(ctx, RuleSetDraft{Definition: resources.RuleSet{
+				Name: "Remote " + tc.format, SourceKind: "remote",
 				Remote: &resources.RemoteRule{
 					URL: "http://127.0.0.1:8765/rules", Format: tc.remoteFormat, MatchKind: "domain",
 				},
-			}
+			}}))
+			rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+				Name: "Full " + tc.format + " Routing", Mode: resources.RoutingReplace,
+				LocalRules: []resources.RoutingRule{
+					{ID: "r-remote", Name: "Remote", RuleSetIDs: []string{remoteSet.ID}},
+					{ID: "r-inline", Name: "Inline", RuleSetIDs: []string{localSet.ID}},
+					{ID: "r-final", Name: "Final", Final: true},
+				},
+			}}))
 			cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 				Name:  "Full " + tc.format,
 				Scope: []resources.Ref{src},
@@ -133,13 +153,18 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 					{ID: selectID, Name: "Manual", Mode: "select", Members: []resources.Ref{node, src, autoRef}},
 					{ID: fixedID, Name: "Fixed", Mode: "fixed", Selected: &selected, Members: []resources.Ref{node, selected}},
 				},
-				RuleSets: []resources.RuleSet{remoteSet, localSet},
-				Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{
-					{ID: "r-remote", Name: "Remote", RuleSetIDs: []string{remoteSet.ID}, Outbound: loopback},
-					{ID: "r-inline", Name: "Inline", RuleSetIDs: []string{localSet.ID}, Outbound: fixedRef},
-					{ID: "r-final", Name: "Final", Outbound: reject, Final: true},
-				}},
-				DNS:     dns,
+				RoutingPolicyRef: rp.ID,
+				CategoryBindings: map[string]resources.Ref{
+					"r-remote": loopback,
+					"r-inline": fixedRef,
+					"r-final":  reject,
+				},
+				DnsPolicyRef: dp.ID,
+				ResolverOutboundBindings: map[string]resources.Ref{
+					"udp":     loopback,
+					"https":   loopback,
+					"proxied": fixedRef,
+				},
 				Targets: []resources.Target{{Format: tc.format}},
 			}}))
 			target := cfg.Targets[0]
@@ -200,7 +225,7 @@ func requireGenerationResult[T any](t *testing.T, result Result[T]) *T {
 	return result.Data
 }
 
-func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupID, remoteID string, dns resources.EmbeddedDNS) {
+func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupID, remoteID string, dns resources.DNSDefinition) {
 	t.Helper()
 	groupTag, remoteTag := "group-"+groupID, "rule-"+remoteID
 	dnsConfig := artifact["dns"].(map[string]any)

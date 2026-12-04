@@ -1,6 +1,9 @@
 package desktop
 
-import "relayloom/locales"
+import (
+	"relayloom/internal/application/generation"
+	"relayloom/locales"
+)
 
 type Result[T any] struct {
 	OK    bool     `json:"ok"`
@@ -87,13 +90,6 @@ func success[T any](data T) Result[T] {
 	return Result[T]{OK: true, Data: &data}
 }
 
-// problem builds a failure whose message is already user-facing text in the
-// active locale. Prefer problemKey whenever the text comes from the shared
-// dictionary.
-func problem[T any](code, message string) Result[T] {
-	return Result[T]{Error: &Problem{Code: code, Message: message, FieldIssues: []FieldIssue{}, DiagnosticIDs: []string{}}}
-}
-
 // problemKey builds a failure from a dictionary key. The message is rendered
 // for the active locale and the key plus parameters travel with it so the
 // frontend can re-render the failure after a language switch.
@@ -114,6 +110,24 @@ func fieldIssue(path, code, key string, params map[string]string) FieldIssue {
 		params = map[string]string{}
 	}
 	return FieldIssue{Path: path, Code: code, Message: locales.T(key, params), MessageKey: key, Params: params}
+}
+
+// geoErrorKey maps semantic Geo validation codes from the application layer to
+// dictionary keys, so that layer never hardcodes frontend message keys.
+func geoErrorKey(code string) string {
+	switch code {
+	case generation.GeoCodeIntervalOutOfRange:
+		return "err.geo.interval"
+	case generation.GeoCodeURLTooLong:
+		return "err.geo.tooLong"
+	case generation.GeoCodeURLWhitespace:
+		return "err.geo.whitespace"
+	case generation.GeoCodeURLInvalid:
+		return "err.geo.invalidUrl"
+	case generation.GeoCodeTemplatePlaceholder:
+		return "err.geo.templatePlaceholder"
+	}
+	return "err.geo.invalidUrl"
 }
 
 // rekeyFieldIssue rebuilds a field issue from an existing problem so callers

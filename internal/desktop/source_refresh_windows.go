@@ -4,19 +4,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/text/unicode/norm"
 
 	"relayloom/internal/adapters/sourceinput"
+	"relayloom/internal/application/sources"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -64,69 +62,9 @@ func (s *SourceService) readGraph(ctx context.Context, sourceID string) (source.
 }
 
 func (s *SourceService) sourceGraph(ctx context.Context, sourceID, replacing string, payload []byte) ([]byte, source.Reconciliation, error) {
-	prior, err := s.readGraph(ctx, sourceID)
-	if err != nil {
-		return nil, source.Reconciliation{}, err
-	}
-	entries, err := s.workspace.workspace.SourceEntries(ctx, sourceID, false)
-	if err != nil {
-		return nil, source.Reconciliation{}, err
-	}
-	key, err := s.workspace.workspace.SourceRequestKey(ctx)
-	if err != nil {
-		return nil, source.Reconciliation{}, err
-	}
-	defer clear(key)
-	var observations []source.Observation
-	appendEntry := func(id string, encoded []byte) error {
-		var saved storedSourceInput
-		if err := json.Unmarshal(encoded, &saved); err != nil {
-			return err
-		}
-		for _, row := range saved.Input.Records {
-			if row.Connection == nil || row.State != source.Complete {
-				continue
-			}
-			fingerprint, err := source.ConnectionFingerprint(key, *row.Connection)
-			if err != nil {
-				return err
-			}
-			observations = append(observations, source.Observation{
-				EntryID: id, Index: row.Index, Name: norm.NFC.String(row.Name), Fingerprint: fingerprint,
-			})
-		}
-		return nil
-	}
-	for _, entry := range entries {
-		if entry.ID == replacing {
-			continue
-		}
-		value, err := s.workspace.workspace.ReadSourceInput(ctx, entry.ID)
-		if err != nil {
-			return nil, source.Reconciliation{}, err
-		}
-		err = appendEntry(entry.ID, value)
-		clear(value)
-		if err != nil {
-			return nil, source.Reconciliation{}, err
-		}
-	}
-	if len(payload) != 0 {
-		if err := appendEntry(replacing, payload); err != nil {
-			return nil, source.Reconciliation{}, err
-		}
-	}
-	graph, err := source.Reconcile(prior.State, observations, func() (string, error) {
-		id, err := uuid.NewRandom()
-		return id.String(), err
-	})
-	if err != nil {
-		return nil, source.Reconciliation{}, err
-	}
-	encoded, err := json.Marshal(graph)
-	return encoded, graph, err
+	useCase := sources.NewService(sourcePort{workspace: s.workspace.workspace}, allocateConfigurationID, norm.NFC.String)
+	return useCase.Graph(ctx, sourceID, replacing, payload)
 }
-
 func (s *SourceService) RefreshEntry(ctx context.Context, request EntryRequest) Result[EntryRefresh] {
 	if !validUUID(request.EntryID) {
 		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput", nil)
@@ -155,7 +93,7 @@ func (s *SourceService) logRefreshFailure(ctx context.Context, entryID, code str
 
 func (s *SourceService) RefreshSource(ctx context.Context, request SourceRequest) Result[SourceRefresh] {
 	if !validUUID(request.SourceID) {
-		return problemKey[SourceRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput2", nil)
+		return problemKey[SourceRefresh]("INVALID_INPUT", "err.sourcerefresh.sourceIDInvalid", nil)
 	}
 	s.workspace.mu.Lock()
 	list, err := s.workspace.workspace.SourceEntries(ctx, request.SourceID, true)
@@ -236,20 +174,20 @@ func (s *SourceService) refreshEntry(ctx context.Context, entryID string) Result
 		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
 	}
 	snapshot, err := s.loadRefresh(ctx, entryID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if notFoundError(err) {
 		return problemKey[EntryRefresh]("NOT_FOUND", "err.sourcerefresh.notFound", nil)
 	}
 	if err != nil {
-		return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed2", nil)
+		return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.entryReadFailed", nil)
 	}
 	if snapshot.input.Profile == nil || snapshot.entry.Kind != "url" {
-		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput3", nil)
+		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.staticInputUnsupported", nil)
 	}
 	defer clear(snapshot.key)
 	active := snapshot.input
 	fetched := s.fetcher.Fetch(ctx, snapshot.key, *active.Profile, active.Validators)
 	if ctx.Err() != nil {
-		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled2", nil)
+		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	active.Refresh = RefreshState{State: "unchanged", LastAttempt: now, LastSuccess: now}
@@ -290,7 +228,7 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	if active.Refresh.State != "failed" && !bytes.Equal(active.Input.Raw, initial.input.Input.Raw) {
 		prior, err = s.readGraph(ctx, entry.SourceID)
 		if err != nil {
-			return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed3", nil)
+			return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.associationReadFailed", nil)
 		}
 		payload, err := json.Marshal(active)
 		if err != nil {
@@ -299,7 +237,7 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 		reconciled, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, payload)
 		clear(payload)
 		if err != nil {
-			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError2", nil)
+			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.associationUpdateFailed", nil)
 		}
 		graph, state = reconciled, result.State
 		active.Refresh.Added, active.Refresh.Removed = result.Added, result.Removed
@@ -307,7 +245,7 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	}
 	payload, err := json.Marshal(active)
 	if err != nil {
-		return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError3", nil)
+		return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError", nil)
 	}
 	defer clear(payload)
 	seq, err := s.workspace.workspace.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
@@ -316,8 +254,8 @@ func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot
 	if err != nil {
 		return problemKey[EntryRefresh]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
 	}
-	if graph != nil && s.workspace.autoDetection != nil {
-		s.workspace.autoDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
+	if graph != nil {
+		s.workspace.background.EnqueueDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
 	}
 	result := EntryRefresh{EntryID: entry.ID, ChangeSeq: strconv.FormatInt(seq, 10), Result: active.Refresh}
 	subject := s.sourceDisplayName(ctx, entry.SourceID)

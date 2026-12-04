@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"relayloom/internal/application/configurations"
 	"relayloom/internal/domain/resources"
 )
 
@@ -16,10 +17,12 @@ type ConfigurationTree struct {
 	Revision         string                    `json:"revision"`
 	Sources          []ConfigurationTreeSource `json:"sources"`
 	Members          []resources.MemberEdge    `json:"members"`
-	RoutingMode      string                    `json:"routingMode"`
-	DNSMode          string                    `json:"dnsMode"`
-	LocalRouting     resources.EmbeddedRouting `json:"localRouting"`
-	LocalDNS         resources.EmbeddedDNS     `json:"localDns"`
+	RoutingPolicyRef string                    `json:"routingPolicyRef,omitempty"`
+	RoutingMode      string                    `json:"routingMode,omitempty"`
+	LocalRouting     []resources.RoutingRule   `json:"localRouting,omitempty"`
+	DnsPolicyRef     string                    `json:"dnsPolicyRef,omitempty"`
+	DNSMode          string                    `json:"dnsMode,omitempty"`
+	LocalDNS         *resources.DNSDefinition  `json:"localDns,omitempty"`
 	Remote           bool                      `json:"remote"`
 	HasOrigin        bool                      `json:"hasOrigin"`
 	ManagedGroups    []string                  `json:"managedGroups"`
@@ -50,7 +53,10 @@ func (s *ConfigService) GetConfigurationTree(ctx context.Context, request Config
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ConfigID)
-	if err != nil || config == nil {
+	if err != nil {
+		return problemKey[ConfigurationTree]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	}
+	if config == nil {
 		return problemKey[ConfigurationTree]("NOT_FOUND", "err.configurations.notFound", nil)
 	}
 	snapshot := config.Snapshot
@@ -58,29 +64,82 @@ func (s *ConfigService) GetConfigurationTree(ctx context.Context, request Config
 		return configurationConflict[ConfigurationTree]("OBJECT_OUT_OF_SCOPE", config.Revision)
 	}
 	tree := ConfigurationTree{
-		Revision: config.Revision, HasOrigin: snapshot.Origin != nil, Remote: snapshot.Origin != nil && snapshot.Origin.URL != "",
-		RoutingMode: snapshot.Policy.RoutingMode, DNSMode: snapshot.Policy.DNSMode,
-		LocalRouting: snapshot.Policy.LocalRouting, LocalDNS: snapshot.Policy.LocalDNS,
-		Sources: []ConfigurationTreeSource{}, Members: slices.Clone(snapshot.Edges),
+		Revision:         config.Revision,
+		HasOrigin:        snapshot.Origin != nil,
+		Remote:           snapshot.Origin != nil && snapshot.Origin.URL != "",
+		RoutingPolicyRef: config.RoutingPolicyRef,
+		DnsPolicyRef:     config.DnsPolicyRef,
+		Sources:          []ConfigurationTreeSource{},
+		Members:          slices.Clone(snapshot.Edges),
 	}
+	if problem := s.bindPolicies(ctx, config, &tree); problem != nil {
+		return Result[ConfigurationTree]{Error: problem}
+	}
+	tree.applySnapshot(snapshot)
+	if len(request.Path) > 0 {
+		scopeConfigurationTree(&tree, request.Path[len(request.Path)-1])
+	}
+	return success(tree)
+}
+
+// bindPolicies fills the routing and DNS view from the referenced policies. A
+// missing policy leaves the view empty; the missing-reference diagnostic covers
+// that case.
+func (s *ConfigService) bindPolicies(ctx context.Context, config *resources.Configuration, tree *ConfigurationTree) *Problem {
+	if config.RoutingPolicyRef != "" {
+		policy, err := s.workspace.workspace.RoutingPolicy(ctx, config.RoutingPolicyRef)
+		if err != nil && !notFoundError(err) {
+			return problemKey[ConfigurationTree]("POLICY_READ_FAILED", "err.policy.readFailed", nil).Error
+		}
+		if err == nil {
+			tree.RoutingMode = policy.Mode
+			tree.LocalRouting = slices.Clone(policy.LocalRules)
+		}
+	}
+	if config.DnsPolicyRef == "" {
+		return nil
+	}
+	policy, err := s.workspace.workspace.DnsPolicy(ctx, config.DnsPolicyRef)
+	if err != nil && !notFoundError(err) {
+		return problemKey[ConfigurationTree]("POLICY_READ_FAILED", "err.policy.readFailed", nil).Error
+	}
+	if err == nil {
+		tree.DNSMode = policy.Mode
+		local := policy.LocalDNS
+		tree.LocalDNS = &local
+	}
+	return nil
+}
+
+// suppress records a hidden object and the label that explains it.
+func (tree *ConfigurationTree) suppress(ref resources.Ref, label string) {
+	tree.Suppressed = append(tree.Suppressed, ref)
+	if label == "" {
+		return
+	}
+	if tree.SuppressedLabels == nil {
+		tree.SuppressedLabels = make(map[string]string)
+	}
+	tree.SuppressedLabels[ref.Kind+"/"+ref.ID] = label
+}
+
+// restore records an object the user can bring back from the origin profile.
+func (tree *ConfigurationTree) restore(ref resources.Ref) {
+	tree.Restorable = append(tree.Restorable, ref)
+}
+
+// applySnapshot projects the reconciled snapshot onto the tree.
+func (tree *ConfigurationTree) applySnapshot(snapshot *resources.ConfigurationSnapshot) {
 	if tree.Members == nil {
 		tree.Members = []resources.MemberEdge{}
 	}
-	addSuppressed := func(ref resources.Ref, label string) {
-		tree.Suppressed = append(tree.Suppressed, ref)
-		if label != "" {
-			if tree.SuppressedLabels == nil {
-				tree.SuppressedLabels = make(map[string]string)
-			}
-			tree.SuppressedLabels[ref.Kind+"/"+ref.ID] = label
-		}
-	}
 	for _, binding := range snapshot.Bindings {
+		ref := resources.Ref{Kind: binding.Kind, ID: binding.LocalID}
 		if binding.Suppressed {
-			addSuppressed(resources.Ref{Kind: binding.Kind, ID: binding.LocalID}, binding.UpstreamKey)
+			tree.suppress(ref, binding.UpstreamKey)
 		}
 		if tree.Remote && !binding.Managed && (binding.Kind == "group" || binding.Kind == "rule_set") {
-			tree.Restorable = append(tree.Restorable, resources.Ref{Kind: binding.Kind, ID: binding.LocalID})
+			tree.restore(ref)
 		}
 		if binding.Managed && binding.Kind == "group" {
 			tree.ManagedGroups = append(tree.ManagedGroups, binding.LocalID)
@@ -90,38 +149,48 @@ func (s *ConfigService) GetConfigurationTree(ctx context.Context, request Config
 		}
 	}
 	for _, item := range snapshot.Sources {
-		if item.Suppressed {
-			addSuppressed(resources.Ref{Kind: "source", ID: string(item.ID)}, item.Name)
-			if item.UpstreamKey != "" && (item.URL != "" || tree.Remote) {
-				tree.Restorable = append(tree.Restorable, resources.Ref{Kind: "source", ID: string(item.ID)})
-			}
-			continue
-		}
-		entry := ConfigurationTreeSource{ID: string(item.ID), Name: item.Name, Remote: item.URL != "",
-			Missing: item.Missing, Managed: item.Managed, Nodes: []ConfigurationTreeNode{}}
-		if !item.Managed && item.UpstreamKey != "" && (item.URL != "" || tree.Remote) {
-			tree.Restorable = append(tree.Restorable, resources.Ref{Kind: "source", ID: string(item.ID)})
-		}
-		for _, node := range item.Nodes {
-			if node.Suppressed {
-				addSuppressed(resources.Ref{Kind: "node", ID: string(node.ID)}, node.Name)
-				if item.URL != "" || (tree.Remote && item.UpstreamKey != "") {
-					tree.Restorable = append(tree.Restorable, resources.Ref{Kind: "node", ID: string(node.ID)})
-				}
-				continue
-			}
-			entry.Nodes = append(entry.Nodes, ConfigurationTreeNode{ID: string(node.ID), DefinitionID: node.DefinitionID,
-				Name: node.Name, Missing: node.Missing, Managed: node.Managed})
-			if !node.Managed && (item.URL != "" || (tree.Remote && item.UpstreamKey != "")) {
-				tree.Restorable = append(tree.Restorable, resources.Ref{Kind: "node", ID: string(node.ID)})
-			}
-		}
-		tree.Sources = append(tree.Sources, entry)
+		tree.applySource(item)
 	}
-	if len(request.Path) > 0 {
-		scopeConfigurationTree(&tree, request.Path[len(request.Path)-1])
+}
+
+// applySource appends one owned source and the nodes the user can still see or
+// bring back.
+func (tree *ConfigurationTree) applySource(item resources.OwnedSource) {
+	ref := resources.Ref{Kind: "source", ID: string(item.ID)}
+	if item.Suppressed {
+		tree.suppress(ref, item.Name)
+		if item.UpstreamKey != "" && (item.URL != "" || tree.Remote) {
+			tree.restore(ref)
+		}
+		return
 	}
-	return success(tree)
+	entry := ConfigurationTreeSource{ID: string(item.ID), Name: item.Name, Remote: item.URL != "",
+		Missing: item.Missing, Managed: item.Managed, Nodes: []ConfigurationTreeNode{}}
+	if !item.Managed && item.UpstreamKey != "" && (item.URL != "" || tree.Remote) {
+		tree.restore(ref)
+	}
+	for _, node := range item.Nodes {
+		tree.applyNode(item, node, &entry)
+	}
+	tree.Sources = append(tree.Sources, entry)
+}
+
+// applyNode appends one node of a source, keeping suppressed nodes visible only
+// through the suppression list.
+func (tree *ConfigurationTree) applyNode(item resources.OwnedSource, node resources.OwnedNode, entry *ConfigurationTreeSource) {
+	ref := resources.Ref{Kind: "node", ID: string(node.ID)}
+	if node.Suppressed {
+		tree.suppress(ref, node.Name)
+		if item.URL != "" || (tree.Remote && item.UpstreamKey != "") {
+			tree.restore(ref)
+		}
+		return
+	}
+	entry.Nodes = append(entry.Nodes, ConfigurationTreeNode{ID: string(node.ID), DefinitionID: node.DefinitionID,
+		Name: node.Name, Missing: node.Missing, Managed: node.Managed})
+	if !node.Managed && (item.URL != "" || (tree.Remote && item.UpstreamKey != "")) {
+		tree.restore(ref)
+	}
 }
 
 func scopeConfigurationTree(tree *ConfigurationTree, target resources.Ref) {
@@ -224,63 +293,44 @@ func (s *ConfigService) GetDeleteImpact(ctx context.Context, request Configurati
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	config, err := s.configuration(ctx, request.ConfigID)
-	if err != nil || config == nil {
+	if err != nil {
+		return problemKey[ConfigurationDeleteImpact]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	}
+	if config == nil {
 		return problemKey[ConfigurationDeleteImpact]("NOT_FOUND", "err.configurations.notFound", nil)
 	}
-	if config.Snapshot == nil || !liveConfigurationRef(*config, request.Resource) {
+	var rp *resources.RoutingPolicy
+	if config.RoutingPolicyRef != "" {
+		got, err := s.workspace.workspace.RoutingPolicy(ctx, config.RoutingPolicyRef)
+		switch {
+		case notFoundError(err):
+			// Tombstoned/missing policy: no dependent rules to reconcile.
+		case err != nil:
+			return problemKey[ConfigurationDeleteImpact]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		default:
+			rp = &got
+		}
+	}
+	var dp *resources.DnsPolicy
+	if config.DnsPolicyRef != "" {
+		got, err := s.workspace.workspace.DnsPolicy(ctx, config.DnsPolicyRef)
+		switch {
+		case notFoundError(err):
+			// Tombstoned/missing policy: no dependent DNS matches.
+		case err != nil:
+			return problemKey[ConfigurationDeleteImpact]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		default:
+			dp = &got
+		}
+	}
+	graph, err := configurations.WalkDeleteGraph(ctx, configurationPort{workspace: s.workspace.workspace}, *config, request.Resource, rp, dp)
+	if err != nil {
+		return problemKey[ConfigurationDeleteImpact]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+	}
+	if config.Snapshot == nil || !graph.InScope {
 		return configurationConflict[ConfigurationDeleteImpact]("OBJECT_OUT_OF_SCOPE", config.Revision)
 	}
-	result := ConfigurationDeleteImpact{Revision: config.Revision, Dependents: []resources.Ref{}, TargetIDs: []string{}}
-	lost := map[resources.Ref]bool{request.Resource: true}
-	if request.Resource.Kind == "source" {
-		for _, id := range config.Snapshot.Catalog().SourceNodes[request.Resource.ID] {
-			lost[resources.Ref{Kind: "node", ID: id}] = true
-		}
-	}
-	report := func(ref resources.Ref) {
-		if !slices.Contains(result.Dependents, ref) {
-			result.Dependents = append(result.Dependents, ref)
-		}
-	}
-	for expanded := true; expanded; {
-		expanded = false
-		for _, edge := range config.Snapshot.Edges {
-			group := resources.Ref{Kind: "group", ID: edge.GroupID}
-			if lost[edge.Target] && !lost[group] {
-				report(group)
-				lost[group], expanded = true, true
-			}
-		}
-	}
-	checkRouting := func(routing resources.EmbeddedRouting) {
-		for _, rule := range routing.Rules {
-			if lost[rule.Outbound] || (request.Resource.Kind == "rule_set" && slices.Contains(rule.RuleSetIDs, request.Resource.ID)) {
-				report(resources.Ref{Kind: "routing_rule", ID: rule.ID})
-			}
-		}
-	}
-	checkDNS := func(dns resources.EmbeddedDNS) {
-		for _, resolver := range dns.Resolvers {
-			if lost[resolver.Outbound] {
-				report(resources.Ref{Kind: "dns_resolver", ID: resolver.ID})
-			}
-		}
-		for _, match := range dns.Matches {
-			if request.Resource.Kind == "rule_set" && match.RuleSetID == request.Resource.ID {
-				report(resources.Ref{Kind: "dns_resolver", ID: match.ResolverID})
-			}
-		}
-	}
-	checkRouting(config.Routing)
-	checkRouting(config.Snapshot.Policy.LocalRouting)
-	checkDNS(config.DNS)
-	checkDNS(config.Snapshot.Policy.LocalDNS)
-	for _, target := range config.Targets {
-		if target.Format != "uri_base64" || request.Resource.Kind == "node" || request.Resource.Kind == "source" || request.Resource.Kind == "group" {
-			result.TargetIDs = append(result.TargetIDs, target.ID)
-		}
-	}
-	return success(result)
+	return success(ConfigurationDeleteImpact{Revision: config.Revision, Dependents: graph.Dependents, TargetIDs: graph.TargetIDs})
 }
 
 type ConfigurationDeleteRequest struct {
@@ -295,7 +345,7 @@ func (s *ConfigService) DeleteConfiguration(ctx context.Context, request Configu
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	current, issue := s.editableConfiguration(ctx, request.ConfigID, request.ExpectedRevision)
+	current, issue := s.editableConfiguration(ctx, request.ConfigID, request.ExpectedRevision, false)
 	if issue != nil {
 		return Result[string]{Error: issue}
 	}

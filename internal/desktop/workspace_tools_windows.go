@@ -4,19 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"relayloom/internal/infrastructure/platform"
 	"relayloom/locales"
 )
 
 const licenseReadLimit = 256 << 10
-
-// openDataDirectory is replaceable in tests so no Explorer window is launched.
-var openDataDirectory = func(dir string) error {
-	return exec.Command("explorer.exe", dir).Start()
-}
 
 // CloseToTray reports whether closing the main window should hide it. The
 // default is to keep running in the tray; an explicit "quit" behavior exits.
@@ -38,9 +33,9 @@ func (s *WorkspaceService) OpenDataDir(_ context.Context) Result[bool] {
 	}
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return problemKey[bool]("WORKSPACE_UNAVAILABLE", "err.workspacetools.workspaceUnavailable2", nil)
+		return problemKey[bool]("WORKSPACE_UNAVAILABLE", "err.workspacetools.workspaceUnavailable", nil)
 	}
-	if err := openDataDirectory(dir); err != nil {
+	if err := platform.OpenDirectory(dir); err != nil {
 		return problemKey[bool]("OPEN_FAILED", "err.workspacetools.openFailed", nil)
 	}
 	return success(true)

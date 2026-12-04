@@ -7,14 +7,15 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -27,14 +28,19 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := NewWorkspaceService(workspace)
-	configs, sources := NewConfigService(host), NewSourceService(host)
+	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPolicyService(host)
 	defer func() { configs.ServiceShutdown(); workspace.Close() }()
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Delivery", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
+	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Delivery Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Delivery", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		Routing: resources.EmbeddedRouting{Rules: []resources.RoutingRule{{ID: "final", Name: "Final", Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}, Final: true}}},
-		Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
+		RoutingPolicyRef: rp.ID,
+		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
+		Targets:          []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)
 	blocker, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -182,50 +188,57 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 		defer clear(entry.Token)
 		return base64.RawURLEncoding.EncodeToString(entry.Token)
 	}
-	request := func(method, host, token string, status int, body string) {
+	// Bind the real loopback endpoint so the test exercises the same listener,
+	// routing and headers production uses.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	service.subscriptionActive = true
+	service.bindSubscriptions(port, "0")
+	defer service.subscriptions.Close()
+	base := "http://" + delivery.Endpoint(port)
+	request := func(method, url string, status int) ([]byte, http.Header) {
 		t.Helper()
-		recorder := httptest.NewRecorder()
-		in := httptest.NewRequest(method, "/s/"+token, nil)
-		in.Host = host
-		service.serveSubscription(recorder, in, subscriptionAddress)
-		if recorder.Code != status || body != "" && recorder.Body.String() != body {
-			t.Fatalf("response status=%d want=%d", recorder.Code, status)
+		in, err := http.NewRequestWithContext(ctx, method, url, nil)
+		if err != nil {
+			t.Fatalf("test request invalid: %v", err)
 		}
-		if method == http.MethodHead && status == http.StatusOK && (recorder.Body.Len() != 0 || recorder.Header().Get("Content-Length") != "12") {
-			t.Fatal("HEAD response differs")
+		response, err := http.DefaultClient.Do(in)
+		if err != nil {
+			t.Fatalf("loopback delivery failed: %v", err)
 		}
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		if err != nil || response.StatusCode != status {
+			t.Fatalf("status=%d want=%d", response.StatusCode, status)
+		}
+		if response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("missing hardening headers: %v", response.Header)
+		}
+		return data, response.Header
 	}
 	setEnabled(true)
 	old := readToken()
-	request(http.MethodGet, subscriptionAddress, old, 200, "c3ludGhldGlj")
-	request(http.MethodHead, subscriptionAddress, old, 200, "")
-	request(http.MethodGet, "localhost:47891", old, 404, "")
-	request(http.MethodPost, subscriptionAddress, old, 405, "")
+	if body, _ := request(http.MethodGet, base+"/s/"+old, 200); string(body) != "c3ludGhldGlj" {
+		t.Fatal("served bytes differ from the artifact")
+	}
+	if body, headers := request(http.MethodHead, base+"/s/"+old, 200); len(body) != 0 || headers.Get("Content-Length") != "12" {
+		t.Fatal("HEAD response differs")
+	}
+	request(http.MethodGet, "http://localhost:"+strconv.Itoa(port)+"/s/"+old, 404)
+	request(http.MethodPost, base+"/s/"+old, 405)
 	unknown := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
 	if unknown == old {
 		t.Fatal("random token matched the synthetic unknown token")
 	}
-	request(http.MethodPost, subscriptionAddress, unknown, 405, "")
-	request(http.MethodPost, "localhost:47891", old, 404, "")
-
-	// A host with no workspace cannot read a token index or decrypt an artifact.
-	for _, tc := range []struct {
-		path   string
-		status int
-	}{
-		{"/s/" + old, 405}, {"/s/" + unknown, 405}, {"/other/" + old, 404},
-	} {
-		recorder := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, tc.path, nil)
-		req.Host = subscriptionAddress
-		(&ConfigService{}).serveSubscription(recorder, req, subscriptionAddress)
-		if recorder.Code != tc.status || tc.status == 405 && recorder.Header().Get("Allow") != "GET, HEAD" ||
-			recorder.Header().Get("Cache-Control") != "no-store" || recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
-			t.Fatalf("early dispatch returned %d, headers %v", recorder.Code, recorder.Header())
-		}
-	}
+	request(http.MethodGet, base+"/s/"+unknown, 404)
+	request(http.MethodPost, base+"/s/"+unknown, 405)
+	request(http.MethodGet, base+"/other/"+old, 404)
 	setEnabled(false)
-	request(http.MethodGet, subscriptionAddress, old, 404, "")
+	request(http.MethodGet, base+"/s/"+old, 404)
 	setEnabled(true)
 	if readToken() != old {
 		t.Fatal("re-enabling rotated credentials")
@@ -233,12 +246,12 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 	if !service.ResetSubscriptionCredential(ctx, GroupRequest{ID: id}).OK {
 		t.Fatal("rotate failed")
 	}
-	request(http.MethodGet, subscriptionAddress, old, 404, "")
+	request(http.MethodGet, base+"/s/"+old, 404)
 	current := readToken()
-	request(http.MethodGet, subscriptionAddress, current, 200, "c3ludGhldGlj")
+	request(http.MethodGet, base+"/s/"+current, 200)
 	impact := service.PreviewDelete(ctx, RuleImpactRequest{ID: created.Data.ID, ExpectedRevision: created.Data.Revision})
 	if !impact.OK || !service.Delete(ctx, GroupConfirmation{Token: impact.Data.Token}).OK {
 		t.Fatal("delete failed")
 	}
-	request(http.MethodGet, subscriptionAddress, current, 404, "")
+	request(http.MethodGet, base+"/s/"+current, 404)
 }

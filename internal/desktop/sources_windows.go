@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -139,10 +138,19 @@ type pendingImport struct {
 	expires time.Time
 }
 
+// SourceService serves the source pages. Lock ownership is fixed:
+//
+//   - mu guards every field of this struct (pending tokens, the last committed
+//     change, pending removals and deletions). No SourceService field is
+//     guarded by the workspace lock.
+//   - refreshMu guards refreshing and is never held with mu.
+//   - workspace.mu guards workspace views and database sequences only. When a
+//     method needs both, it takes mu first and workspace.mu second; nothing
+//     takes mu while holding workspace.mu.
 type SourceService struct {
 	workspace      *WorkspaceService
 	fetcher        *sourceinput.Fetcher
-	files          FileHandles
+	files          *FileHandles
 	preview        chan struct{}
 	mu             sync.Mutex
 	pending        *pendingImport
@@ -159,8 +167,12 @@ type SourceService struct {
 }
 
 func NewSourceService(workspace *WorkspaceService) *SourceService {
+	return workspace.sources()
+}
+
+func newSourceService(workspace *WorkspaceService) *SourceService {
 	return &SourceService{
-		workspace: workspace, fetcher: sourceinput.NewFetcher(), preview: make(chan struct{}, 1),
+		workspace: workspace, fetcher: sourceinput.NewFetcher(), files: &workspace.files, preview: make(chan struct{}, 1),
 		refreshing: make(map[string]bool), refreshSlots: make(chan struct{}, 4),
 	}
 }
@@ -190,10 +202,10 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	}
 	name := strings.TrimSpace(draft.Name)
 	if !validSourceName(name) {
-		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.invalidInput2", nil)
+		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.sourceNameInvalid", nil)
 	}
 	if !validImportDraft(draft) {
-		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.invalidInput3", nil)
+		return problemKey[ImportPreview]("INVALID_INPUT", "err.sources.inputRequired", nil)
 	}
 	select {
 	case s.preview <- struct{}{}:
@@ -245,7 +257,7 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {
-		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.internalError2", nil)
+		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.importPreviewSaveFailed", nil)
 	}
 	preview.Token = token.String()
 	s.mu.Lock()
@@ -309,7 +321,7 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 		exists, err := s.workspace.workspace.HasSourceEntry(ctx, s.last.EntryID)
 		s.workspace.mu.Unlock()
 		if err != nil {
-			return problemKey[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable2", nil)
+			return problemKey[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "err.sources.lastImportVerifyFailed", nil)
 		}
 		if exists {
 			return success(s.last)
@@ -327,14 +339,14 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 	if err == nil {
 		value.Identity = related.State
 		revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
-		if err == nil && s.workspace.autoDetection != nil {
-			s.workspace.autoDetection(ctx, value.SourceID, sourceIdentityDelta{next: related.State})
+		if err == nil {
+			s.workspace.background.EnqueueDetection(ctx, value.SourceID, sourceIdentityDelta{next: related.State})
 		}
 	}
 	s.workspace.mu.Unlock()
-	if errors.Is(err, sqlite.ErrRevisionConflict) {
+	if conflictError(err) {
 		s.clearImport()
-		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleConfirmation2", nil)
+		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleWorkspacePreview", nil)
 	}
 	if err != nil {
 		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "error", Category: "source",
@@ -364,7 +376,7 @@ func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirma
 func (s *SourceService) List(ctx context.Context, page PageRequest) Result[SourcePage] {
 	limit := pageLimit(page.Limit)
 	if limit == 0 || (page.Cursor != "" && !validUUID(page.Cursor)) {
-		return problemKey[SourcePage]("INVALID_INPUT", "err.sources.invalidInput4", nil)
+		return problemKey[SourcePage]("INVALID_INPUT", "err.sources.scopeInvalid", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
@@ -374,7 +386,7 @@ func (s *SourceService) List(ctx context.Context, page PageRequest) Result[Sourc
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[SourcePage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable3", nil)
+		return problemKey[SourcePage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable", nil)
 	}
 	result := SourcePage{Items: make([]SourceSummary, 0), SnapshotSeq: strconv.FormatInt(settings.Revision, 10)}
 	if len(rows) > limit {
@@ -436,29 +448,29 @@ func issueCount(input source.Input) int {
 func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordRequest) Result[RawRecordPage] {
 	limit := pageLimit(query.Limit)
 	if !validUUID(query.EntryID) || query.After < 0 || limit == 0 {
-		return problemKey[RawRecordPage]("INVALID_INPUT", "err.sources.invalidInput5", nil)
+		return problemKey[RawRecordPage]("INVALID_INPUT", "err.sources.scopeInvalid", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	encoded, err := s.workspace.workspace.ReadSourceInput(ctx, query.EntryID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if notFoundError(err) {
 		return problemKey[RawRecordPage]("NOT_FOUND", "err.sources.notFound", nil)
 	}
 	if err != nil {
-		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed2", nil)
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.entryRecordReadFailed", nil)
 	}
 	defer clear(encoded)
 	var saved storedSourceInput
 	if json.Unmarshal(encoded, &saved) != nil {
-		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed3", nil)
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.entryRecordReadFailed", nil)
 	}
 	ref, err := s.workspace.workspace.SourceEntry(ctx, query.EntryID)
 	if err != nil {
-		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed4", nil)
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.entryReadFailed", nil)
 	}
 	graph, err := s.readGraph(ctx, ref.SourceID)
 	if err != nil {
-		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.sourceReadFailed5", nil)
+		return problemKey[RawRecordPage]("SOURCE_READ_FAILED", "err.sources.entryNodeRelationshipReadFailed", nil)
 	}
 	links := make(map[int]source.ObservationLink)
 	for _, link := range graph.Links {
@@ -468,7 +480,7 @@ func (s *SourceService) ListRawRecords(ctx context.Context, query RawRecordReque
 	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[RawRecordPage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable4", nil)
+		return problemKey[RawRecordPage]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable", nil)
 	}
 	result := RawRecordPage{Items: make([]RawRecordSummary, 0), SnapshotSeq: strconv.FormatInt(settings.Revision, 10)}
 	for _, row := range saved.Input.Records {

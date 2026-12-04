@@ -20,7 +20,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -93,7 +92,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-targets",
 		Targets: []resources.Target{cfg.Targets[0], {Format: "singbox"}, {Format: "uri_base64"}},
 	}))
-	initialRouting := cfg.Routing
+	initialRoutingRef := cfg.RoutingPolicyRef
 	service.generatePending(ctx)
 	delivery := GroupRequest{ID: mihomoTargetID}
 	address := getLiveLoopbackPort(t)
@@ -124,7 +123,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	cfg = requireGenerationResult(t, service.ApplyConfigurationChange(ctx, ConfigurationChange{
 		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-scope", Scope: []resources.Ref{replacement},
 	}))
-	if cfg.Groups[0].ID != groupID || !reflect.DeepEqual(cfg.Routing, initialRouting) {
+	if cfg.Groups[0].ID != groupID || cfg.RoutingPolicyRef != initialRoutingRef {
 		t.Fatal("source replacement changed group identity or routing")
 	}
 	service.generatePending(ctx)

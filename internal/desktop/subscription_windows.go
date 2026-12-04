@@ -4,22 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
-	"io"
-	"log"
-	"net"
-	"net/http"
 	"strconv"
-	"strings"
-	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"golang.org/x/sys/windows"
-)
 
-const subscriptionAddress = "127.0.0.1:47891"
+	"relayloom/internal/infrastructure/delivery"
+)
 
 type SubscriptionChange struct {
 	ID      string `json:"id"`
@@ -53,10 +45,10 @@ func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupReq
 	defer s.workspace.mu.Unlock()
 	entry, err := s.workspace.workspace.Subscription(ctx, request.ID)
 	defer clear(entry.Token)
-	if err != nil || !entry.Enabled || s.subscriptionServer == nil {
-		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable2", nil)
+	if err != nil || !entry.Enabled || !s.subscriptions.Listening() {
+		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryOffline", nil)
 	}
-	return success("http://" + subscriptionEndpoint(s.subscriptionPort) + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
+	return success("http://" + delivery.Endpoint(s.subscriptionPort) + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
 }
 
 func (s *ConfigService) SetSubscriptionEnabled(ctx context.Context, request SubscriptionChange) Result[bool] {
@@ -77,15 +69,20 @@ func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabl
 	if len(s.refreshingConfigs) != 0 {
 		owner, err := workspace.TargetOwner(ctx, id)
 		if err != nil {
-			return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable3", nil)
+			return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryReadFailed", nil)
 		}
 		if s.refreshingConfigs[owner] != nil {
 			return configurationConflict[bool]("CONFIGURATION_UPDATING", "")
 		}
 	}
+	// Hold the subscription guard while the credential changes so an in-flight
+	// HTTP read never serves a half-rotated token. It is a leaf lock: nothing
+	// taken while holding it acquires the workspace mutex.
+	s.subscriptionMu.Lock()
+	defer s.subscriptionMu.Unlock()
 	entry, err := workspace.Subscription(ctx, id)
 	if err != nil {
-		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable3", nil)
+		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryReadFailed", nil)
 	}
 	defer clear(entry.Token)
 	if enabled != nil {
@@ -101,15 +98,11 @@ func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabl
 	}
 	digest := sha256.Sum256(entry.Token)
 	if err := workspace.SaveSubscription(ctx, id, entry, digest[:]); err != nil {
-		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable4", nil)
+		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliverySaveFailed", nil)
 	}
 	settings, _ := workspace.Settings(ctx)
 	emitDelivery(strconv.FormatInt(settings.Revision, 10), id)
 	return success(true)
-}
-
-func subscriptionEndpoint(port int) string {
-	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 }
 
 func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[SubscriptionStatus] {
@@ -117,7 +110,7 @@ func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[
 	defer s.workspace.mu.Unlock()
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable5", nil)
+		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
 	}
 	status := s.deliveryStatus()
 	status.Port = settings.SubscriptionPort
@@ -129,7 +122,7 @@ func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[Sub
 	defer s.workspace.mu.Unlock()
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable6", nil)
+		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
 	}
 	s.subscriptionActive = true
 	s.bindSubscriptions(settings.SubscriptionPort, strconv.FormatInt(settings.Revision, 10))
@@ -138,7 +131,7 @@ func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[Sub
 
 func (s *ConfigService) deliveryStatus() SubscriptionStatus {
 	status := SubscriptionStatus{State: "enabled", Port: s.subscriptionPort}
-	if s.subscriptionServer == nil {
+	if !s.subscriptions.Listening() {
 		code := s.subscriptionIssue
 		if code == "" {
 			code = "DELIVERY_UNAVAILABLE"
@@ -152,19 +145,16 @@ func (s *ConfigService) deliveryStatus() SubscriptionStatus {
 
 // bindSubscriptions is called with the workspace lock held.
 func (s *ConfigService) bindSubscriptions(port int, seq string) {
-	if s.subscriptionServer != nil {
+	if s.subscriptions.Listening() {
 		if s.subscriptionPort == port {
 			return
 		}
-		_ = s.subscriptionServer.Close()
-		s.subscriptionServer = nil
+		s.subscriptions.Close()
 	}
 	s.subscriptionPort, s.subscriptionIssue = port, ""
-	address := subscriptionEndpoint(port)
-	listener, err := net.Listen("tcp4", address)
-	if err != nil {
+	if err := s.subscriptions.Bind(port, func() { s.subscriptionStopped(seq) }); err != nil {
 		s.subscriptionIssue = "DELIVERY_UNAVAILABLE"
-		if errors.Is(err, windows.WSAEADDRINUSE) || errors.Is(err, windows.WSAEACCES) {
+		if errors.Is(err, delivery.ErrPortConflict) || errors.Is(err, delivery.ErrPortDenied) {
 			s.subscriptionIssue = "SUBSCRIPTION_PORT_CONFLICT"
 		}
 		entry := activityEntry("warning", "system", "activity.subscription.startFailed", "activity.subscription.startFailedDetail",
@@ -174,24 +164,20 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 		emitDelivery(seq, "")
 		return
 	}
-	server := s.subscriptionHTTP(address)
-	s.subscriptionServer = server
-	go func() {
-		err := server.Serve(listener)
-		if !errors.Is(err, http.ErrServerClosed) {
-			s.workspace.mu.Lock()
-			defer s.workspace.mu.Unlock()
-			if s.subscriptionServer == server {
-				s.subscriptionServer, s.subscriptionIssue = nil, "DELIVERY_UNAVAILABLE"
-				stopped := activityEntry("warning", "system", "activity.subscription.stopped", "activity.subscription.stopped", nil)
-				stopped.Code = "DELIVERY_UNAVAILABLE"
-				s.workspace.appendActivity(stopped)
-				emitDelivery(seq, "")
-			}
-		}
-	}()
 	s.workspace.recordActivityKey("info", "system", "activity.subscription.started", "activity.subscription.startedDetail",
 		map[string]string{"port": strconv.Itoa(port)})
+	emitDelivery(seq, "")
+}
+
+// subscriptionStopped records a delivery server that ended without Close. The
+// listener only calls it while this binding is still the current one.
+func (s *ConfigService) subscriptionStopped(seq string) {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	s.subscriptionIssue = "DELIVERY_UNAVAILABLE"
+	stopped := activityEntry("warning", "system", "activity.subscription.stopped", "activity.subscription.stopped", nil)
+	stopped.Code = "DELIVERY_UNAVAILABLE"
+	s.workspace.appendActivity(stopped)
 	emitDelivery(seq, "")
 }
 
@@ -205,50 +191,13 @@ func emitDelivery(seq, id string) {
 	}
 }
 
-func (s *ConfigService) subscriptionHTTP(address string) *http.Server {
-	return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.serveSubscription(w, r, address)
-	}), ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
-		ErrorLog: log.New(io.Discard, "", 0)}
-}
-
-func (s *ConfigService) serveSubscription(w http.ResponseWriter, r *http.Request, address string) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	token, valid := strings.CutPrefix(r.URL.Path, "/s/")
-	if r.Host != address || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.IsAbs() {
-		http.NotFound(w, r)
-		return
-	}
-	secret, err := base64.RawURLEncoding.Strict().DecodeString(token)
-	defer clear(secret)
-	if err != nil || len(secret) != 32 {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	content, media := s.subscriptionContent(r.Context(), secret)
-	defer clear(content)
-	if len(content) == 0 {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", media)
-	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		_, _ = w.Write(content)
-	}
-}
-
+// subscriptionContent resolves one HTTP request. It deliberately takes only the
+// subscription guard: every step below is a repository read, and serializing
+// those reads against the workspace mutex made each subscriber poll wait for
+// configuration edits, imports and diagnostics to finish.
 func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) ([]byte, string) {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
+	s.subscriptionMu.RLock()
+	defer s.subscriptionMu.RUnlock()
 	workspace := s.workspace.workspace
 	digest := sha256.Sum256(secret)
 	id, err := workspace.SubscriptionTarget(ctx, digest[:])
@@ -257,14 +206,14 @@ func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) 
 	}
 	entry, err := workspace.Subscription(ctx, id)
 	defer clear(entry.Token)
-	if err != nil || !entry.Enabled || subtle.ConstantTimeCompare(entry.Token, secret) != 1 {
+	if err != nil || !entry.Enabled || !delivery.TokensEqual(entry.Token, secret) {
 		return nil, ""
 	}
 	format, err := workspace.TargetFormat(ctx, id)
 	if err != nil {
 		return nil, ""
 	}
-	delivery, found := deliveryFormatFor(format)
+	style, found := deliveryFormatFor(format)
 	if !found {
 		return nil, ""
 	}
@@ -272,5 +221,5 @@ func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) 
 	if err != nil {
 		return nil, ""
 	}
-	return state.Artifact, delivery.media
+	return state.Artifact, style.media
 }

@@ -58,7 +58,27 @@ func allowMainWindowFocus() {
 	}
 }
 
+// activationWait performs one blocking wait on the stop and activation events.
+// It is injectable so a test can force the failure branch without provoking a
+// real Win32 error.
+type activationWait func(handles []windows.Handle) (uint32, error)
+
+func waitForActivation(handles []windows.Handle) (uint32, error) {
+	return windows.WaitForMultipleObjects(handles, false, windows.INFINITE)
+}
+
+// reportActivationFailure surfaces a lost activation watcher. Production logs
+// it; a test can capture it to assert the failure is reported rather than
+// silently ending the goroutine.
+func reportActivationFailure(err error) {
+	log.Printf("%v", err)
+}
+
 func watchDesktopActivation(activation windows.Handle, firstShow <-chan struct{}, restore func()) (func(), error) {
+	return watchActivation(activation, firstShow, restore, waitForActivation, reportActivationFailure)
+}
+
+func watchActivation(activation windows.Handle, firstShow <-chan struct{}, restore func(), wait activationWait, report func(error)) (func(), error) {
 	stop, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create desktop activation stop event: %w", err)
@@ -73,15 +93,20 @@ func watchDesktopActivation(activation windows.Handle, firstShow <-chan struct{}
 		case <-firstShow:
 		}
 		for {
-			result, err := windows.WaitForMultipleObjects([]windows.Handle{stop, activation}, false, windows.INFINITE)
+			result, err := wait([]windows.Handle{stop, activation})
 			if err != nil {
-				log.Printf("wait for desktop activation: %v", err)
+				report(fmt.Errorf("wait for desktop activation: %w", err))
 				return
 			}
-			if result != windows.WAIT_OBJECT_0+1 {
+			switch result {
+			case windows.WAIT_OBJECT_0:
+				return
+			case windows.WAIT_OBJECT_0 + 1:
+				application.InvokeAsync(restore)
+			default:
+				report(fmt.Errorf("wait for desktop activation: unexpected status %#x", result))
 				return
 			}
-			application.InvokeAsync(restore)
 		}
 	}()
 	return sync.OnceFunc(func() {

@@ -55,9 +55,9 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 		}
 		adapterID, validator := runtime.validator(s.workspace.dataDir)
 		runner = probe.Runner{
-			Validator: validator,
-			Adapter:   probe.AdapterForID(adapterID),
-			Timeout:   timeout,
+			Stager:  newKernelStager(validator),
+			Adapter: probe.AdapterForID(adapterID),
+			Timeout: timeout,
 		}
 	}
 	s.emitTask(hostCtx, task)

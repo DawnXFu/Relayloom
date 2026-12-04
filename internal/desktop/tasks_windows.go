@@ -2,8 +2,6 @@ package desktop
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,6 +35,7 @@ type sourceIdentityDelta struct{ prior, next source.IdentityState }
 
 type TasksService struct {
 	workspace      *WorkspaceService
+	gate           *kernel.Gate
 	runner         detectionapp.ProbeRunner
 	wakeup         chan struct{}
 	stop           context.CancelFunc
@@ -49,9 +48,9 @@ type TasksService struct {
 }
 
 func NewTasksService(workspace *WorkspaceService) *TasksService {
-	s := &TasksService{workspace: workspace, wakeup: make(chan struct{}, 1), taskTimeout: 30 * time.Second}
-	workspace.autoDetection = s.enqueueAutomatic
-	workspace.interruptDetection = func(ctx context.Context) {
+	s := &TasksService{workspace: workspace, gate: &workspace.gate, wakeup: make(chan struct{}, 1), taskTimeout: 30 * time.Second}
+	workspace.background.detection = s.enqueueAutomatic
+	workspace.background.interrupt = func(ctx context.Context) {
 		if release := s.takePending(); release != nil {
 			release()
 		}
@@ -104,9 +103,6 @@ func (s *TasksService) ServiceShutdown() error {
 
 func (s *TasksService) recoverInterrupted(ctx context.Context) error {
 	w := s.workspace.workspace
-	if err := w.EnsureDetection(ctx); err != nil {
-		return err
-	}
 	for _, state := range []string{"queued", "running"} {
 		tasks, err := w.ListDetectionTasks(ctx, state, 256)
 		if err != nil {
@@ -143,12 +139,9 @@ func (s *TasksService) List(ctx context.Context, query DetectionTaskList) Result
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	w := s.workspace.workspace
-	if err := w.EnsureDetection(ctx); err != nil {
-		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed", nil)
-	}
 	tasks, err := w.ListDetectionTasks(ctx, query.State, query.Limit)
 	if err != nil {
-		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed2", nil)
+		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed", nil)
 	}
 	return success(tasks)
 }
@@ -169,7 +162,7 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	w := s.workspace.workspace
 	task, _, err := w.ReadDetectionTask(ctx, request.ID, false)
 	if err != nil {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound2", nil)
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
 	}
 	previous := task.State
 	if previous != "queued" && previous != "running" {
@@ -199,7 +192,7 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 }
 
 func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.Request) Result[detectionapp.Task] {
-	if kernel.DetectionGate.Busy() {
+	if s.gate.Busy() {
 		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
 	s.workspace.mu.Lock()
@@ -208,17 +201,17 @@ func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.
 }
 
 func (s *TasksService) RetryEligibleTask(ctx context.Context, request RetryDetectionRequest) Result[detectionapp.Task] {
-	if kernel.DetectionGate.Busy() {
+	if s.gate.Busy() {
 		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	task, inputs, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
 	if err != nil {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound3", nil)
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
 	}
 	if task.State != "failed" && task.State != "cancelled" && task.State != "interrupted" {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput2", nil)
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.retryUnavailable", nil)
 	}
 	inputs.Request.RequestID = request.RequestID
 	return s.enqueue(ctx, inputs.Request, nil)
@@ -250,9 +243,6 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 		return
 	}
 	w := s.workspace.workspace
-	if w.EnsureDetection(ctx) != nil {
-		return
-	}
 	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: "source", SubjectID: sourceID, State: "failed",
 		Reason: kernel.BusyCode, Diagnostics: []string{kernel.BusyCode}, FinishedAt: timestamp()}
 	if w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request}) == nil {
@@ -270,7 +260,7 @@ func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, de
 }
 
 func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request, limitDefinitions map[string]bool) Result[detectionapp.Task] {
-	release, ok := kernel.DetectionGate.TryLock()
+	release, ok := s.gate.TryLock()
 	if !ok {
 		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
 	}
@@ -282,12 +272,9 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	scope := DetectionScope{Scope: request.Scope, SubjectID: request.SubjectID}
 	if !validDetectionScope(scope) || len(request.RequestID) == 0 || len(request.RequestID) > 128 || len(request.EndpointIDs) > 16 ||
 		strings.ContainsFunc(request.RequestID, func(c rune) bool { return c < 33 || c > 126 }) {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput3", nil)
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.scopeOrRequestInvalid", nil)
 	}
 	w := s.workspace.workspace
-	if err := w.EnsureDetection(ctx); err != nil {
-		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed2", nil)
-	}
 	old, prior, err := w.ReadDetectionTask(ctx, request.RequestID, true)
 	if err == nil {
 		if prior.Request.Scope != request.Scope || prior.Request.SubjectID != request.SubjectID || !slices.Equal(prior.Request.EndpointIDs, request.EndpointIDs) {
@@ -295,8 +282,8 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 		}
 		return success(old)
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return problemKey[detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed3", nil)
+	if !notFoundError(err) {
+		return problemKey[detectionapp.Task]("TASK_READ_FAILED", "err.tasks.existingRequestReadFailed", nil)
 	}
 	runtime, err := loadRuntimeSettings(ctx, w)
 	if err != nil {
@@ -304,7 +291,7 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	}
 	endpoints, ok := requestedEndpoints(runtime, request.EndpointIDs)
 	if !ok {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput4", nil)
+		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.endpointInvalid", nil)
 	}
 	definitions, _, err := readDetectionDefinitions(ctx, s.workspace, scope, false)
 	if err != nil {
@@ -314,7 +301,7 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 		definitions = slices.DeleteFunc(definitions, func(d detection.Definition) bool { return !limitDefinitions[d.DefinitionID] })
 	}
 	if len(definitions) == 0 {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound4", nil)
+		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.noDetectableDefinition", nil)
 	}
 	total := len(definitions) * len(endpoints)
 	if total > 32000 {
@@ -326,7 +313,7 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	}
 	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: request.Scope, SubjectID: request.SubjectID, State: "queued", Total: total, Diagnostics: []string{}}
 	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
-		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed3", nil)
+		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.queueUnavailable", nil)
 	}
 	s.pendingID, s.releasePending = task.ID, release
 	release = nil // the worker or queued cancellation now owns the reservation

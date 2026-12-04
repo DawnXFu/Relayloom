@@ -16,8 +16,6 @@ import (
 
 	"relayloom/frontend"
 	"relayloom/internal/desktop"
-	"relayloom/internal/infrastructure/kernel"
-	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
 
@@ -114,39 +112,20 @@ func run() error {
 }
 
 func runWorkspace(directory string, activation windows.Handle) (err error) {
-	workspace, err := sqlite.OpenWorkspace(context.Background(), directory)
+	host, err := desktop.OpenHost(context.Background(), directory)
 	if err != nil {
 		return fmt.Errorf("workspace startup refused: %w", err)
 	}
-	defer func() { err = errors.Join(err, workspace.Close()) }()
-	profile, err := workspace.WebViewProfile()
-	if err != nil {
-		return fmt.Errorf("prepare WebView2 profile: %w", err)
-	}
-	application.RegisterEvent[desktop.ChangeEvent]("workspace.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("definition.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("source.refresh.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("target.generation.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("delivery.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("task.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("diagnostics.changed")
-	application.RegisterEvent[desktop.ChangeEvent]("activity.logged")
-	application.RegisterEvent[kernel.InstallProgress]("kernel.install.progress")
-	workspaceService := desktop.NewWorkspaceServiceWithDir(workspace, directory)
-	configService := desktop.NewConfigService(workspaceService)
+	defer func() { err = errors.Join(err, host.Close()) }()
+	workspaceService := host.WorkspaceService()
 	app := application.New(application.Options{
 		Name: "Relayloom",
 		Icon: trayIcon(),
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
 		},
-		Windows: application.WindowsOptions{WndClass: mainWindowClass, WebviewUserDataPath: profile, DisableQuitOnLastWindowClosed: true},
-		Services: []application.Service{
-			application.NewService(workspaceService),
-			application.NewService(desktop.NewTasksService(workspaceService)),
-			application.NewService(desktop.NewSourceService(workspaceService)),
-			application.NewService(configService),
-		},
+		Windows:  application.WindowsOptions{WndClass: mainWindowClass, WebviewUserDataPath: host.WebViewProfile(), DisableQuitOnLastWindowClosed: true},
+		Services: host.Services(),
 	})
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Relayloom", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 600, URL: "/",

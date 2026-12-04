@@ -10,6 +10,7 @@ import (
 
 	"relayloom/internal/adapters/probe"
 	"relayloom/internal/infrastructure/kernel"
+	"relayloom/internal/infrastructure/platform"
 	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
@@ -167,7 +168,7 @@ func (s *WorkspaceService) PickLocalKernel(ctx context.Context, adapterID string
 		AddFilter(locales.T("dialog.kernel", nil), "*.exe").
 		PromptForSingleSelection()
 	if err != nil {
-		return problemKey[LocalKernelPreview]("FILE_DIALOG_FAILED", "err.workspace.fileDialogFailed2", nil)
+		return problemKey[LocalKernelPreview]("FILE_DIALOG_FAILED", "err.workspace.backupDialogFailed", nil)
 	}
 	if path == "" {
 		return success(LocalKernelPreview{Cancelled: true})
@@ -176,7 +177,7 @@ func (s *WorkspaceService) PickLocalKernel(ctx context.Context, adapterID string
 }
 
 func (s *WorkspaceService) previewLocalKernel(ctx context.Context, adapterID, path string) Result[LocalKernelPreview] {
-	if err := localSelectedPath(path); err != nil {
+	if err := platform.ValidateLocalPath(path); err != nil {
 		return problemKey[LocalKernelPreview]("INVALID_INPUT", "err.kernel.invalidSelection", nil)
 	}
 	mgr := s.getKernelManager()
@@ -184,9 +185,9 @@ func (s *WorkspaceService) previewLocalKernel(ctx context.Context, adapterID, pa
 	if err != nil {
 		return problemKey[LocalKernelPreview]("KERNEL_INSPECT_FAILED", "err.kernel.inspectFailed", nil)
 	}
-	token, err := s.kernelHandles.add(fileHandle{path: path, purpose: kernelHandlePurpose(adapterID)})
+	token, err := s.files.add(fileHandle{path: path, purpose: kernelHandlePurpose(adapterID)})
 	if err != nil {
-		return problemKey[LocalKernelPreview]("INTERNAL_ERROR", "err.workspace.internalError3", nil)
+		return problemKey[LocalKernelPreview]("INTERNAL_ERROR", "err.workspace.restoreConfirmationFailed", nil)
 	}
 	return success(LocalKernelPreview{
 		Token:           token,
@@ -203,7 +204,7 @@ func (s *WorkspaceService) TrustLocalKernel(ctx context.Context, req TrustLocalK
 	if !ok {
 		return problemKey[KernelAdapterStatus]("INVALID_INPUT", "err.kernel.unknownAdapter", nil)
 	}
-	handle, err := s.kernelHandles.consume(req.Token, kernelHandlePurpose(req.AdapterID))
+	handle, err := s.files.consume(req.Token, kernelHandlePurpose(req.AdapterID))
 	if err != nil || handle.path == "" {
 		return problemKey[KernelAdapterStatus]("STALE_CONFIRMATION", "err.kernel.invalidSelection", nil)
 	}

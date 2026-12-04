@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"github.com/google/uuid"
@@ -24,27 +25,6 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 			allocate(ref.ID)
 		}
 	}
-	routing := func(policy resources.EmbeddedRouting) {
-		for _, rule := range policy.Rules {
-			allocate(rule.ID)
-			addRef(rule.Outbound)
-			for _, id := range rule.RuleSetIDs {
-				allocate(id)
-			}
-		}
-	}
-	dns := func(policy resources.EmbeddedDNS) {
-		allocate(policy.DefaultResolverID)
-		for _, resolver := range policy.Resolvers {
-			allocate(resolver.ID)
-			allocate(resolver.BootstrapID)
-			addRef(resolver.Outbound)
-		}
-		for _, match := range policy.Matches {
-			allocate(match.RuleSetID)
-			allocate(match.ResolverID)
-		}
-	}
 	allocate(config.ID)
 	snapshot := config.Snapshot
 	if snapshot.Origin != nil {
@@ -58,7 +38,10 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 		}
 	}
 	for _, binding := range snapshot.Bindings {
-		allocate(binding.LocalID)
+		switch binding.Kind {
+		case "group", "source", "node":
+			allocate(binding.LocalID)
+		}
 	}
 	for _, edge := range snapshot.Edges {
 		allocate(string(edge.ID))
@@ -73,13 +56,12 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 		for _, ref := range item.Members {
 			addRef(ref)
 		}
-	}
-	for _, item := range config.RuleSets {
-		allocate(item.ID)
-		if item.DownloadOutbound != nil {
-			addRef(*item.DownloadOutbound)
+		if item.Selected != nil {
+			addRef(*item.Selected)
 		}
 	}
+	config.CategoryBindings = maps.Clone(config.CategoryBindings)
+	config.ResolverOutboundBindings = maps.Clone(config.ResolverOutboundBindings)
 	for _, target := range config.Targets {
 		allocate(target.ID)
 	}
@@ -88,12 +70,6 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 		allocate(preference.NodeID)
 		allocate(preference.DefinitionID)
 	}
-	routing(config.Routing)
-	routing(snapshot.Policy.SubscriptionRouting)
-	routing(snapshot.Policy.LocalRouting)
-	dns(config.DNS)
-	dns(snapshot.Policy.SubscriptionDNS)
-	dns(snapshot.Policy.LocalDNS)
 	config.Reconnect(ids)
 	config.Name = strings.TrimSpace(name)
 	return s.persist(ctx, config, nil)
