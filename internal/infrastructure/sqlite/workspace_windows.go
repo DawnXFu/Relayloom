@@ -97,7 +97,8 @@ func openLockedWorkspace(ctx context.Context, path string, permissions workspace
 	if err != nil {
 		return nil, "", nil, err
 	}
-	if err := checkVersion(ctx, path); err != nil {
+	version, err := readWorkspaceVersion(ctx, path)
+	if err != nil {
 		return nil, "", nil, err
 	}
 	read, err := sql.Open("sqlite", databaseURL(path, "ro"))
@@ -108,6 +109,11 @@ func openLockedWorkspace(ctx context.Context, path string, permissions workspace
 	read.Close()
 	if err != nil {
 		return nil, "", nil, err
+	}
+	if version == 3 {
+		if err := migrateV3ToV4(ctx, path, id, aead, permissions); err != nil {
+			return nil, "", nil, err
+		}
 	}
 	db, err := openDatabase(ctx, path, nil)
 	return db, id, aead, err

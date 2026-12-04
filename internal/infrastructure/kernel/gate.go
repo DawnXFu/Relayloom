@@ -7,10 +7,9 @@ import (
 
 const BusyCode = "KERNEL_BUSY"
 
-// DetectionGate is shared by all desktop entry points in this process.
-var DetectionGate Gate
-
 // Gate reserves the external kernel for one verification or detection task.
+// Each workspace owns its own Gate so concurrent workspaces (and tests) never
+// contend for one process-wide slot.
 type Gate struct {
 	busy atomic.Bool
 }

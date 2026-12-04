@@ -1,7 +1,9 @@
 package resources
 
-// Reconnect rewrites relationships after copying or matching declarations.
-// Missing references keep their identity unless the allocator assigned a copy.
+// Reconnect rewrites private relationships after copying or matching
+// declarations. Workspace-level RoutingPolicyRef, DnsPolicyRef, and
+// CategoryID/ResolverID keys stay shared; binding target values are remapped
+// to newly allocated private groups/nodes.
 func (c *Configuration) Reconnect(ids map[string]string) {
 	replace := func(id string) string {
 		if next := ids[id]; next != "" {
@@ -14,26 +16,6 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 			ref.ID = replace(ref.ID)
 		}
 		return ref
-	}
-	changeRouting := func(routing *EmbeddedRouting) {
-		for i := range routing.Rules {
-			rule := &routing.Rules[i]
-			rule.ID, rule.Outbound = replace(rule.ID), replaceRef(rule.Outbound)
-			for j, id := range rule.RuleSetIDs {
-				rule.RuleSetIDs[j] = replace(id)
-			}
-		}
-	}
-	changeDNS := func(dns *EmbeddedDNS) {
-		dns.DefaultResolverID = replace(dns.DefaultResolverID)
-		for i := range dns.Resolvers {
-			item := &dns.Resolvers[i]
-			item.ID, item.BootstrapID, item.Outbound = replace(item.ID), replace(item.BootstrapID), replaceRef(item.Outbound)
-		}
-		for i := range dns.Matches {
-			item := &dns.Matches[i]
-			item.RuleSetID, item.ResolverID = replace(item.RuleSetID), replace(item.ResolverID)
-		}
 	}
 	c.ID = replace(c.ID)
 	for i, ref := range c.Scope {
@@ -50,15 +32,20 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 			group.Selected = &ref
 		}
 	}
-	for i := range c.RuleSets {
-		c.RuleSets[i].ID = replace(c.RuleSets[i].ID)
-		if c.RuleSets[i].DownloadOutbound != nil {
-			ref := replaceRef(*c.RuleSets[i].DownloadOutbound)
-			c.RuleSets[i].DownloadOutbound = &ref
+	if len(c.CategoryBindings) > 0 {
+		next := make(map[string]Ref, len(c.CategoryBindings))
+		for categoryID, ref := range c.CategoryBindings {
+			next[categoryID] = replaceRef(ref)
 		}
+		c.CategoryBindings = next
 	}
-	changeRouting(&c.Routing)
-	changeDNS(&c.DNS)
+	if len(c.ResolverOutboundBindings) > 0 {
+		next := make(map[string]Ref, len(c.ResolverOutboundBindings))
+		for resolverID, ref := range c.ResolverOutboundBindings {
+			next[resolverID] = replaceRef(ref)
+		}
+		c.ResolverOutboundBindings = next
+	}
 	for i := range c.Targets {
 		c.Targets[i].ID = replace(c.Targets[i].ID)
 	}
@@ -79,15 +66,14 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 			}
 		}
 		for i := range s.Bindings {
-			s.Bindings[i].LocalID = replace(s.Bindings[i].LocalID)
+			switch s.Bindings[i].Kind {
+			case "group", "source", "node":
+				s.Bindings[i].LocalID = replace(s.Bindings[i].LocalID)
+			}
 		}
 		for i := range s.Edges {
 			edge := &s.Edges[i]
 			edge.ID, edge.GroupID, edge.Target = MemberID(replace(string(edge.ID))), replace(edge.GroupID), replaceRef(edge.Target)
 		}
-		changeRouting(&s.Policy.SubscriptionRouting)
-		changeRouting(&s.Policy.LocalRouting)
-		changeDNS(&s.Policy.SubscriptionDNS)
-		changeDNS(&s.Policy.LocalDNS)
 	}
 }

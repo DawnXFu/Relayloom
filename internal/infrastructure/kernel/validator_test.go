@@ -10,8 +10,6 @@ import (
 	"slices"
 	"testing"
 	"time"
-
-	"relayloom/internal/application/generation"
 )
 
 func TestMain(m *testing.M) {
@@ -84,7 +82,7 @@ func TestValidationPolicy(t *testing.T) {
 				}
 				return run(ctx, home, executable, nil, "check", "-c", config)
 			})
-			if tc.want == "" && len(issues) > 0 || tc.want != "" && !slices.Equal(issues, []generation.Diagnostic{{Code: tc.want, Field: "kernel"}}) {
+			if tc.want == "" && len(issues) > 0 || tc.want != "" && !slices.Equal(issues, []Diagnostic{{Code: tc.want, Field: "kernel"}}) {
 				t.Errorf("expected %q, got %v", tc.want, issues)
 			}
 			entries, err := os.ReadDir(root)

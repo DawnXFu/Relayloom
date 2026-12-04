@@ -65,41 +65,53 @@ func validPackText(value string, limit int) bool {
 }
 
 // ValidateRulePack validates portable rule sets without touching the workspace.
-func ValidateRulePack(pack RulePack) string {
+func ValidateRulePack(pack RulePack) ValidationResult {
 	if pack.SchemaVersion != RulePackSchemaVersion {
-		return "UNSUPPORTED_CAPABILITY"
+		return invalidIssue("UNSUPPORTED_CAPABILITY", "schemaVersion")
 	}
 	meta := pack.Pack
 	switch meta.Region {
 	case "global", "cn", "custom":
 	default:
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", "region")
 	}
-	if !validPackKey(meta.ID) || strings.ContainsAny(meta.ID, "!:") || !validRuleName(meta.Name) ||
-		strings.TrimSpace(meta.Description) == "" || len(meta.Description) > 2000 ||
-		meta.Author != "" && !validPackText(meta.Author, 120) ||
-		meta.License != "" && !validPackText(meta.License, 200) ||
-		len(pack.RuleSets) == 0 || len(pack.RuleSets) > MaxRulePackSets {
-		return "INVALID_INPUT"
+	if !validPackKey(meta.ID) || strings.ContainsAny(meta.ID, "!:") {
+		return invalidIssue("INVALID_INPUT", "id")
+	}
+	if !validRuleName(meta.Name) {
+		return invalidIssue("INVALID_INPUT", "name")
+	}
+	if strings.TrimSpace(meta.Description) == "" || len(meta.Description) > 2000 {
+		return invalidIssue("INVALID_INPUT", "description")
+	}
+	if meta.Author != "" && !validPackText(meta.Author, 120) {
+		return invalidIssue("INVALID_INPUT", "author")
+	}
+	if meta.License != "" && !validPackText(meta.License, 200) {
+		return invalidIssue("INVALID_INPUT", "license")
+	}
+	if len(pack.RuleSets) == 0 || len(pack.RuleSets) > MaxRulePackSets {
+		return invalidIssue("INVALID_INPUT", "ruleSets")
 	}
 	keys := make(map[string]bool, len(pack.RuleSets))
-	for _, item := range pack.RuleSets {
+	for index, item := range pack.RuleSets {
+		path := indexedPath("ruleSets", index)
 		if !validPackKey(item.Key) || keys[item.Key] {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path+".key")
 		}
 		keys[item.Key] = true
 		set := item.RuleSet()
-		if code := ValidateRuleSet(set); code != "" {
-			return code
+		if result := validateRuleSet(set, path); !result.OK() {
+			return result
 		}
 		if set.SourceKind == "manual" && len(set.Atoms) == 0 {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path+".atoms")
 		}
 		if !portablePackURLs(set) {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path+".url")
 		}
 	}
-	return ""
+	return ValidationResult{}
 }
 
 // Portable URLs omit query parameters, user information and fragments. Query

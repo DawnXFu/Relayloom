@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -32,74 +33,78 @@ type WorkspaceCatalog struct {
 	SourceNodes map[string][]string
 }
 
-type Issue struct {
-	Code string
-	Ref  Ref
+// GroupOptions carries the previously saved groups so unchanged historical
+// member references stay valid after their target disappears.
+type GroupOptions struct {
+	Previous []Group
 }
 
-func ValidateEmbeddedGroups(catalog WorkspaceCatalog, groups, previous []Group) *Issue {
-	prevByID := make(map[string]Group, len(previous))
-	for _, g := range previous {
+func ValidateEmbeddedGroups(catalog WorkspaceCatalog, groups []Group, options GroupOptions) ValidationResult {
+	prevByID := make(map[string]Group, len(options.Previous))
+	for _, g := range options.Previous {
 		prevByID[g.ID] = g
 	}
 	groupMap := make(map[string]Group, len(groups))
-	for _, g := range groups {
+	for index, g := range groups {
+		path := indexedPath("groups", index)
 		if g.ID == "" || groupMap[g.ID].ID != "" {
-			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+			return invalidIssue("INVALID_INPUT", path)
 		}
 		if strings.TrimSpace(g.Name) == "" || len(g.Name) > 160 || strings.ContainsFunc(g.Name, unicode.IsControl) {
-			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+			return invalidIssue("INVALID_INPUT", path+".name")
 		}
 		switch g.Mode {
 		case "fixed", "select", "urltest":
 		default:
-			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+			return invalidIssue("INVALID_INPUT", path+".mode")
 		}
 		if len(g.Members) > 1000 ||
 			(g.Selected != nil && (g.Mode != "fixed" || !slices.Contains(g.Members, *g.Selected))) ||
 			(g.Mode == "fixed" && len(g.Members) > 0 && g.Selected == nil) {
-			return &Issue{Code: "INVALID_INPUT", Ref: Ref{Kind: "group", ID: g.ID}}
+			return invalidIssue("INVALID_INPUT", path+".members")
 		}
 		groupMap[g.ID] = g
 	}
-	for _, g := range groups {
+	for index, g := range groups {
+		path := indexedPath("groups", index)
 		prev, hasPrev := prevByID[g.ID]
 		seen := make(map[Ref]bool, len(g.Members))
-		for _, member := range g.Members {
+		for memberIndex, member := range g.Members {
+			memberPath := fmt.Sprintf("%s.members[%d]", path, memberIndex)
 			if seen[member] {
-				return &Issue{Code: "INVALID_INPUT", Ref: member}
+				return refIssue("INVALID_INPUT", memberPath, member)
 			}
 			seen[member] = true
 			switch member.Kind {
 			case "builtin":
 				if member.ID != "DIRECT" && member.ID != "REJECT" {
-					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
 			case "group":
 				if member.ID == g.ID {
-					return &Issue{Code: "CYCLE_DETECTED", Ref: member}
+					return refIssue("CYCLE_DETECTED", memberPath, member)
 				}
 				if _, ok := groupMap[member.ID]; !ok && (!hasPrev || !slices.Contains(prev.Members, member)) {
-					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
 			case "node", "source":
 				kind := map[string]string{"node": "proxy_node", "source": "source"}[member.Kind]
 				identity, exists := catalog.Identities[member.ID]
 				if !exists || identity.Kind != kind {
-					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
 				if identity.Missing && (!hasPrev || !slices.Contains(prev.Members, member)) {
-					return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
 			default:
-				return &Issue{Code: "INVALID_REFERENCE", Ref: member}
+				return refIssue("INVALID_REFERENCE", memberPath, member)
 			}
 		}
 		if hasGroupCycle(groupMap, g.ID) {
-			return &Issue{Code: "CYCLE_DETECTED", Ref: Ref{Kind: "group", ID: g.ID}}
+			return refIssue("CYCLE_DETECTED", path, Ref{Kind: "group", ID: g.ID})
 		}
 	}
-	return nil
+	return ValidationResult{}
 }
 
 func hasGroupCycle(groupMap map[string]Group, root string) bool {

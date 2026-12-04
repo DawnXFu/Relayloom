@@ -38,7 +38,7 @@ type ImportedSource struct {
 	ImportedAt string
 }
 
-func (w *Workspace) SourceRequestKey(ctx context.Context) ([]byte, error) {
+func (w *SourceRepo) SourceRequestKey(ctx context.Context) ([]byte, error) {
 	var wrapped []byte
 	if err := w.db.QueryRowContext(ctx, `SELECT wrapped_key FROM workspace_meta WHERE id=1`).Scan(&wrapped); err != nil {
 		return nil, err
@@ -53,7 +53,7 @@ func (w *Workspace) SourceRequestKey(ctx context.Context) ([]byte, error) {
 	return mac.Sum(nil), nil
 }
 
-func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImport) (int64, error) {
+func (w *SourceRepo) CommitSourceInput(ctx context.Context, value SourceEntryImport) (int64, error) {
 	var name []byte
 	if !value.ExistingSource {
 		var err error
@@ -76,21 +76,6 @@ func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImpo
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			CREATE TABLE IF NOT EXISTS proxy_source (
-				id TEXT PRIMARY KEY REFERENCES object_identity(id),
-				name_payload BLOB NOT NULL
-			) STRICT;
-			CREATE TABLE IF NOT EXISTS source_entry (
-				id TEXT PRIMARY KEY REFERENCES object_identity(id),
-				source_id TEXT NOT NULL REFERENCES proxy_source(id),
-				input_kind TEXT NOT NULL CHECK(input_kind IN ('url','file','text')),
-				input_payload BLOB NOT NULL,
-				imported_at TEXT NOT NULL
-			) STRICT;
-			CREATE INDEX IF NOT EXISTS source_entry_source ON source_entry(source_id);`); err != nil {
-			return err
-		}
 		if !value.ExistingSource {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?, 'source')`, value.SourceID); err != nil {
 				return err
@@ -100,11 +85,6 @@ func (w *Workspace) CommitSourceInput(ctx context.Context, value SourceEntryImpo
 			}
 		}
 		if value.Manual {
-			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS manual_source (
-				source_id TEXT PRIMARY KEY REFERENCES proxy_source(id)
-			) STRICT`); err != nil {
-				return err
-			}
 			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO manual_source VALUES (?)`, value.SourceID); err != nil {
 				return err
 			}
@@ -128,11 +108,7 @@ type SourceEntryRef struct {
 	Kind     string
 }
 
-func (w *Workspace) SourceEntries(ctx context.Context, sourceID string, urlOnly bool) ([]SourceEntryRef, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_entry' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return nil, err
-	}
+func (w *SourceRepo) SourceEntries(ctx context.Context, sourceID string, urlOnly bool) ([]SourceEntryRef, error) {
 	rows, err := w.db.QueryContext(ctx, `SELECT id, source_id, input_kind FROM source_entry
 		WHERE (?='' OR source_id=?) AND (NOT ? OR input_kind='url') ORDER BY source_id, id`, sourceID, sourceID, urlOnly)
 	if err != nil {
@@ -150,13 +126,13 @@ func (w *Workspace) SourceEntries(ctx context.Context, sourceID string, urlOnly 
 	return result, rows.Err()
 }
 
-func (w *Workspace) SourceEntry(ctx context.Context, entryID string) (SourceEntryRef, error) {
+func (w *SourceRepo) SourceEntry(ctx context.Context, entryID string) (SourceEntryRef, error) {
 	exists, err := w.HasSourceEntry(ctx, entryID)
 	if err != nil {
 		return SourceEntryRef{}, err
 	}
 	if !exists {
-		return SourceEntryRef{}, sql.ErrNoRows
+		return SourceEntryRef{}, ErrNotFound
 	}
 	var ref SourceEntryRef
 	err = w.db.QueryRowContext(ctx, `SELECT id, source_id, input_kind FROM source_entry WHERE id=?`, entryID).
@@ -164,35 +140,21 @@ func (w *Workspace) SourceEntry(ctx context.Context, entryID string) (SourceEntr
 	return ref, err
 }
 
-func (w *Workspace) HasProxySource(ctx context.Context, sourceID string) (bool, error) {
+func (w *SourceRepo) HasProxySource(ctx context.Context, sourceID string) (bool, error) {
 	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_source' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return false, err
-	}
 	err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM proxy_source WHERE id=?)`, sourceID).Scan(&exists)
 	return exists, err
 }
 
 // ManualSourceID returns the id of the dedicated manual-node collection. The
 // marker table is created on first manual save and removed with the source.
-func (w *Workspace) ManualSourceID(ctx context.Context) (string, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='manual_source' AND type='table')`).Scan(&exists); err != nil {
-		return "", err
-	}
-	if !exists {
-		return "", sql.ErrNoRows
-	}
+func (w *SourceRepo) ManualSourceID(ctx context.Context) (string, error) {
 	var id string
 	err := w.db.QueryRowContext(ctx, `SELECT source_id FROM manual_source ORDER BY source_id LIMIT 1`).Scan(&id)
 	return id, err
 }
 
-func (w *Workspace) ReadSourceGraph(ctx context.Context, sourceID string) ([]byte, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_graph' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return nil, err
-	}
+func (w *SourceRepo) ReadSourceGraph(ctx context.Context, sourceID string) ([]byte, error) {
 	var payload []byte
 	err := w.db.QueryRowContext(ctx, `SELECT graph_payload FROM source_graph WHERE source_id=?`, sourceID).Scan(&payload)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -204,7 +166,7 @@ func (w *Workspace) ReadSourceGraph(ctx context.Context, sourceID string) ([]byt
 	return w.OpenPayload(PayloadIdentity{ObjectID: sourceID, Kind: "source-graph", Version: 1}, payload)
 }
 
-func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryImport) (int64, error) {
+func (w *SourceRepo) CommitSourceRefresh(ctx context.Context, value SourceEntryImport) (int64, error) {
 	payload, err := w.SealPayload(PayloadIdentity{ObjectID: value.EntryID, Kind: "source-entry-input", Version: 1}, value.Payload)
 	if err != nil {
 		return 0, err
@@ -231,7 +193,7 @@ func (w *Workspace) CommitSourceRefresh(ctx context.Context, value SourceEntryIm
 	return revision, err
 }
 
-func (w *Workspace) RemoveSourceEntry(ctx context.Context, value SourceEntryImport) (int64, error) {
+func (w *SourceRepo) RemoveSourceEntry(ctx context.Context, value SourceEntryImport) (int64, error) {
 	var revision int64
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := advanceConfirmedChange(ctx, tx, value.Revision, &revision); err != nil {
@@ -253,11 +215,6 @@ func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID s
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS source_graph (
-		source_id TEXT PRIMARY KEY REFERENCES proxy_source(id), graph_payload BLOB NOT NULL
-	) STRICT`); err != nil {
-		return err
-	}
 	for _, row := range identity.Nodes {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id,tombstone)
 			VALUES (?, 'proxy_node', ?, ?) ON CONFLICT(id) DO UPDATE SET tombstone=excluded.tombstone`, row.ID, sourceID, !row.Present); err != nil {
@@ -275,28 +232,24 @@ func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID s
 	return err
 }
 
-func (w *Workspace) ImportedSources(ctx context.Context, after string, limit int) ([]ImportedSource, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='proxy_source' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return nil, err
-	}
+func (w *SourceRepo) ImportedSources(ctx context.Context, after string, limit int) ([]ImportedSource, error) {
 	return w.importedSourceRows(ctx, "p.id > ?", after, limit)
 }
 
-func (w *Workspace) ImportedSource(ctx context.Context, id string) (ImportedSource, error) {
+func (w *SourceRepo) ImportedSource(ctx context.Context, id string) (ImportedSource, error) {
 	exists, err := w.HasProxySource(ctx, id)
 	if err != nil {
 		return ImportedSource{}, err
 	}
 	if !exists {
-		return ImportedSource{}, sql.ErrNoRows
+		return ImportedSource{}, ErrNotFound
 	}
 	rows, err := w.importedSourceRows(ctx, "p.id = ?", id, 1)
 	if err != nil {
 		return ImportedSource{}, err
 	}
 	if len(rows) == 0 {
-		return ImportedSource{}, sql.ErrNoRows
+		return ImportedSource{}, ErrNotFound
 	}
 	return rows[0], nil
 }
@@ -329,31 +282,21 @@ func (w *Workspace) importedSourceRows(ctx context.Context, condition, id string
 	return sources, rows.Err()
 }
 
-func (w *Workspace) ReadSourceInput(ctx context.Context, entryID string) ([]byte, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_entry' AND type='table')`).Scan(&exists); err != nil {
-		return nil, err
-	}
-	if !exists {
-		return nil, sql.ErrNoRows
-	}
+func (w *SourceRepo) ReadSourceInput(ctx context.Context, entryID string) ([]byte, error) {
 	var sealed []byte
 	if err := w.db.QueryRowContext(ctx, `SELECT input_payload FROM source_entry WHERE id=?`, entryID).Scan(&sealed); err != nil {
-		return nil, err
+		return nil, notFound(err)
 	}
 	return w.OpenPayload(PayloadIdentity{ObjectID: entryID, Kind: "source-entry-input", Version: 1}, sealed)
 }
 
-func (w *Workspace) HasSourceEntry(ctx context.Context, entryID string) (bool, error) {
+func (w *SourceRepo) HasSourceEntry(ctx context.Context, entryID string) (bool, error) {
 	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='source_entry' AND type='table')`).Scan(&exists); err != nil || !exists {
-		return false, err
-	}
 	err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM source_entry WHERE id=?)`, entryID).Scan(&exists)
 	return exists, err
 }
 
-func (w *Workspace) RenameSource(ctx context.Context, id, name string, expectedSeq int64) (int64, error) {
+func (w *SourceRepo) RenameSource(ctx context.Context, id, name string, expectedSeq int64) (int64, error) {
 	sealed, err := w.SealPayload(PayloadIdentity{ObjectID: id, Kind: "source-name", Version: 1}, []byte(name))
 	if err != nil {
 		return 0, err
@@ -369,7 +312,7 @@ func (w *Workspace) RenameSource(ctx context.Context, id, name string, expectedS
 		}
 		count, err := result.RowsAffected()
 		if count != 1 {
-			return errors.Join(err, sql.ErrNoRows)
+			return errors.Join(err, ErrNotFound)
 		}
 		return err
 	})

@@ -136,8 +136,8 @@ func validateStandaloneDemoCandidate(ctx context.Context, path string) error {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if schemaVersion != 3 || id != applicationID || version != schemaVersion {
-		return errors.New("demo activation requires the verified 0039 workspace")
+	if schemaVersion != 4 || id != applicationID || version != schemaVersion {
+		return errors.New("demo activation requires the verified 0040 workspace")
 	}
 	if err := verifyDemoDatabase(ctx, db); err != nil {
 		return err

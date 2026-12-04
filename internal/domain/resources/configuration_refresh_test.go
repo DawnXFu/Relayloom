@@ -63,14 +63,14 @@ func TestOwnedSourceRefreshKeepsMatchesAndStickyInvalidation(t *testing.T) {
 	config := Configuration{Groups: []Group{{ID: "manual-group", Members: []Ref{ref}}}, Snapshot: &ConfigurationSnapshot{
 		Sources: []OwnedSource{updated}, Edges: []MemberEdge{{ID: "edge", GroupID: "manual-group", Target: ref}},
 	}}
-	InvalidateConfigurationMembers(&config, "at-first-removal")
+	config.InvalidateMembers("at-first-removal")
 	incoming.Nodes = append(incoming.Nodes, OwnedNode{Fingerprint: "gone"})
 	returned, _, err := ReconcileOwnedSource(updated, incoming, allocate)
 	if err != nil || returned.Nodes[4].ID != "removed" || returned.Nodes[4].Missing {
 		t.Fatalf("node did not return with its prior identity: %+v, %v", returned.Nodes, err)
 	}
 	config.Snapshot.Sources = []OwnedSource{returned}
-	InvalidateConfigurationMembers(&config, "at-return")
+	config.InvalidateMembers("at-return")
 	if edge := config.Snapshot.Edges[0]; edge.InvalidatedAt != "at-first-removal" || edge.ID != "edge" {
 		t.Fatalf("return revived a stale edge: %+v", edge)
 	}
@@ -101,55 +101,99 @@ func TestAmbiguousRefreshAllocatesDistinctNodes(t *testing.T) {
 func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 	groupRef := Ref{Kind: "group", ID: "manual-group"}
 	missingRef := Ref{Kind: "node", ID: "old-node"}
-	manualRule := RoutingRule{ID: "manual", RuleSetIDs: []string{"manual-set"}, Outbound: missingRef}
-	oldRule := RoutingRule{ID: "old", RuleSetIDs: []string{"old-set"}, Outbound: groupRef}
-	newRule := RoutingRule{ID: "new", RuleSetIDs: []string{"new-set"}, Outbound: groupRef}
-	finalRule := RoutingRule{ID: "final", Final: true, Outbound: groupRef}
-	oldDNS := EmbeddedDNS{Enabled: true, DefaultResolverID: "old-dns"}
-	newDNS := EmbeddedDNS{Enabled: true, DefaultResolverID: "new-dns"}
-	customDNS := EmbeddedDNS{Enabled: true, DefaultResolverID: "local-dns"}
-	bindings := []UpstreamBinding{{Kind: "rule_set", LocalID: "old-set", Managed: true}, {Kind: "routing_rule", LocalID: "old", Managed: true},
-		{Kind: "rule_set", LocalID: "suppressed-set", Managed: true, Suppressed: true}, {Kind: "group", LocalID: "manual-group"},
-		{Kind: "group", LocalID: "deleted-group", Managed: true}}
-	prior := Configuration{ID: "config", Targets: []Target{{ID: "target", Format: "mihomo"}},
-		Groups:   []Group{{ID: "manual-group", Members: []Ref{missingRef}}, {ID: "deleted-group"}},
-		RuleSets: []RuleSet{{ID: "manual-set"}, {ID: "old-set"}}, Snapshot: &ConfigurationSnapshot{
+	manualRule := RoutingRule{ID: "manual", RuleSetIDs: []string{"manual-set"}}
+	oldRule := RoutingRule{ID: "old", RuleSetIDs: []string{"old-set"}}
+	newRule := RoutingRule{ID: "new", RuleSetIDs: []string{"new-set"}}
+	finalRule := RoutingRule{ID: "final", Final: true}
+	oldDNS := DNSDefinition{Enabled: true, DefaultResolverID: "old-dns", Resolvers: []DNSResolver{{ID: "old-dns", Name: "Old", Protocol: "udp", Address: "1.1.1.1"}}}
+	newDNS := DNSDefinition{Enabled: true, DefaultResolverID: "new-dns", Resolvers: []DNSResolver{{ID: "new-dns", Name: "New", Protocol: "udp", Address: "8.8.8.8"}}}
+	customDNS := DNSDefinition{Enabled: true, DefaultResolverID: "local-dns", Resolvers: []DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "9.9.9.9"}}}
+
+	bindings := []UpstreamBinding{
+		{Kind: "rule_set", LocalID: "old-set", Managed: true},
+		{Kind: "routing_rule", LocalID: "old", Managed: true},
+		{Kind: "rule_set", LocalID: "suppressed-set", Managed: true, Suppressed: true},
+		{Kind: "group", LocalID: "manual-group"},
+		{Kind: "group", LocalID: "deleted-group", Managed: true},
+	}
+	bindingMap := map[Ref]UpstreamBinding{
+		{Kind: "routing_rule", ID: "old"}:   {Kind: "routing_rule", LocalID: "old", Managed: true},
+		{Kind: "routing_rule", ID: "new"}:   {Kind: "routing_rule", LocalID: "new", Managed: true},
+		{Kind: "routing_rule", ID: "final"}: {Kind: "routing_rule", LocalID: "final", Managed: true},
+	}
+
+	prior := Configuration{
+		ID:               "config",
+		Targets:          []Target{{ID: "target", Format: "mihomo"}},
+		Groups:           []Group{{ID: "manual-group", Members: []Ref{missingRef}}, {ID: "deleted-group"}},
+		RoutingPolicyRef: "rp-1",
+		CategoryBindings: map[string]Ref{"manual": missingRef, "final": groupRef, "new": groupRef},
+		DnsPolicyRef:     "dp-1",
+		Snapshot: &ConfigurationSnapshot{
 			Bindings: bindings,
 			Edges:    []MemberEdge{{ID: "preserved-edge", GroupID: "manual-group", Target: missingRef}},
-			Policy: LocalPolicy{RoutingMode: RoutingOverlay, SubscriptionRouting: EmbeddedRouting{Rules: []RoutingRule{oldRule, finalRule}},
-				LocalRouting: EmbeddedRouting{Rules: []RoutingRule{manualRule}}, DNSMode: DNSLocal, SubscriptionDNS: oldDNS, LocalDNS: customDNS},
-		}}
-	incoming := Configuration{ID: "draft", Targets: []Target{{ID: "draft-target"}}, Groups: []Group{{ID: "manual-group"}},
-		RuleSets: []RuleSet{{ID: "new-set"}, {ID: "suppressed-set"}}, Routing: EmbeddedRouting{Rules: []RoutingRule{newRule, finalRule}}, DNS: newDNS,
-		Snapshot: &ConfigurationSnapshot{Bindings: bindings, Sources: []OwnedSource{{ID: "source", Nodes: []OwnedNode{{ID: "old-node", Missing: true}}}}}}
+		},
+	}
+	incoming := Configuration{
+		ID:      "draft",
+		Targets: []Target{{ID: "draft-target"}},
+		Groups:  []Group{{ID: "manual-group"}},
+		Snapshot: &ConfigurationSnapshot{
+			Bindings: bindings,
+			Sources:  []OwnedSource{{ID: "source", Nodes: []OwnedNode{{ID: "old-node", Missing: true}}}},
+		},
+	}
 	merged, err := MergeUpstreamDefinitions(prior, incoming, "now")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if merged.ID != prior.ID || !slices.Equal(merged.Targets, prior.Targets) || len(merged.Groups) != 1 ||
-		len(merged.RuleSets) != 2 || merged.RuleSets[0].ID != "new-set" || merged.RuleSets[1].ID != "manual-set" ||
+		merged.RoutingPolicyRef != "rp-1" || merged.DnsPolicyRef != "dp-1" ||
 		merged.Snapshot.Edges[0].ID != "preserved-edge" || merged.Snapshot.Edges[0].InvalidatedAt != "now" {
-		t.Fatalf("refresh changed independent definitions or retained a suppressed resource: %+v", merged)
+		t.Fatalf("refresh changed independent definitions or bindings: %+v", merged)
 	}
-	if rules := merged.Routing.Rules; len(rules) != 3 || rules[0].ID != "manual" || rules[0].Outbound != missingRef ||
-		rules[1].ID != "new" || !rules[2].Final || rules[2].Outbound != groupRef {
-		t.Fatalf("refresh lost custom rule precedence, fallback or outbound binding: %+v", rules)
+
+	rpPrior := RoutingPolicy{
+		ID: "rp-1", Name: "Policy", Mode: RoutingOverlay,
+		Origin:            &PolicyOrigin{SourceConfigID: "config"},
+		SubscriptionRules: []RoutingRule{oldRule, finalRule},
+		LocalRules:        []RoutingRule{manualRule},
 	}
-	if merged.DNS.DefaultResolverID != customDNS.DefaultResolverID || merged.Snapshot.Policy.SubscriptionDNS.DefaultResolverID != newDNS.DefaultResolverID {
-		t.Fatalf("refresh mixed DNS layers: %+v", merged.Snapshot.Policy)
+	rpMerged, err := MergeRoutingPolicySubscription(rpPrior, []RoutingRule{newRule, finalRule}, bindingMap, rpPrior.Origin, "now")
+	if err != nil {
+		t.Fatal(err)
 	}
-	merged.Snapshot.Policy.DNSMode = PolicyFollow
-	follow, err := merged.Snapshot.Policy.EffectiveDNS()
+	rules, err := rpMerged.EffectiveRules()
+	if err != nil || len(rules) != 3 || rules[0].ID != "manual" || rules[1].ID != "new" || !rules[2].Final {
+		t.Fatalf("refresh lost custom rule precedence or fallback: %+v, %v", rules, err)
+	}
+
+	dpPrior := DnsPolicy{
+		ID: "dp-1", Name: "DNS", Mode: DNSLocal,
+		Origin:          &PolicyOrigin{SourceConfigID: "config"},
+		SubscriptionDNS: oldDNS,
+		LocalDNS:        customDNS,
+	}
+	dpMerged, err := MergeDnsPolicySubscription(dpPrior, newDNS, dpPrior.Origin, "now")
+	if err != nil {
+		t.Fatal(err)
+	}
+	effDNS, err := dpMerged.EffectiveDNS()
+	if err != nil || effDNS.DefaultResolverID != customDNS.DefaultResolverID || dpMerged.SubscriptionDNS.DefaultResolverID != newDNS.DefaultResolverID {
+		t.Fatalf("refresh mixed DNS layers: %+v, %v", dpMerged, err)
+	}
+	dpMerged.Mode = PolicyFollow
+	follow, err := dpMerged.EffectiveDNS()
 	if err != nil || follow.DefaultResolverID != newDNS.DefaultResolverID {
 		t.Fatalf("follow did not select the current DNS snapshot: %+v, %v", follow, err)
 	}
-	merged.Snapshot.Policy.LocalRouting.Rules = append(merged.Snapshot.Policy.LocalRouting.Rules, finalRule)
-	if _, err := merged.Snapshot.Policy.EffectiveRouting(); !errors.Is(err, ErrRoutingRule) {
+	rpMerged.LocalRules = append(rpMerged.LocalRules, RoutingRule{ID: "local-final", Final: true})
+	if _, err := rpMerged.EffectiveRules(); !errors.Is(err, ErrRoutingRule) {
 		t.Fatalf("overlay allowed a second fallback: %v", err)
 	}
-	merged.Snapshot.Policy.RoutingMode = RoutingReplace
-	replaced, err := merged.Snapshot.Policy.EffectiveRouting()
-	if err != nil || len(replaced.Rules) != 2 || replaced.Rules[0].ID != "manual" || !replaced.Rules[1].Final {
+	rpMerged.Mode = RoutingReplace
+	replaced, err := rpMerged.EffectiveRules()
+	if err != nil || len(replaced) != 2 || replaced[0].ID != "manual" || !replaced[1].Final {
 		t.Fatalf("replace did not choose the complete local policy: %+v, %v", replaced, err)
 	}
 }

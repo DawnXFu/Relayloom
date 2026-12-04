@@ -2,7 +2,6 @@ package resources
 
 import (
 	"errors"
-	"reflect"
 	"slices"
 )
 
@@ -120,7 +119,7 @@ func refreshMatchedNode(prior, fresh OwnedNode, restore NodeID, allocate func() 
 		}
 	}
 	fresh.ID, fresh.DefinitionID, fresh.Managed = prior.ID, prior.DefinitionID, true
-	connectionChanged := !reflect.DeepEqual(prior.Connection, fresh.Connection)
+	connectionChanged := !prior.Connection.Equal(fresh.Connection)
 	if connectionChanged {
 		id, err := allocate()
 		if err != nil {

@@ -24,15 +24,15 @@ func TestGroupValidationAndDynamicScope(t *testing.T) {
 		{ID: "child", Name: "Child", Mode: "select", Members: []Ref{node, root}},
 		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{node, source, child}},
 	}
-	if issue := ValidateEmbeddedGroups(catalog, cyclicGroups, nil); issue == nil || issue.Code != "CYCLE_DETECTED" {
-		t.Fatalf("cycle result: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, cyclicGroups, GroupOptions{}); result.OK() || result.Code() != "CYCLE_DETECTED" {
+		t.Fatalf("cycle result: %+v", result)
 	}
 	validGroups := []Group{
 		{ID: "child", Name: "Child", Mode: "select", Members: []Ref{node}},
 		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{node, source, child}},
 	}
-	if issue := ValidateEmbeddedGroups(catalog, validGroups, nil); issue != nil {
-		t.Fatalf("unexpected issue: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, validGroups, GroupOptions{}); !result.OK() {
+		t.Fatalf("unexpected issue: %+v", result)
 	}
 	if scope := expandRefs(catalog, validGroups, []Ref{root, missing}); !slices.Equal(scope.Nodes, []string{"node", "other"}) || !slices.Equal(scope.Missing, []Ref{missing}) {
 		t.Fatalf("scope: %+v", scope)
@@ -40,19 +40,19 @@ func TestGroupValidationAndDynamicScope(t *testing.T) {
 	missingGroups := []Group{
 		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{missing}},
 	}
-	if issue := ValidateEmbeddedGroups(catalog, missingGroups, nil); issue == nil || issue.Code != "INVALID_REFERENCE" {
-		t.Fatalf("new missing reference result: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, missingGroups, GroupOptions{}); result.OK() || result.Code() != "INVALID_REFERENCE" {
+		t.Fatalf("new missing reference result: %+v", result)
 	}
-	if issue := ValidateEmbeddedGroups(catalog, missingGroups, missingGroups); issue != nil {
-		t.Fatalf("retaining an existing missing reference failed: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, missingGroups, GroupOptions{Previous: missingGroups}); !result.OK() {
+		t.Fatalf("retaining an existing missing reference failed: %+v", result)
 	}
 	missingChildGroup := []Group{
 		{ID: "root", Name: "Root", Mode: "select", Members: []Ref{child}},
 	}
-	if issue := ValidateEmbeddedGroups(catalog, missingChildGroup, nil); issue == nil || issue.Code != "INVALID_REFERENCE" {
-		t.Fatalf("new missing child group result: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, missingChildGroup, GroupOptions{}); result.OK() || result.Code() != "INVALID_REFERENCE" {
+		t.Fatalf("new missing child group result: %+v", result)
 	}
-	if issue := ValidateEmbeddedGroups(catalog, missingChildGroup, validGroups); issue != nil {
-		t.Fatalf("retaining an existing missing child group reference failed: %+v", issue)
+	if result := ValidateEmbeddedGroups(catalog, missingChildGroup, GroupOptions{Previous: validGroups}); !result.OK() {
+		t.Fatalf("retaining an existing missing child group reference failed: %+v", result)
 	}
 }

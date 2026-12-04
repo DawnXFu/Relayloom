@@ -18,8 +18,8 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 18 {
 				t.Fatalf("edition identity or set count: %s %d", pack.Pack.ID, len(pack.RuleSets))
 			}
-			if code := ValidateRulePack(pack); code != "" {
-				t.Fatal(code)
+			if result := ValidateRulePack(pack); !result.OK() {
+				t.Fatal(result)
 			}
 			data, err := json.Marshal(pack)
 			if err != nil || len(data) >= MaxRulePackBytes {
@@ -77,7 +77,7 @@ func TestRulePackRejectsLimitsAndNonportableURLs(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			pack := BuiltinRulePacks()[0]
 			test.change(&pack)
-			if code := ValidateRulePack(pack); code != test.code {
+			if code := ValidateRulePack(pack).Code(); code != test.code {
 				t.Fatalf("got %q, want %q", code, test.code)
 			}
 		})

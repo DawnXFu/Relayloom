@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strconv"
 
 	"relayloom/internal/domain/resources"
 )
@@ -15,10 +14,10 @@ type sealedConfiguration struct {
 	Private *resources.ConfigurationSnapshot `json:"private,omitempty"`
 }
 
-func (w *Workspace) TargetOwner(ctx context.Context, id string) (string, error) {
+func (w *ConfigRepo) TargetOwner(ctx context.Context, id string) (string, error) {
 	var owner string
 	err := w.db.QueryRowContext(ctx, `SELECT owner_id FROM object_identity WHERE id=? AND kind='target' AND tombstone=0`, id).Scan(&owner)
-	return owner, err
+	return owner, notFound(err)
 }
 
 func (w *Workspace) openConfiguration(id string, sealed []byte) (resources.Configuration, error) {
@@ -36,13 +35,13 @@ func (w *Workspace) openConfiguration(id string, sealed []byte) (resources.Confi
 }
 
 // TargetFormat resolves only the owning configuration and rejects tombstones.
-func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, error) {
+func (w *ConfigRepo) TargetFormat(ctx context.Context, targetID string) (string, error) {
 	var id string
 	var payload []byte
 	err := w.db.QueryRowContext(ctx, `SELECT c.id,c.payload FROM object_identity AS t JOIN configuration AS c ON c.id=t.owner_id
 		WHERE t.id=? AND t.kind='target' AND t.tombstone=0`, targetID).Scan(&id, &payload)
 	if err != nil {
-		return "", err
+		return "", notFound(err)
 	}
 	cfg, err := w.openConfiguration(id, payload)
 	if err != nil {
@@ -56,11 +55,7 @@ func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, 
 	return "", fmt.Errorf("target identity has no definition")
 }
 
-func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configuration, error) {
-	var exists bool
-	if err := w.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='configuration')`).Scan(&exists); err != nil || !exists {
-		return nil, err
-	}
+func (w *ConfigRepo) Configurations(ctx context.Context) ([]resources.Configuration, error) {
 	rows, err := w.db.QueryContext(ctx, `SELECT id,payload FROM configuration ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -82,57 +77,26 @@ func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configurati
 	return items, rows.Err()
 }
 
-func (w *Workspace) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error) {
+// ConfigurationByID reads and decrypts a single configuration by its ID. A
+// missing row surfaces as ErrNotFound so callers can distinguish an absent
+// configuration from a read or decryption failure.
+func (w *ConfigRepo) ConfigurationByID(ctx context.Context, id string) (resources.Configuration, error) {
+	var sealed []byte
+	if err := w.db.QueryRowContext(ctx, `SELECT payload FROM configuration WHERE id=?`, id).Scan(&sealed); err != nil {
+		return resources.Configuration{}, notFound(err)
+	}
+	return w.openConfiguration(id, sealed)
+}
+
+func (w *ConfigRepo) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error) {
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
 			return err
 		}
-		config.Revision = strconv.FormatInt(seq, 10)
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS configuration (
-			id TEXT PRIMARY KEY REFERENCES object_identity(id), payload BLOB NOT NULL
-		) STRICT;
-		CREATE TABLE IF NOT EXISTS configuration_reference (
-			config_id TEXT NOT NULL REFERENCES configuration(id) ON DELETE CASCADE,
-			ref_id TEXT NOT NULL REFERENCES object_identity(id), PRIMARY KEY(config_id,ref_id)
-		) STRICT;
-		CREATE INDEX IF NOT EXISTS configuration_reference_target ON configuration_reference(ref_id);`); err != nil {
-			return err
-		}
-		if previous == nil {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'configuration')`, config.ID); err != nil {
-				return err
-			}
-		} else {
-			var payload []byte
-			if err := tx.QueryRowContext(ctx, `SELECT payload FROM configuration WHERE id=?`, config.ID).Scan(&payload); err != nil {
-				return err
-			}
-			stored, err := w.openConfiguration(config.ID, payload)
-			if err != nil {
-				return err
-			}
-			if stored.Revision != previous.Revision {
-				return ErrRevisionConflict
-			}
-		}
-		sealed, err := w.sealRoutingValue(config.ID, "configuration", sealedConfiguration{Configuration: config, Private: config.Snapshot})
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO configuration VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, config.ID, sealed); err != nil {
-			return err
-		}
-		if err := w.saveTargetIdentities(ctx, tx, config); err != nil {
-			return err
-		}
-		if err := removeRevokedGeneration(ctx, tx); err != nil {
-			return err
-		}
-		if err := removeRevokedSubscriptions(ctx, tx); err != nil {
-			return err
-		}
-		return w.saveConfigurationReferences(ctx, tx, config)
+		var err error
+		config, err = w.saveConfigurationTx(ctx, tx, config, previous, seq)
+		return err
 	})
 	return config, err
 }
@@ -154,8 +118,17 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 	if _, err := tx.ExecContext(ctx, `DELETE FROM configuration_reference WHERE config_id=?`, config.ID); err != nil {
 		return err
 	}
-	if config.Snapshot != nil {
-		return nil
+	var strictRefs []string
+	if config.RoutingPolicyRef != "" {
+		strictRefs = append(strictRefs, config.RoutingPolicyRef)
+	}
+	if config.DnsPolicyRef != "" {
+		strictRefs = append(strictRefs, config.DnsPolicyRef)
+	}
+	for _, ref := range strictRefs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO configuration_reference VALUES (?,?) ON CONFLICT DO NOTHING`, config.ID, ref); err != nil {
+			return err
+		}
 	}
 	var refs []string
 	addRef := func(ref resources.Ref) {
@@ -171,20 +144,29 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 			addRef(member)
 		}
 	}
-	for _, rule := range config.Routing.Rules {
-		addRef(rule.Outbound)
+	for _, ref := range config.CategoryBindings {
+		addRef(ref)
 	}
-	if config.DNS.Enabled {
-		for _, resolver := range config.DNS.Resolvers {
-			addRef(resolver.Outbound)
-		}
+	for _, ref := range config.ResolverOutboundBindings {
+		addRef(ref)
 	}
 	for _, preference := range config.ConnectionPreferences {
 		refs = append(refs, preference.NodeID, preference.DefinitionID)
 	}
+	seen := make(map[string]bool, len(refs))
 	for _, ref := range refs {
-		if ref == "" {
+		if ref == "" || seen[ref] {
 			continue
+		}
+		seen[ref] = true
+		if config.Snapshot != nil {
+			var known bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM object_identity WHERE id=?)`, ref).Scan(&known); err != nil {
+				return err
+			}
+			if !known {
+				continue
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO configuration_reference VALUES (?,?) ON CONFLICT DO NOTHING`, config.ID, ref); err != nil {
 			return err
@@ -202,6 +184,6 @@ func (w *Workspace) sealRoutingValue(id, kind string, value any) ([]byte, error)
 	return w.SealPayload(PayloadIdentity{ObjectID: id, Kind: kind, Version: 1}, plain)
 }
 
-func (w *Workspace) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
+func (w *ConfigRepo) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
 	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "configuration")
 }

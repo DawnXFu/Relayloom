@@ -1,0 +1,165 @@
+// Package delivery serves locally published artifacts over loopback HTTP.
+//
+// The server owns everything that needs syscalls: the TCP listener, the port
+// retry policy and the HTTP routing with its bearer validation. Callers supply
+// a Provider that resolves a validated bearer token into the artifact to serve,
+// so transport services never import net or net/http themselves.
+package delivery
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ErrPortConflict reports that another process already holds the port.
+var ErrPortConflict = errors.New("delivery: subscription port is already in use")
+
+// ErrPortDenied reports that the account may not bind the port.
+var ErrPortDenied = errors.New("delivery: subscription port is not permitted")
+
+// Provider resolves a bearer token into the artifact to serve and its media
+// type. An empty payload serves 404. The provider runs after the request has
+// passed host, method and token-shape validation.
+type Provider func(ctx context.Context, token []byte) (content []byte, media string)
+
+// Server is one loopback HTTP delivery endpoint. A Server is safe for concurrent
+// use; Bind and Close may run while requests are being served.
+type Server struct {
+	provider Provider
+
+	mu       sync.Mutex
+	listener net.Listener
+	http     *http.Server
+	address  string
+	port     int
+}
+
+// NewServer returns a delivery server that asks provider for every payload.
+func NewServer(provider Provider) *Server {
+	return &Server{provider: provider}
+}
+
+// Endpoint is the loopback host:port a client uses to reach a bound port.
+func Endpoint(port int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// Bind starts serving on the loopback address. Any previous listener is closed
+// first. onStopped, when not nil, runs once if serving ends without Close.
+func (s *Server) Bind(port int, onStopped func()) error {
+	address := Endpoint(port)
+	listener, err := net.Listen("tcp4", address)
+	if err != nil {
+		return classifyListenError(err)
+	}
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serve(w, r, address)
+	}), ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
+		ErrorLog: log.New(io.Discard, "", 0)}
+	s.mu.Lock()
+	previousListener, previousServer := s.listener, s.http
+	s.listener, s.http, s.address, s.port = listener, server, address, port
+	s.mu.Unlock()
+	if previousListener != nil {
+		_ = previousListener.Close()
+	}
+	if previousServer != nil {
+		_ = previousServer.Close()
+	}
+	go func() {
+		err := server.Serve(listener)
+		if errors.Is(err, http.ErrServerClosed) || err == nil {
+			return
+		}
+		s.mu.Lock()
+		stopped := s.http == server
+		if stopped {
+			s.listener, s.http = nil, nil
+		}
+		s.mu.Unlock()
+		if stopped && onStopped != nil {
+			onStopped()
+		}
+	}()
+	return nil
+}
+
+// Close stops serving. It is idempotent and safe to call before Bind.
+func (s *Server) Close() {
+	s.mu.Lock()
+	listener, server := s.listener, s.http
+	s.listener, s.http = nil, nil
+	s.mu.Unlock()
+	if listener != nil {
+		_ = listener.Close()
+	}
+	// Closing the HTTP server drops the idle keep-alive connections the
+	// listener close would leave open, so a closed endpoint answers no further
+	// request even from a client that already had a connection.
+	if server != nil {
+		_ = server.Close()
+	}
+}
+
+// Listening reports whether a listener is currently serving.
+func (s *Server) Listening() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.listener != nil
+}
+
+// Port is the port of the current or most recent binding.
+func (s *Server) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
+}
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request, address string) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	token, valid := strings.CutPrefix(r.URL.Path, "/s/")
+	if r.Host != address || !valid || len(token) != 43 || r.URL.RawPath != "" || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.IsAbs() {
+		http.NotFound(w, r)
+		return
+	}
+	secret, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	defer clear(secret)
+	if err != nil || len(secret) != 32 {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	content, media := s.provider(r.Context(), secret)
+	defer clear(content)
+	if len(content) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", media)
+	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(content)
+	}
+}
+
+// TokensEqual compares two bearer tokens without leaking timing information.
+func TokensEqual(stored, presented []byte) bool {
+	return subtle.ConstantTimeCompare(stored, presented) == 1
+}

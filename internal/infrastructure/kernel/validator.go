@@ -13,8 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"relayloom/internal/application/generation"
 )
 
 type BinaryConfig struct {
@@ -53,23 +51,23 @@ func NewValidator(config KernelConfig) *Validator {
 
 // WithApprovedBinary runs an internal fixed-purpose operation on the verified
 // staged binary. The callback must finish and reap all children before return.
-func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(context.Context, string, string) error) []generation.Diagnostic {
+func (v *Validator) WithApprovedBinary(ctx context.Context, operation func(context.Context, string, string) error) []Diagnostic {
 	return v.withApprovedBinary(ctx, v.config.Timeout, operation)
 }
 
 // WithApprovedBinaryTimeout is WithApprovedBinary with a longer usable window
 // for a whole batch of probes. Staging and version checks are unchanged; only
 // the deadline differs. Values outside (0, 15m] fall back to the default.
-func (v *Validator) WithApprovedBinaryTimeout(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) []generation.Diagnostic {
+func (v *Validator) WithApprovedBinaryTimeout(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) []Diagnostic {
 	if timeout <= 0 || timeout > 15*time.Minute {
 		timeout = v.config.Timeout
 	}
 	return v.withApprovedBinary(ctx, timeout, operation)
 }
 
-func (v *Validator) withApprovedBinary(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) (issues []generation.Diagnostic) {
-	fail := func(code string) []generation.Diagnostic {
-		return []generation.Diagnostic{{Code: code, Field: "kernel"}}
+func (v *Validator) withApprovedBinary(ctx context.Context, timeout time.Duration, operation func(context.Context, string, string) error) (issues []Diagnostic) {
+	fail := func(code string) []Diagnostic {
+		return []Diagnostic{{Code: code, Field: "kernel"}}
 	}
 	binary := v.config.SingBox
 	if binary.Path == "" {
@@ -244,4 +242,12 @@ func Command(ctx context.Context, home, executable string, args ...string) *exec
 		"XDG_CACHE_HOME=" + home, "XDG_DATA_HOME=" + home, "XDG_STATE_HOME=" + home,
 	}
 	return cmd
+}
+
+// Diagnostic reports a kernel validation failure. The package owns this type
+// instead of borrowing the application layer's so infrastructure keeps no
+// dependency on application code; callers translate it upstream.
+type Diagnostic struct {
+	Code  string
+	Field string
 }

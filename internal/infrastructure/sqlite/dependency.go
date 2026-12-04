@@ -16,7 +16,7 @@ type SourceDeletionImpact struct {
 	ConfigurationIDs []string
 }
 
-func (w *Workspace) WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCatalog, error) {
+func (w *GenerationRepo) WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCatalog, error) {
 	catalog := resources.WorkspaceCatalog{
 		Identities:  make(map[string]resources.Identity),
 		SourceNodes: make(map[string][]string),
@@ -41,7 +41,7 @@ func (w *Workspace) WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCa
 	return catalog, err
 }
 
-func (w *Workspace) SourceImpact(ctx context.Context, sourceID string) (SourceDeletionImpact, error) {
+func (w *GenerationRepo) SourceImpact(ctx context.Context, sourceID string) (SourceDeletionImpact, error) {
 	var impact SourceDeletionImpact
 	err := inTransaction(ctx, w.db, func(tx *sql.Tx) error {
 		identity, err := readIdentity(ctx, tx, sourceID)
@@ -49,7 +49,7 @@ func (w *Workspace) SourceImpact(ctx context.Context, sourceID string) (SourceDe
 			return err
 		}
 		if identity.Missing || identity.Kind != "source" {
-			return sql.ErrNoRows
+			return ErrNotFound
 		}
 		identities, err := readIdentities(ctx, tx)
 		if err != nil {
@@ -76,7 +76,7 @@ func (w *Workspace) SourceImpact(ctx context.Context, sourceID string) (SourceDe
 	return impact, err
 }
 
-func (w *Workspace) ReferencingConfigurations(ctx context.Context, ids ...string) ([]string, error) {
+func (w *GenerationRepo) ReferencingConfigurations(ctx context.Context, ids ...string) ([]string, error) {
 	if len(ids) == 0 {
 		return []string{}, nil
 	}
@@ -90,9 +90,8 @@ func (w *Workspace) ReferencingConfigurations(ctx context.Context, ids ...string
 }
 
 func readReferencingConfigurations(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
-	exists, err := dependencyTableExists(ctx, tx, "configuration_reference")
-	if err != nil || !exists || len(ids) == 0 {
-		return []string{}, err
+	if len(ids) == 0 {
+		return []string{}, nil
 	}
 	selection, err := json.Marshal(ids)
 	if err != nil {
@@ -159,14 +158,8 @@ func readIdentities(ctx context.Context, tx *sql.Tx) (map[string]resources.Ident
 	return identities, rows.Err()
 }
 
-func dependencyTableExists(ctx context.Context, tx *sql.Tx, table string) (bool, error) {
-	var exists bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=? AND type='table')`, table).Scan(&exists)
-	return exists, err
-}
-
 // DeleteOwnedObjects removes a confirmed ownership subtree.
-func (w *Workspace) DeleteOwnedObjects(ctx context.Context, id string, expectedSeq int64, kinds ...string) (string, error) {
+func (w *GenerationRepo) DeleteOwnedObjects(ctx context.Context, id string, expectedSeq int64, kinds ...string) (string, error) {
 	var seq int64
 	err := w.changeTransaction(ctx, func(tx *sql.Tx) error {
 		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
@@ -184,9 +177,13 @@ func readIdentity(ctx context.Context, tx *sql.Tx, id string) (resources.Identit
 	return identity, err
 }
 
+// advanceConfirmedChange claims the next change sequence for a confirmed
+// operation. A stale expectation leaves the row untouched and reports
+// ErrNotFound, the sentinel every caller treats as a stale confirmation.
 func advanceConfirmedChange(ctx context.Context, tx *sql.Tx, expectedSeq int64, seq *int64) error {
-	return tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1
+	err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1
 		WHERE id=1 AND change_seq=? RETURNING change_seq`, expectedSeq).Scan(seq)
+	return notFound(err)
 }
 
 func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, kinds ...string) error {
@@ -196,7 +193,7 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 	}
 	root := identities[id]
 	if root.Missing || !slices.Contains(kinds, root.Kind) {
-		return sql.ErrNoRows
+		return ErrNotFound
 	}
 	owned := ownershipCascade(identities, id)
 	ids := make([]string, 0, len(owned))
@@ -220,14 +217,8 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 		if !ownedKinds[row.kind] {
 			continue
 		}
-		exists, err := dependencyTableExists(ctx, tx, row.table)
-		if err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM "+row.table+" WHERE "+row.key+" IN (SELECT value FROM json_each(?))", string(selection)); err != nil {
 			return err
-		}
-		if exists {
-			if _, err := tx.ExecContext(ctx, "DELETE FROM "+row.table+" WHERE "+row.key+" IN (SELECT value FROM json_each(?))", string(selection)); err != nil {
-				return err
-			}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET tombstone=1 WHERE id IN (SELECT value FROM json_each(?))`, string(selection)); err != nil {

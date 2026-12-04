@@ -6,28 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 
-	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
 )
 
-const detectionSchema = `
-	CREATE TABLE IF NOT EXISTS detection_task (
-		id TEXT PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL,
-		task BLOB NOT NULL, inputs BLOB NOT NULL
-	) STRICT;
-	CREATE INDEX IF NOT EXISTS active_detection_tasks ON detection_task(state);
-	CREATE TABLE IF NOT EXISTS detection_result (
-		definition_id TEXT NOT NULL, params_fingerprint TEXT NOT NULL, endpoint_id TEXT NOT NULL,
-		checked_at TEXT NOT NULL, payload BLOB NOT NULL,
-		PRIMARY KEY(definition_id,params_fingerprint,endpoint_id)
-	) STRICT;`
-
-func (w *Workspace) EnsureDetection(ctx context.Context) error {
-	_, err := w.db.ExecContext(ctx, detectionSchema)
-	return err
-}
-
-func (w *Workspace) PutDetectionTask(ctx context.Context, task detectionapp.Task, inputs detectionapp.Inputs) error {
+func (w *DetectionRepo) PutDetectionTask(ctx context.Context, task detection.Task, inputs detection.Inputs) error {
 	data, err := w.sealRoutingValue(task.ID, "detection-task", task)
 	if err != nil {
 		return err
@@ -49,9 +31,9 @@ func (w *Workspace) PutDetectionTask(ctx context.Context, task detectionapp.Task
 	})
 }
 
-func (w *Workspace) ReadDetectionTask(ctx context.Context, key string, byRequest bool) (detectionapp.Task, detectionapp.Inputs, error) {
-	var task detectionapp.Task
-	var inputs detectionapp.Inputs
+func (w *DetectionRepo) ReadDetectionTask(ctx context.Context, key string, byRequest bool) (detection.Task, detection.Inputs, error) {
+	var task detection.Task
+	var inputs detection.Inputs
 	var id string
 	var data, args []byte
 	column := "id"
@@ -59,7 +41,7 @@ func (w *Workspace) ReadDetectionTask(ctx context.Context, key string, byRequest
 		column = "request_id"
 	}
 	if err := w.db.QueryRowContext(ctx, `SELECT id,task,inputs FROM detection_task WHERE `+column+`=?`, key).Scan(&id, &data, &args); err != nil {
-		return task, inputs, err
+		return task, inputs, notFound(err)
 	}
 	err := w.openDetectionJSON(id, "detection-task", data, &task)
 	if err == nil {
@@ -68,7 +50,7 @@ func (w *Workspace) ReadDetectionTask(ctx context.Context, key string, byRequest
 	return task, inputs, err
 }
 
-func (w *Workspace) ListDetectionTasks(ctx context.Context, state string, limit int) ([]detectionapp.Task, error) {
+func (w *DetectionRepo) ListDetectionTasks(ctx context.Context, state string, limit int) ([]detection.Task, error) {
 	if limit <= 0 || limit > 256 {
 		limit = 256
 	}
@@ -78,11 +60,11 @@ func (w *Workspace) ListDetectionTasks(ctx context.Context, state string, limit 
 		return nil, err
 	}
 	defer rows.Close()
-	tasks := []detectionapp.Task{}
+	tasks := []detection.Task{}
 	for rows.Next() {
 		var id string
 		var sealed []byte
-		var task detectionapp.Task
+		var task detection.Task
 		if err := rows.Scan(&id, &sealed); err != nil {
 			return nil, err
 		}
@@ -94,7 +76,7 @@ func (w *Workspace) ListDetectionTasks(ctx context.Context, state string, limit 
 	return tasks, rows.Err()
 }
 
-func (w *Workspace) UpdateDetectionTask(ctx context.Context, task detectionapp.Task, expected string) error {
+func (w *DetectionRepo) UpdateDetectionTask(ctx context.Context, task detection.Task, expected string) error {
 	sealed, err := w.sealRoutingValue(task.ID, "detection-task", task)
 	if err != nil {
 		return err
@@ -109,7 +91,7 @@ func (w *Workspace) UpdateDetectionTask(ctx context.Context, task detectionapp.T
 	return nil
 }
 
-func (w *Workspace) SaveDetectionResult(ctx context.Context, result detection.Result) error {
+func (w *DetectionRepo) SaveDetectionResult(ctx context.Context, result detection.Result) error {
 	key := result.DefinitionID + "/" + result.Fingerprint + "/" + result.EndpointID
 	payload, err := w.sealRoutingValue(key, "detection-result", result)
 	if err != nil {
@@ -122,7 +104,7 @@ func (w *Workspace) SaveDetectionResult(ctx context.Context, result detection.Re
 	return err
 }
 
-func (w *Workspace) DetectionResults(ctx context.Context, definitions map[string]string) ([]detection.Result, error) {
+func (w *DetectionRepo) DetectionResults(ctx context.Context, definitions map[string]string) ([]detection.Result, error) {
 	rows, err := w.db.QueryContext(ctx, `SELECT definition_id,params_fingerprint,endpoint_id,payload FROM detection_result
 		ORDER BY definition_id,endpoint_id`)
 	if err != nil {

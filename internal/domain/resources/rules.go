@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // RuleFileError reports the 1-based line that failed to parse. Callers turn it
@@ -73,8 +74,13 @@ type GeoRule struct {
 }
 
 type RuleSet struct {
-	ID               string          `json:"id"`
-	Name             string          `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// BuiltinKey is the immutable catalog key of a builtin pack set. It keeps
+	// preset matching stable after a set is renamed or the workspace language
+	// changes. Empty for user-authored sets.
+	BuiltinKey       string          `json:"builtinKey,omitempty"`
+	Revision         string          `json:"revision,omitempty"`
 	SourceKind       string          `json:"sourceKind"`
 	Atoms            []RuleAtom      `json:"atoms,omitempty"`
 	Remote           *RemoteRule     `json:"remote,omitempty"`
@@ -165,107 +171,139 @@ func validGeoURL(raw string) bool {
 		address.Hostname() != "" && address.User == nil && address.Fragment == ""
 }
 
-func ValidateRuleSet(set RuleSet) string {
-	if !validRuleName(set.Name) || len(set.Atoms) > 10000 {
-		return "INVALID_INPUT"
+// ValidateRuleSet validates a workspace rule set.
+func ValidateRuleSet(set RuleSet) ValidationResult {
+	return validateRuleSet(set, "")
+}
+
+func validateRuleSet(set RuleSet, prefix string) ValidationResult {
+	path := func(field string) string {
+		if prefix == "" {
+			return field
+		}
+		return prefix + "." + field
+	}
+	if !validRuleName(set.Name) {
+		return invalidIssue("INVALID_INPUT", path("name"))
+	}
+	if len(set.Atoms) > 10000 {
+		return invalidIssue("INVALID_INPUT", path("atoms"))
 	}
 	if set.SourceKind != "remote" && (set.DownloadOutbound != nil || set.RefreshSeconds != nil) {
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", path("sourceKind"))
 	}
 	if ref := set.DownloadOutbound; ref != nil {
 		if ref.ID == "" || (ref.Kind != "node" && ref.Kind != "group" && (ref.Kind != "builtin" || ref.ID != "DIRECT")) {
-			return "INVALID_BINDING"
+			return refIssue("INVALID_BINDING", path("downloadOutbound"), *ref)
 		}
 	}
 	if seconds := set.RefreshSeconds; seconds != nil && (*seconds < 0 || *seconds > 2147483647) {
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", path("refreshSeconds"))
 	}
 	switch set.SourceKind {
 	case "manual", "file":
 		if set.Remote != nil || set.RemoteVariants != nil || set.Geo != nil {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("sourceKind"))
 		}
 	case "remote":
 		if len(set.Atoms) != 0 || set.Geo != nil {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("atoms"))
 		}
 		if set.Remote == nil && set.RemoteVariants == nil {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("remote"))
 		}
 		if set.Remote != nil {
-			if code := validRemoteRule(set.Remote, nil); code != "" {
-				return code
+			if result := validRemoteRule(set.Remote, nil); !result.OK() {
+				return prefixResult(result, path("remote"))
 			}
 		}
 		if set.RemoteVariants != nil {
 			if set.RemoteVariants.Mihomo == nil && set.RemoteVariants.Singbox == nil {
-				return "INVALID_INPUT"
+				return invalidIssue("INVALID_INPUT", path("remoteVariants"))
 			}
 			if set.RemoteVariants.Mihomo != nil {
-				if code := validRemoteRule(set.RemoteVariants.Mihomo, mihomoRemoteFormats); code != "" {
-					return code
+				if result := validRemoteRule(set.RemoteVariants.Mihomo, mihomoRemoteFormats); !result.OK() {
+					return prefixResult(result, path("remoteVariants.mihomo"))
 				}
 			}
 			if set.RemoteVariants.Singbox != nil {
-				if code := validRemoteRule(set.RemoteVariants.Singbox, singboxRemoteFormats); code != "" {
-					return code
+				if result := validRemoteRule(set.RemoteVariants.Singbox, singboxRemoteFormats); !result.OK() {
+					return prefixResult(result, path("remoteVariants.singbox"))
 				}
 			}
 		}
 	case "geo":
 		if len(set.Atoms) != 0 || set.Remote != nil || set.RemoteVariants != nil || set.Geo == nil {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("sourceKind"))
 		}
 		if set.Geo.Kind != "geosite" && set.Geo.Kind != "geoip" {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("geo.kind"))
 		}
 		if !ValidGeoCode(set.Geo.Code) {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("geo.code"))
 		}
 		if set.Geo.SingboxURL != "" && !validGeoURL(set.Geo.SingboxURL) {
-			return "INVALID_INPUT"
+			return invalidIssue("INVALID_INPUT", path("geo.singboxUrl"))
 		}
 	default:
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", path("sourceKind"))
 	}
-	for _, atom := range set.Atoms {
+	for index, atom := range set.Atoms {
 		if !ValidRuleAtom(atom) {
-			return "INVALID_RULE_ATOM"
+			return invalidIssue("INVALID_RULE_ATOM", fmt.Sprintf("%s[%d]", path("atoms"), index))
 		}
 	}
-	return ""
+	return ValidationResult{}
 }
 
 // validRemoteRule validates one remote payload. A nil format set accepts every
 // target format for a shared payload.
-func validRemoteRule(rule *RemoteRule, formats map[string]bool) string {
+func validRemoteRule(rule *RemoteRule, formats map[string]bool) ValidationResult {
 	if rule == nil || len(rule.URL) > 8192 {
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", "url")
 	}
 	address, err := url.Parse(rule.URL)
 	if err != nil || address.Hostname() == "" || (address.Scheme != "https" && address.Scheme != "http") || address.User != nil || address.Fragment != "" {
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", "url")
 	}
 	formatAllowed := mihomoRemoteFormats[rule.Format] || singboxRemoteFormats[rule.Format]
 	if formats != nil {
 		formatAllowed = formats[rule.Format]
 	}
 	if !formatAllowed {
-		return "UNSUPPORTED_CAPABILITY"
+		return invalidIssue("UNSUPPORTED_CAPABILITY", "format")
 	}
 	switch rule.MatchKind {
 	case "domain", "ip", "mixed":
 	default:
-		return "INVALID_INPUT"
+		return invalidIssue("INVALID_INPUT", "matchKind")
 	}
 	if rule.Format == "mihomo_mrs" && rule.MatchKind == "mixed" {
-		return "UNSUPPORTED_CAPABILITY"
+		return invalidIssue("UNSUPPORTED_CAPABILITY", "matchKind")
 	}
-	return ""
+	return ValidationResult{}
 }
 
 func validRuleName(value string) bool {
 	return strings.TrimSpace(value) != "" && len(value) <= 160 && !strings.ContainsAny(value, "\r\n\x00")
+}
+
+// PolicyName derives a policy name from a configuration name and a suffix such
+// as " Routing" or " DNS". The base is truncated on a UTF-8 boundary so the
+// result stays within the 160-byte policy name limit.
+func PolicyName(base, suffix string) string {
+	max := 160 - len(suffix)
+	if max < 0 {
+		max = 0
+	}
+	if len(base) <= max {
+		return base + suffix
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(base[cut]) {
+		cut--
+	}
+	return base[:cut] + suffix
 }
 
 func ValidRuleAtom(atom RuleAtom) bool {

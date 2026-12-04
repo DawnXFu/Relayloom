@@ -73,7 +73,6 @@ type ConfigurationSnapshot struct {
 	Sources  []OwnedSource
 	Bindings []UpstreamBinding
 	Edges    []MemberEdge
-	Policy   LocalPolicy
 }
 
 func (s *ConfigurationSnapshot) Catalog() WorkspaceCatalog {

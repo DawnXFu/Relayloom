@@ -86,6 +86,8 @@ func Test0039DemoInventoryRecordsPolicyDispositionsAndNames(t *testing.T) {
 	defer w.Close()
 
 	if _, err := w.db.ExecContext(ctx, `
+		DROP TABLE IF EXISTS routing_policy;
+		DROP TABLE IF EXISTS dns_policy;
 		CREATE TABLE routing_policy (id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT;
 		CREATE TABLE dns_policy (id TEXT PRIMARY KEY, payload BLOB NOT NULL) STRICT;
 	`); err != nil {

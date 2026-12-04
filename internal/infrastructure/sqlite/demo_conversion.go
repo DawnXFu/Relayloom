@@ -44,8 +44,8 @@ type DemoConversionReport struct {
 // offline Relayloom v1 demo backup. It is never opened by SQLite directly.
 func ConvertDemoBackup(ctx context.Context, backupDir, candidateDir string) (DemoConversionReport, error) {
 	report := DemoConversionReport{SourceSchema: 1, CandidateSchema: schemaVersion}
-	if schemaVersion != 3 {
-		return report, errors.New("demo conversion requires the 0039 schema")
+	if schemaVersion != 4 {
+		return report, errors.New("demo conversion requires the 0040 schema")
 	}
 	if _, err := os.Lstat(candidateDir); !errors.Is(err, os.ErrNotExist) {
 		return report, errors.New("candidate path must be absent")
@@ -80,21 +80,21 @@ func ConvertDemoBackup(ctx context.Context, backupDir, candidateDir string) (Dem
 		return report, err
 	}
 	defer old.db.Close()
-	config, settings, err := readLegacyDemo(ctx, old, &report)
+	config, ruleSets, settings, err := readLegacyDemo(ctx, old, &report)
 	if err != nil {
 		return report, err
 	}
-	if code := resources.ValidateConfiguration(config.Snapshot.Catalog(), config, nil); code != "" {
+	if code := resources.ValidateConfiguration(config.Snapshot.Catalog(), config, resources.ConfigurationOptions{}).Code(); code != "" {
 		return report, fmt.Errorf("draft validation: %s", code)
 	}
-	if err := writeDemoCandidate(ctx, candidateDir, config, settings); err != nil {
+	if err := writeDemoCandidate(ctx, candidateDir, config, ruleSets, settings); err != nil {
 		return report, err
 	}
 	reopened, err := OpenWorkspace(ctx, candidateDir)
 	if err != nil {
 		return report, err
 	}
-	err = verifyDemoCandidate(ctx, reopened, config, settings)
+	err = verifyDemoCandidate(ctx, reopened, config, ruleSets, settings)
 	if err := errors.Join(err, reopened.Close()); err != nil {
 		return report, err
 	}
@@ -178,7 +178,7 @@ func verifyDemoDatabase(ctx context.Context, db *sql.DB) error {
 	return rows.Err()
 }
 
-func writeDemoCandidate(ctx context.Context, path string, draft resources.Configuration, settings Settings) (err error) {
+func writeDemoCandidate(ctx context.Context, path string, draft resources.Configuration, ruleSets []resources.RuleSet, settings Settings) (err error) {
 	workspace, err := OpenWorkspace(ctx, path)
 	if err != nil {
 		return err
@@ -206,11 +206,16 @@ func writeDemoCandidate(ctx context.Context, path string, draft resources.Config
 			}
 		}
 	}
+	for _, set := range ruleSets {
+		if _, err := workspace.SaveRuleSet(ctx, set, nil); err != nil {
+			return err
+		}
+	}
 	_, err = workspace.SaveConfiguration(ctx, draft, nil)
 	return err
 }
 
-func verifyDemoCandidate(ctx context.Context, workspace *Workspace, expected resources.Configuration, old Settings) error {
+func verifyDemoCandidate(ctx context.Context, workspace *Workspace, expected resources.Configuration, expectedRuleSets []resources.RuleSet, old Settings) error {
 	if err := verifyDemoDatabase(ctx, workspace.db); err != nil {
 		return err
 	}
@@ -235,12 +240,19 @@ func verifyDemoCandidate(ctx context.Context, workspace *Workspace, expected res
 		return errors.New("candidate draft invalid after reopen")
 	}
 	got := configs[0]
-	if code := resources.ValidateConfiguration(got.Snapshot.Catalog(), got, nil); code != "" {
+	if code := resources.ValidateConfiguration(got.Snapshot.Catalog(), got, resources.ConfigurationOptions{}).Code(); code != "" {
 		return fmt.Errorf("candidate relationships failed readback: %s", code)
+	}
+	gotRuleSets, err := workspace.RuleSets(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range gotRuleSets {
+		gotRuleSets[i].Revision = ""
 	}
 	if !slices.Equal(got.Scope, expected.Scope) ||
 		!reflect.DeepEqual(got.Groups, expected.Groups) ||
-		!reflect.DeepEqual(got.RuleSets, expected.RuleSets) ||
+		!reflect.DeepEqual(gotRuleSets, expectedRuleSets) ||
 		!reflect.DeepEqual(got.Snapshot, expected.Snapshot) {
 		return errors.New("candidate draft differs from the conversion plan")
 	}
@@ -257,49 +269,50 @@ type demoSavedInput struct {
 	}
 }
 
-func readLegacyDemo(ctx context.Context, old *Workspace, report *DemoConversionReport) (resources.Configuration, Settings, error) {
+func readLegacyDemo(ctx context.Context, old *Workspace, report *DemoConversionReport) (resources.Configuration, []resources.RuleSet, Settings, error) {
 	config := resources.Configuration{
 		ID: uuid.NewString(), Name: "Demo 工作区（转换草稿）", Snapshot: &resources.ConfigurationSnapshot{},
 	}
 	settings, err := old.Settings(ctx)
 	if err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	settings.Runtime, err = old.RuntimeSettings(ctx)
 	if err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	report.LegacyRows, err = demoTableCounts(ctx, old.db)
 	if err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	for _, table := range []string{"configuration", "configuration_reference", "target_generation", "generation_schedule", "target_subscription"} {
 		if report.LegacyRows[table] != 0 {
-			return config, settings, errors.New("demo conversion only supports the workspace without saved configurations or targets")
+			return config, nil, settings, errors.New("demo conversion only supports the workspace without saved configurations or targets")
 		}
 	}
 	var live int
 	if err := old.db.QueryRowContext(ctx, `SELECT count(*) FROM object_identity WHERE kind IN ('configuration','target') AND tombstone=0`).Scan(&live); err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	if live != 0 {
-		return config, settings, errors.New("unexpected active configuration or target identity")
+		return config, nil, settings, errors.New("unexpected active configuration or target identity")
 	}
 	mapping, err := readDemoSources(ctx, old, &config, report)
 	if err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	if err := readDemoGroups(ctx, old, &config, mapping, report); err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
 	config.Snapshot.SyncMemberEdges(config.Groups, "", uuid.NewString)
-	if err := readDemoRules(ctx, old, &config, report); err != nil {
-		return config, settings, err
+	ruleSets, err := readDemoRules(ctx, old, report)
+	if err != nil {
+		return config, nil, settings, err
 	}
 	if err := readDemoPolicyDispositions(ctx, old, report); err != nil {
-		return config, settings, err
+		return config, nil, settings, err
 	}
-	return config, settings, linkDemoInventory(ctx, old, report)
+	return config, ruleSets, settings, linkDemoInventory(ctx, old, report)
 }
 
 func readDemoPolicyDispositions(ctx context.Context, old *Workspace, report *DemoConversionReport) error {
@@ -334,21 +347,21 @@ func linkDemoInventory(ctx context.Context, old *Workspace, report *DemoConversi
 		report.TableDisposition[table] = disposition
 	}
 	for table, disposition := range map[string]string{
-		"delivery_settings":  "copied and verified in candidate",
-		"runtime_settings":   "decrypted, copied and verified in candidate",
-		"workspace_settings": "copied and verified in candidate",
-		"proxy_source":       "per-source mapping below",
-		"source_entry":       "per-entry mapping below",
-		"source_graph":       "active node and definition mappings below; historical graph in original backup",
-		"proxy_group":        "per-group mapping below",
-		"proxy_group_member": "group order and active references kept where group was converted",
-		"rule_resource":      "per-resource mapping below",
+		"delivery_settings":      "copied and verified in candidate",
+		"runtime_settings":       "decrypted, copied and verified in candidate",
+		"workspace_settings":     "copied and verified in candidate",
+		"proxy_source":           "per-source mapping below",
+		"source_entry":           "per-entry mapping below",
+		"source_graph":           "active node and definition mappings below; historical graph in original backup",
+		"proxy_group":            "per-group mapping below",
+		"proxy_group_member":     "group order and active references kept where group was converted",
+		"rule_resource":          "per-resource mapping below",
 		"routing_policy":         "per-policy record below; exit bindings require a decision",
 		"routing_rule_reference": "original backup; routing policy exit bindings require a decision",
 		"dns_policy":             "per-policy record below; exit bindings require a decision",
 		"dns_rule_reference":     "original backup; DNS policy exit bindings require a decision",
 		"object_identity":        "mapped resources and unrepresented identities below",
-		"workspace_meta":     "original key verified; candidate uses a separately sealed workspace key",
+		"workspace_meta":         "original key verified; candidate uses a separately sealed workspace key",
 	} {
 		if report.LegacyRows[table] != 0 {
 			report.TableDisposition[table] = disposition
@@ -605,7 +618,7 @@ func readDemoGroups(ctx context.Context, old *Workspace, config *resources.Confi
 				check = append(check, resources.Group{ID: member.ID, Name: "stub", Mode: "select"})
 			}
 		}
-		if resources.ValidateEmbeddedGroups(catalog, check, nil) != nil {
+		if !resources.ValidateEmbeddedGroups(catalog, check, resources.GroupOptions{}).OK() {
 			candidates[i].valid = false
 		}
 	}
@@ -616,16 +629,18 @@ func readDemoGroups(ctx context.Context, old *Workspace, config *resources.Confi
 				groups = append(groups, c.group)
 			}
 		}
-		issue := resources.ValidateEmbeddedGroups(catalog, groups, nil)
-		if issue == nil {
+		result := resources.ValidateEmbeddedGroups(catalog, groups, resources.GroupOptions{})
+		if result.OK() {
 			config.Groups = groups
 			break
 		}
+		issue, _ := result.First()
+		ref := resources.Ref{Kind: issue.Params["kind"], ID: issue.Params["id"]}
 		dropped := false
 		if issue.Code == "INVALID_REFERENCE" {
 			for i := range candidates {
-				if candidates[i].valid && (slices.Contains(candidates[i].group.Members, issue.Ref) ||
-					(candidates[i].group.Selected != nil && *candidates[i].group.Selected == issue.Ref)) {
+				if candidates[i].valid && (slices.Contains(candidates[i].group.Members, ref) ||
+					(candidates[i].group.Selected != nil && *candidates[i].group.Selected == ref)) {
 					candidates[i].valid = false
 					dropped = true
 				}
@@ -633,7 +648,7 @@ func readDemoGroups(ctx context.Context, old *Workspace, config *resources.Confi
 		}
 		if !dropped {
 			for i := range candidates {
-				if candidates[i].valid && candidates[i].group.ID == issue.Ref.ID {
+				if candidates[i].valid && candidates[i].group.ID == ref.ID {
 					candidates[i].valid = false
 					dropped = true
 				}
@@ -653,8 +668,9 @@ func readDemoGroups(ctx context.Context, old *Workspace, config *resources.Confi
 	return nil
 }
 
-func readDemoRules(ctx context.Context, old *Workspace, config *resources.Configuration, report *DemoConversionReport) error {
-	return readLegacyPayloads(ctx, old, "rule_resource", "rule_set", report.LegacyRows["rule_resource"], func(id string, data []byte) error {
+func readDemoRules(ctx context.Context, old *Workspace, report *DemoConversionReport) ([]resources.RuleSet, error) {
+	var sets []resources.RuleSet
+	err := readLegacyPayloads(ctx, old, "rule_resource", "rule_set", report.LegacyRows["rule_resource"], func(id string, data []byte) error {
 		var set resources.RuleSet
 		if err := json.Unmarshal(data, &set); err != nil {
 			return err
@@ -665,13 +681,14 @@ func readDemoRules(ctx context.Context, old *Workspace, config *resources.Config
 			return err
 		}
 		item := DemoResourceDisposition{Kind: kind, OldID: id, Disposition: "original backup; legacy composite, unsupported definition or tombstone"}
-		if !tombstone && kind == "rule_set" && set.ID == id && resources.ValidateRuleSet(set) == "" {
-			config.RuleSets = append(config.RuleSets, set)
+		if !tombstone && kind == "rule_set" && set.ID == id && resources.ValidateRuleSet(set).OK() {
+			sets = append(sets, set)
 			item.NewID, item.Disposition = id, "editable draft"
 		}
 		report.Resources = append(report.Resources, item)
 		return nil
 	})
+	return sets, err
 }
 
 func readLegacyPayloads(ctx context.Context, old *Workspace, table, kind string, count int, read func(string, []byte) error) error {
