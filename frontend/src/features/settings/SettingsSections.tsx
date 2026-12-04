@@ -67,7 +67,7 @@ export function GeneralSettingsSection({ value, update }: {
     <SectionGroup title={t('settings.general.title')} surface="card">
       <SettingRow label={t('language.label')} description={t('language.description')}>
         <Select
-          style={{ minWidth: 180 }}
+          className="minw-180"
           value={value.language ?? 'auto'}
           getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
@@ -83,7 +83,7 @@ export function GeneralSettingsSection({ value, update }: {
       </SettingRow>
       <SettingRow label={t('settings.closeBehavior.label')} description={t('settings.closeBehavior.description')}>
         <Select
-          style={{ minWidth: 180 }}
+          className="minw-180"
           value={value.closeBehavior ?? 'tray'}
           getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
@@ -118,7 +118,7 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
     <SectionGroup title={t('settings.subscription.title')} surface="card">
       <SettingRow label={t('settings.refresh.label')} description={t('settings.refresh.description')}>
         <Select
-          style={{ minWidth: 140 }}
+          className="minw-140"
           value={refreshPreset}
           getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
@@ -136,7 +136,7 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
             max={2147483647}
             precision={0}
             suffix={t('settings.refresh.minutesUnit')}
-            style={{ width: 150 }}
+            className="w-150"
             value={value.refreshMinutes >= 15 ? value.refreshMinutes : 60}
             onChange={(next) => { if (next !== null) update({ ...value, refreshMinutes: next }); }}
           />
@@ -159,7 +159,7 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
               min={1024}
               max={65535}
               precision={0}
-              style={{ width: 110 }}
+              className="w-110"
               value={value.subscriptionPort}
               onChange={(next) => { if (next !== null) update({ ...value, subscriptionPort: next }); }}
             />
@@ -222,12 +222,13 @@ export function GeoSettingsSection({ geo, updateGeo }: {
           max={720}
           precision={0}
           suffix={t('settings.geo.hoursUnit')}
-          style={{ width: 140 }}
+          className="w-140"
           value={geo.mihomoGeoUpdateInterval}
           onChange={(next) => { if (next !== null) updateGeo({ mihomoGeoUpdateInterval: next }); }}
         />
       </SettingRow>
-      {geoURLFields.map((field) => {
+      <div className="setting-subgroup">
+        {geoURLFields.map((field) => {
         const issue = geoURLIssue(geo[field.key], field.template);
         return (
           <SettingRow key={field.key} label={t(field.label)} description={t(field.description)}>
@@ -244,6 +245,7 @@ export function GeoSettingsSection({ geo, updateGeo }: {
           </SettingRow>
         );
       })}
+      </div>
       <div className="setting-note">
         <Button size="sm" onClick={() => updateGeo({ ...defaultGeoSettings })}>
           {t('settings.geo.restoreDefaults')}

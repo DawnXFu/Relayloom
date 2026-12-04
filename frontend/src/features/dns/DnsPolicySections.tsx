@@ -1,4 +1,4 @@
-import { Input, Select } from 'antd';
+import { Input, Select, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type {
   DNSMatch,
@@ -46,7 +46,26 @@ export function DnsModeSection({
   onClearModeNotice: () => void;
 }) {
   return (
-    <SectionGroup title={t('pol.routing.modeSection')} surface="card">
+    <SectionGroup
+      title={t('pol.routing.modeSection')}
+      surface="card"
+      actions={
+        mode === 'local' ? (
+          <Tooltip title={t('pol.dns.localEnabledHint')}>
+            <span className="rl-switch-wrap">
+              <span className="rl-switch-label">{t('pol.dns.localEnabled')}</span>
+              <Switch
+                size="small"
+                checked={localEnabled}
+                disabled={locked}
+                ariaLabel={t('pol.dns.localEnabled')}
+                onChange={onLocalEnabled}
+              />
+            </span>
+          </Tooltip>
+        ) : undefined
+      }
+    >
       <div className="field-columns">
         <Field label={t('pol.field.policyName')}>
           <Input value={name} disabled={locked} onChange={(event) => onName(event.target.value)} />
@@ -62,11 +81,6 @@ export function DnsModeSection({
             onChange={onMode}
           />
         </Field>
-        {mode === 'local' && (
-          <Field label={t('pol.dns.localEnabled')} hint={t('pol.dns.localEnabledHint')}>
-            <Switch checked={localEnabled} disabled={locked} onChange={onLocalEnabled} />
-          </Field>
-        )}
       </div>
       <Metadata items={[originText]} />
       <Notice

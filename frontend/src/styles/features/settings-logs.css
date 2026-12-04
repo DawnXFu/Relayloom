@@ -234,3 +234,28 @@
   to { opacity: 1; transform: none; }
 }
 
+
+/* Settings control widths */
+.w-110 { width: 110px; }
+.w-140 { width: 140px; }
+.w-150 { width: 150px; }
+.minw-140 { min-width: 140px; }
+.minw-180 { min-width: 180px; }
+
+/* Grouped list of source URLs inside a settings card */
+.setting-subgroup {
+  margin-top: var(--rl-space-2);
+  padding: 0 var(--rl-space-4);
+  background: var(--rl-surface-inset);
+  border: 1px solid var(--rl-border-decorative);
+  border-radius: var(--rl-radius-lg);
+}
+
+.setting-subgroup .setting-row {
+  padding-inline: 0;
+  margin-inline: 0;
+}
+
+.setting-subgroup .setting-row + .setting-row {
+  border-top: 1px solid var(--rl-border-hover);
+}

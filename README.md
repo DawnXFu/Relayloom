@@ -1,38 +1,74 @@
 # Relayloom
 
-## 产品目标
+开源、本地优先的代理配置管理工作台。
 
-Relayloom 的产品目标是开源、跨平台、本地优先的代理配置管理工作台，未来可自托管。用户维护代理来源、规则和策略，系统根据引用自动生成并校验各目标产物，经稳定订阅接口对外交付。完整产品边界、需求和验收条件见 [PRD v2.2](docs/requirements/PRD-v2.2.md)与[产品章程](docs/governance/CHARTER.md)。
+如果你同时持有多个订阅、自建节点和多个代理客户端，Relayloom 帮你把代理来源、规则、分流策略和 DNS 策略解耦维护，再按配置自动生成并校验各客户端可直接使用的产物。
 
-首版范围涵盖多入口导入与独立检测、公共和私有资源、分流及可选 DNS、配置绑定和三种格式自动维护最新有效产物。24 项正式验收和真实场景兼容验证归 G5。 [MVP v2.2](docs/requirements/MVP-v2.2.md) · [项目状态](docs/governance/STATUS.md)
+> 状态：基础版开发中，尚未发布正式版本。当前仅支持 Windows x64。
 
-后续任务与完成记录统一见[计划书](docs/implementation/PLAN.md)。
+## 功能
 
-## 当前架构
+- **来源与节点**：导入订阅链接、节点分享链接和完整的 Clash / Mihomo 配置，识别并保留多个连接定义，支持刷新与独立检测。
+- **配置**：配置是组合与交付单位，决定使用哪些来源和节点、哪些代理组、规则集、分流策略和 DNS 策略，并为每个目标格式生成稳定的订阅地址。
+- **代理组与规则集**：可视化编辑代理组和规则集，支持规则包导入导出（`.rlpack.json`）和内置地区分流模板。
+- **分流与 DNS 策略**：作为独立对象维护，可被多个配置复用。
+- **多格式产物**：Mihomo YAML、sing-box JSON、URI / Base64 节点订阅。不支持的语义会明确报错，不会静默降级。
+- **独立检测**：可选接入本地 sing-box、Mihomo 或 Xray-core 内核，对节点做连通性检测。检测仅供参考，不会替你做决定。
+- **活动日志、中英文界面、托盘常驻、单实例运行。**
 
-G4 开发基线 `daf20be` 采用 Go/Wails 桌面宿主和 React/Vite 前端。Go 自动生成并维护 Mihomo YAML、sing-box JSON 和 URI/Base64 产物。单一可选的 sing-box 内核用于独立检测。Windows x64 候选与开发回归见 [I18](docs/implementation/I18.md)。
+Relayloom 只管理配置，不接管系统代理、TUN、DNS 或实时转发。客户端自行导入并更新订阅。
 
-- [桌面宿主 `cmd/relayloom/`](cmd/relayloom/)
-- [Go 业务与基础设施 `internal/`](internal/)
-- [React 前端 `frontend/`](frontend/)
-- [Windows 打包脚本 `scripts/package-windows.ps1`](scripts/package-windows.ps1)
+## 下载与运行
 
-## 历史实现与开发资料
+正式版发布前请从源码构建，见下文。构建产物 `relayloom.exe` 是免安装单文件，数据保存在当前用户目录，不会改动系统设置。
 
-[`a3adc4c` 实现基线](docs/technical-design/current/implementation-baseline.md)保留 Electron 主进程、React/Vite 渲染端、FastAPI 后端的架构、模块地图和关键流程。旧 HTTP 接口见 [OpenAPI](contracts/openapi.yaml)，各阶段的入口见[文档地图](docs/README.md)。
+## 从源码构建
 
-G0 与 Worktree 收敛已完成。
+环境要求：
 
-- [桌面启动、构建和便携包验证](desktop/README.md)
-- [后端开发和 API 入口](backend/README.md)
-- [安全与关键流程](docs/technical-design/current/implementation-baseline.md#关键流程与约束)
-- [本机数据路径、备份边界和回归命令](docs/technical-design/current/implementation-baseline.md#数据与验证)
-- [桌面说明](desktop/README.md)与[验证现状](desktop/README.md#验证现状)
+- Windows 10 / 11 x64
+- Go（版本见 [go.mod](go.mod)）
+- Node.js 24.21.0 与 npm 11.19.0（见 [frontend/package.json](frontend/package.json)）
+- WebView2 运行时（Windows 11 自带）
 
-## 文档与决策维护
+```powershell
+# 前端依赖与测试
+npm ci --prefix frontend
+npm test --prefix frontend
 
-从[文档地图](docs/README.md)查找产品需求、现行实现、历史资料和研究证据。阶段门禁、需求追溯和变更流程见[工作流程](docs/governance/WORKFLOW.md)。重要决策保存在[编号记录](docs/decisions/0001-document-authority.md)，GitHub Issues 承载已批准规格下的实施任务和验证证据。
+# 构建便携包，输出到 release/
+./scripts/package-windows.ps1
 
-## 项目生命周期
+# 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
+./scripts/package-windows.ps1 -Msix
 
-G1～G4 已正式关闭，G5 正式验收与 G6 发布各需用户单独授权。 [G1 冻结记录 0018](docs/decisions/0018-g1-requirements-freeze.md) · [G4 闭合记录 0027](docs/decisions/0027-g4-freeze-closure.md) · [门禁台账](docs/governance/GATES.md) · [六阶段生命周期](docs/governance/LIFECYCLE.md)
+# Go 测试与静态检查
+go test -mod=readonly -tags production ./...
+go vet -mod=readonly -tags production ./...
+```
+
+前端的类型检查与构建：`npm run build --prefix frontend`。
+
+## 项目结构
+
+| 目录 | 内容 |
+|---|---|
+| `cmd/relayloom/` | Wails 桌面宿主、托盘与单实例 |
+| `internal/domain/` | 领域模型与规则 |
+| `internal/application/` | 应用服务 |
+| `internal/adapters/` | 各目标格式与内核适配器 |
+| `internal/infrastructure/` | 存储、网络、内核管理 |
+| `internal/desktop/` | 前端绑定的服务层 |
+| `frontend/` | React 19 + Vite + Ant Design 前端 |
+| `locales/` | 前后端共用的中英文词典，见 [locales/README.md](locales/README.md) |
+| `scripts/` | 打包脚本 |
+| `licenses/` | 第三方许可声明 |
+
+## 国际化
+
+文案统一维护在 `locales/parts/*.json`，运行 `node locales/merge.mjs` 生成 `zh-CN.json` 和 `en-US.json`，请勿手改生成文件。
+
+## 许可
+
+[MPL-2.0](LICENSE)。第三方依赖的许可声明随发布包以 `THIRD_PARTY_LICENSES.md` 提供。
+</Content>

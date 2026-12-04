@@ -182,9 +182,23 @@ export function KernelManagerCard() {
               ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
               : undefined;
             const busy = busyId === adapter.id;
+            const isActive = adapter.active && adapter.installed;
+            const canSwitch = adapter.installed && !isActive && !installing && !busy && !installingId;
 
             return (
-              <div className={'kernel-row' + (adapter.active ? ' active' : '')} key={adapter.id}>
+              <div
+                className={'kernel-row' + (isActive ? ' active' : '') + (canSwitch ? ' clickable' : '')}
+                key={adapter.id}
+                role={canSwitch ? 'button' : undefined}
+                tabIndex={canSwitch ? 0 : undefined}
+                onClick={canSwitch ? () => void setActive(adapter) : undefined}
+                onKeyDown={canSwitch ? (event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    void setActive(adapter);
+                  }
+                } : undefined}
+              >
                 <div className="kernel-main">
                   <div className="kernel-title-line">
                     <strong>{adapter.name}</strong>
@@ -192,7 +206,7 @@ export function KernelManagerCard() {
                     {adapter.installed
                       ? <StatusPill tone="success" text={t('settings.kernel.installed', { version: adapter.installedVersion || adapter.officialVersion })} />
                       : <StatusPill tone="warning" text={t('settings.kernel.notInstalled')} />}
-                    {adapter.active && <StatusPill tone="accent" text={t('settings.kernel.active')} />}
+                    {isActive && <StatusPill tone="accent" text={t('settings.kernel.active')} />}
                     {adapter.trustedLocal && <Pill>{t('settings.kernel.localCustom')}</Pill>}
                   </div>
                   <div className="kernel-protocols">
@@ -205,7 +219,7 @@ export function KernelManagerCard() {
                     </div>
                   )}
                 </div>
-                <Space className="kernel-actions" wrap>
+                <Space className="kernel-actions" wrap onClick={(event) => event.stopPropagation()}>
                   {installing ? (
                     <Button
                       size="sm"

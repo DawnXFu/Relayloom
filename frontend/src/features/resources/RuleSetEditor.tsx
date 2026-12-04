@@ -248,10 +248,10 @@ export function RuleSetEditor({ existing, onSave, close }: {
           <p>{draft.sourceKind === 'remote'
             ? t('res.rule.dualRightHint')
             : t('res.rule.geoRightHint')}</p>
-          {draft.sourceKind === 'remote' ? <pre className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+          {draft.sourceKind === 'remote' ? <pre className="muted rule-preview-pre">
             {[draft.dual ? (draft.mihomo.enabled ? `Mihomo · ${draft.mihomo.format}\n${draft.mihomo.url}` : '') : t('res.rule.sharedFormat', { format: draft.remote.format }) + `\n${draft.remote.url}`,
               draft.dual && draft.singbox.enabled ? `sing-box · ${draft.singbox.format}\n${draft.singbox.url}` : ''].filter(Boolean).join('\n\n') || t('res.rule.noUrl')}
-          </pre> : <pre className="muted" style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{draft.atoms.slice(0, 40).map(atomToRuleLine).join('\n') || t('res.rule.noPreview')}</pre>}
+          </pre> : <pre className="muted rule-preview-pre">{draft.atoms.slice(0, 40).map(atomToRuleLine).join('\n') || t('res.rule.noPreview')}</pre>}
         </div>}
     </>}
     json={editingAtoms ? {

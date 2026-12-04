@@ -213,28 +213,6 @@ export function GroupsPage() {
           label: returnTo.page === 'configurations' ? t('nav.backToConfig') : t('nav.backToList'),
           onClick: () => wb.navigate(returnTo, { isReturn: true }),
         } : undefined}
-        actions={
-          primaryConfig && primaryTree ? (
-            <Space wrap>
-              {(primaryTree.sources ?? []).some((s) => !s.missing) && (
-                <Button
-                  disabled={anyBlocked}
-                  onClick={() => setQuickSourceFor({ config: primaryConfig, tree: primaryTree })}
-                >
-                  {t('cfg.groups.quickFromSource')}
-                </Button>
-              )}
-              <Button
-                variant="primary"
-                icon={<PlusOutlined />}
-                disabled={anyBlocked}
-                onClick={() => setEditing({ config: primaryConfig, tree: primaryTree, group: 'new' })}
-              >
-                {t('res.group.new')}
-              </Button>
-            </Space>
-          ) : undefined
-        }
         toolbar={
           configList.length > 0 ? (
             <PageToolbar

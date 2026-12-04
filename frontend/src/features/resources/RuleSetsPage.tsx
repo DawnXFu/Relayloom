@@ -238,6 +238,16 @@ export function RuleSetsPage() {
                     onChange={setKindFilter}
                   />
                 }
+                actions={
+                  <Button
+                    onClick={() => {
+                      setBatchMode(!batchMode);
+                      setSelectedIds([]);
+                    }}
+                  >
+                    {batchMode ? t('res.rules.batchExit') : t('res.rules.batchMode')}
+                  </Button>
+                }
               />
             ) : undefined
           }
@@ -263,39 +273,26 @@ export function RuleSetsPage() {
         >
           {filteredItems.length > 0 && (
             <>
-              <div className="rl-batch-bar">
+              {batchMode && <div className="rl-batch-bar">
                 <Space wrap>
+                  <Metadata items={[t('res.rules.selected', { count: selectedIds.length })]} />
+                  <Button size="sm" onClick={() => setSelectedIds(filteredItems.map((item) => item.id))}>
+                    {t('res.rules.selectAll')}
+                  </Button>
+                  <Button size="sm" disabled={selectedIds.length === 0} onClick={() => setSelectedIds([])}>
+                    {t('res.rules.deselect')}
+                  </Button>
                   <Button
                     size="sm"
-                    onClick={() => {
-                      setBatchMode(!batchMode);
-                      setSelectedIds([]);
-                    }}
+                    variant="danger"
+                    icon={<DeleteOutlined />}
+                    disabled={selectedIds.length === 0 || action.busy}
+                    onClick={requestBatchDelete}
                   >
-                    {batchMode ? t('res.rules.batchExit') : t('res.rules.batchMode')}
+                    {t('res.rules.batchDelete')}
                   </Button>
-                  {batchMode && (
-                    <>
-                      <Metadata items={[t('res.rules.selected', { count: selectedIds.length })]} />
-                      <Button size="sm" onClick={() => setSelectedIds(filteredItems.map((item) => item.id))}>
-                        {t('res.rules.selectAll')}
-                      </Button>
-                      <Button size="sm" disabled={selectedIds.length === 0} onClick={() => setSelectedIds([])}>
-                        {t('res.rules.deselect')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        icon={<DeleteOutlined />}
-                        disabled={selectedIds.length === 0 || action.busy}
-                        onClick={requestBatchDelete}
-                      >
-                        {t('res.rules.batchDelete')}
-                      </Button>
-                    </>
-                  )}
                 </Space>
-              </div>
+              </div>}
 
               <div className="rl-ruleset-list">
                 {filteredItems.map((item) => {

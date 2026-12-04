@@ -106,7 +106,7 @@
 }
 
 .field-columns {
-  align-items: end;
+  align-items: start;
 }
 
 .form-card {
@@ -259,3 +259,7 @@
 .candidate-desc { font-size: 12px; color: var(--rl-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .candidate-quick { display: flex; align-items: center; gap: 0; flex: none; }
 
+
+/* Monospace and sizing helpers (replace inline styles) */
+.split-json-text { font-family: Consolas, 'Cascadia Code', monospace; resize: none; flex: 1; }
+.source-paste-area { min-height: 160px; }

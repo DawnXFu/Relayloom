@@ -147,7 +147,6 @@ export function SplitEditorModal<T>({
           </div>
           {parseError && <Alert showIcon type="error" title={parseError} closable onClose={() => setParseError(undefined)} />}
           <Input.TextArea className="split-json-text" value={text} spellCheck={false}
-            style={{ fontFamily: "Consolas, 'Cascadia Code', monospace", resize: 'none', flex: 1 }}
             onChange={(event) => { setText(event.target.value); setParseError(undefined); }} />
         </div>
         : <div className="split-editor-panes">

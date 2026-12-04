@@ -15,3 +15,16 @@ backend/.pytest_cache/
 *.exe
 *.msix
 *.tmp
+
+# legacy implementations (not built or released)
+/backend/
+/desktop/
+
+# local-only
+local-review/
+
+# internal project governance, design and research docs (not part of the source release)
+/docs/
+/contracts/
+/DESIGN.md
+/AGENTS.md

@@ -185,7 +185,7 @@ function SourceNodesEditor({ source, close }: { source: SourceSummary; close: ()
       <p className="muted">{t('src.editor.pasteHint')}</p>
       <Input.TextArea rows={8} value={text} spellCheck={false}
         placeholder={t('src.editor.pastePlaceholder')}
-        style={{ minHeight: 160 }} onChange={(event) => setText(event.target.value)} />
+        className="source-paste-area" onChange={(event) => setText(event.target.value)} />
       <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('prepend')}>{t('src.editor.prepend')}</Button>
       <Button type="primary" className="full-btn" loading={busy} disabled={!text.trim()} onClick={() => void batch('append')}>{t('src.editor.append')}</Button>
       <p className="muted">{t('src.editor.orderHint')}</p>

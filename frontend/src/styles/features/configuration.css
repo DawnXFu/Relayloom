@@ -11,6 +11,9 @@
   border-radius: var(--rl-radius-lg); background: var(--rl-surface-sidebar);
 }
 .kernel-row.active { border-color: var(--rl-brand-primary); background: var(--rl-surface-selected); }
+.kernel-row.clickable { cursor: pointer; transition: border-color var(--rl-duration-fast) var(--rl-ease), background var(--rl-duration-fast) var(--rl-ease); }
+.kernel-row.clickable:hover { border-color: var(--rl-brand-selected-border); background: var(--rl-surface-hover); }
+.kernel-row.clickable:focus-visible { outline: var(--rl-focus-outline); outline-offset: 2px; }
 .kernel-main { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .kernel-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .kernel-protocols { display: flex; flex-wrap: wrap; gap: var(--rl-space-1); }
@@ -669,3 +672,49 @@
   }
 }
 
+
+/* ---------- Composition editor: clearer separation between label and control cells ---------- */
+
+.rl-composition-editor-card {
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.06);
+  border-color: var(--rl-border-hover);
+}
+
+.rl-composition-editor-head {
+  background: var(--rl-surface-selected);
+  border-bottom-color: var(--rl-brand-selected-border);
+  box-shadow: inset 3px 0 0 var(--rl-brand-primary);
+}
+
+.rl-composition-editor-title {
+  color: var(--rl-brand-primary);
+}
+
+.rl-composition-editor-title h3 {
+  color: var(--rl-text-primary);
+}
+
+.rl-comp-edit-row {
+  grid-template-columns: 224px minmax(0, 1fr) auto;
+  min-height: 52px;
+  background: linear-gradient(90deg, var(--rl-surface-region) 0 240px, var(--rl-border-decorative) 240px 241px, transparent 241px);
+}
+
+.rl-comp-edit-row:hover {
+  background: linear-gradient(90deg, var(--rl-surface-region) 0 240px, var(--rl-border-decorative) 240px 241px, var(--rl-surface-hover) 241px);
+}
+
+.rl-comp-edit-row .rl-comp-edit-control {
+  padding-inline-start: var(--rl-space-2);
+}
+
+@media (max-width: 760px) {
+  .rl-comp-edit-row,
+  .rl-comp-edit-row:hover {
+    background: var(--rl-surface-card);
+  }
+
+  .rl-comp-edit-row .rl-comp-edit-control {
+    padding-inline-start: 0;
+  }
+}

@@ -37,7 +37,7 @@ function Add-LicenseTexts([string]$Label, [string]$Directory) {
 
 function Write-ThirdPartyLicenses([string]$Destination) {
     $licenses = [Collections.Generic.List[string]]::new()
-    $licenses.Add((Get-Content -Raw -LiteralPath docs/implementation/I18-licenses.md).TrimEnd())
+    $licenses.Add((Get-Content -Raw -LiteralPath licenses/THIRD-PARTY-NOTICES.md).TrimEnd())
     $licenses.Add('')
     $licenses.Add('## v2fly/domain-list-community domain snapshot (MIT)')
     $licenses.Add('~~~text')
