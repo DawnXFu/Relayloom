@@ -25,14 +25,18 @@ type PortOwner struct {
 	Self bool
 }
 
-// Loopback addresses a conflict can come from. The delivery server binds
-// 127.0.0.1 only, so a port held on another interface is not this program's
-// conflict.
+// Addresses a conflict can come from. The delivery server binds 127.0.0.1, but
+// a process listening on 0.0.0.0 holds every local address including loopback,
+// so both shapes block the bind and both must be reported.
 const (
 	loopbackIPv4        = 0x0100007F // 127.0.0.1 in network byte order, read as a DWORD
+	wildcardIPv4        = 0          // 0.0.0.0 in network byte order, read as a DWORD
 	tcpTableOwnerPIDAll = 5
 	addressFamilyIPv4   = 2
 	tcpStateListen      = 2
+	// tcpTableAttempts bounds the sizing/fetch retry. The table can grow between
+	// the two calls; three tries covers ordinary churn without spinning.
+	tcpTableAttempts = 3
 )
 
 // mibTCPRowOwnerPID mirrors MIB_TCPROW_OWNER_PID from iphlpapi.h.
@@ -58,47 +62,76 @@ var (
 	currentUserSID      *windows.SID
 )
 
-// PortOwners lists the processes holding a loopback TCP port. Listening sockets
-// come first so a caller deciding whether a port is stale sees the listener
-// before any transient connection that shares the port number.
+// PortOwners lists the processes holding a TCP port this program could bind on
+// loopback. Listeners on 127.0.0.1 come before listeners on 0.0.0.0, and
+// listeners come before any transient connection sharing the port number, so a
+// caller deciding whether a port is stale sees the strongest evidence first.
 func PortOwners(port int) ([]PortOwner, error) {
-	var size uint32
-	// The sizing call always reports ERROR_INSUFFICIENT_BUFFER; its only useful
-	// output is the buffer length.
-	_, _, _ = getExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, addressFamilyIPv4, tcpTableOwnerPIDAll, 0)
-	if size == 0 {
-		return nil, nil
+	rows, err := readTCPTable()
+	if err != nil {
+		return nil, err
 	}
-	buffer := make([]byte, size)
-	// LazyProc.Call reports a failure as the error interface holding a
-	// syscall.Errno, so a zero errno still compares non-nil against nil.
-	if _, _, errno := getExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)),
-		1, addressFamilyIPv4, tcpTableOwnerPIDAll, 0); errno != syscall.Errno(0) {
-		return nil, errno
-	}
-	table := (*mibTCPTableOwnerPID)(unsafe.Pointer(&buffer[0]))
-	if table.NumEntries == 0 {
-		return nil, nil
-	}
-	rows := unsafe.Slice(&table.Table[0], table.NumEntries)
-	owners := make([]PortOwner, 0, len(rows))
-	seen := make(map[uint32]bool, len(rows))
 	self := uint32(windows.GetCurrentProcessId())
-	for _, row := range rows {
-		if row.LocalAddr != loopbackIPv4 || swapPort(row.LocalPort) != port {
-			continue
+	owners := make([]PortOwner, 0, 2)
+	seen := make(map[uint32]bool, 2)
+	// Two passes so a loopback listener is reported ahead of a wildcard one
+	// held by a different process.
+	for _, address := range []uint32{loopbackIPv4, wildcardIPv4} {
+		for _, row := range rows {
+			if row.LocalAddr != address || row.State != tcpStateListen || swapPort(row.LocalPort) != port {
+				continue
+			}
+			if seen[row.OwningPID] {
+				continue
+			}
+			seen[row.OwningPID] = true
+			executable, sameAccount := describeProcess(row.OwningPID)
+			owners = append(owners, PortOwner{PID: int(row.OwningPID), Executable: executable, SameUser: sameAccount, Self: row.OwningPID == self})
 		}
-		if row.State != tcpStateListen {
-			continue
-		}
-		if seen[row.OwningPID] {
-			continue
-		}
-		seen[row.OwningPID] = true
-		executable, sameUser := describeProcess(row.OwningPID)
-		owners = append(owners, PortOwner{PID: int(row.OwningPID), Executable: executable, SameUser: sameUser, Self: row.OwningPID == self})
 	}
 	return owners, nil
+}
+
+// readTCPTable fetches the IPv4 TCP table with owner PIDs. GetExtendedTcpTable
+// reports its status in the return value, not through SetLastError, so the
+// errno LazyProc.Call also returns is ignored: reading it would report a stale
+// thread error. The table can grow between the sizing call and the fetch, so
+// the pair is retried a bounded number of times on ERROR_INSUFFICIENT_BUFFER.
+func readTCPTable() ([]mibTCPRowOwnerPID, error) {
+	for range tcpTableAttempts {
+		var size uint32
+		// The sizing call always reports ERROR_INSUFFICIENT_BUFFER; its only
+		// useful output is the buffer length.
+		_, _, _ = getExtendedTcpTable.Call(0, uintptr(unsafe.Pointer(&size)), 1, addressFamilyIPv4, tcpTableOwnerPIDAll, 0)
+		if size < uint32(unsafe.Offsetof(mibTCPTableOwnerPID{}.Table)) {
+			// An empty table is reported as zero bytes on some builds.
+			return nil, nil
+		}
+		buffer := make([]byte, size)
+		ret, _, _ := getExtendedTcpTable.Call(uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)),
+			1, addressFamilyIPv4, tcpTableOwnerPIDAll, 0)
+		if ret == uintptr(windows.ERROR_INSUFFICIENT_BUFFER) {
+			// The table grew between the calls; the sizing value was rewritten
+			// with the new requirement, so the next attempt allocates enough.
+			continue
+		}
+		if ret != 0 {
+			return nil, syscall.Errno(ret)
+		}
+		table := (*mibTCPTableOwnerPID)(unsafe.Pointer(&buffer[0]))
+		header := int(unsafe.Offsetof(mibTCPTableOwnerPID{}.Table))
+		rowSize := int(unsafe.Sizeof(mibTCPRowOwnerPID{}))
+		// The count comes from the OS, so it is validated against the buffer it
+		// arrived in before the slice is built over it.
+		if len(buffer) < header+int(table.NumEntries)*rowSize {
+			return nil, syscall.ERROR_INSUFFICIENT_BUFFER
+		}
+		if table.NumEntries == 0 {
+			return nil, nil
+		}
+		return unsafe.Slice(&table.Table[0], table.NumEntries), nil
+	}
+	return nil, syscall.ERROR_INSUFFICIENT_BUFFER
 }
 
 // swapPort converts a port stored in network byte order inside a DWORD.
