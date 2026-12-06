@@ -1,0 +1,20 @@
+//go:build !windows
+
+package platform
+
+// PortOwner is one process holding a loopback TCP port. Only the Windows build
+// can resolve an owner, so on other platforms a conflict is reported without
+// process details.
+type PortOwner struct {
+	PID        int
+	Executable string
+	SameUser   bool
+	Self       bool
+}
+
+// PortOwners reports the processes holding a loopback TCP port. Ownership
+// lookup is a Windows-only capability: elsewhere the port is simply in use.
+func PortOwners(int) ([]PortOwner, error) { return nil, nil }
+
+// TerminateOwner ends one process by id. Only the Windows build performs it.
+func TerminateOwner(int) error { return nil }

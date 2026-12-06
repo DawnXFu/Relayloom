@@ -136,9 +136,9 @@ func (s *ConfigService) deliveryStatus() SubscriptionStatus {
 		if code == "" {
 			code = "DELIVERY_UNAVAILABLE"
 		}
-		reason, impact, _ := diagnosticMessage(code)
+		reason, impact, action := diagnosticMessage(code)
 		status.State = "unavailable"
-		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: impact}
+		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: impact, Action: action}
 	}
 	return status
 }
@@ -153,12 +153,15 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 	}
 	s.subscriptionPort, s.subscriptionIssue = port, ""
 	if err := s.subscriptions.Bind(port, func() { s.subscriptionStopped(seq) }); err != nil {
-		s.subscriptionIssue = "DELIVERY_UNAVAILABLE"
-		if errors.Is(err, delivery.ErrPortConflict) || errors.Is(err, delivery.ErrPortDenied) {
-			s.subscriptionIssue = "SUBSCRIPTION_PORT_CONFLICT"
+		s.subscriptionIssue = subscriptionIssueFor(err)
+		params := map[string]string{"port": strconv.Itoa(port), "reason": activityDetail(s.subscriptionIssue)}
+		detailKey := "activity.subscription.startFailedDetail"
+		var conflict *delivery.ConflictError
+		if errors.As(err, &conflict) && conflict.Owner != "" {
+			params["owner"] = conflict.Owner
+			detailKey = "activity.subscription.startFailedOwner"
 		}
-		entry := activityEntry("warning", "system", "activity.subscription.startFailed", "activity.subscription.startFailedDetail",
-			map[string]string{"port": strconv.Itoa(port), "reason": activityDetail(s.subscriptionIssue)})
+		entry := activityEntry("warning", "system", "activity.subscription.startFailed", detailKey, params)
 		entry.Code = s.subscriptionIssue
 		s.workspace.appendActivity(entry)
 		emitDelivery(seq, "")
@@ -167,6 +170,19 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 	s.workspace.recordActivityKey("info", "system", "activity.subscription.started", "activity.subscription.startedDetail",
 		map[string]string{"port": strconv.Itoa(port)})
 	emitDelivery(seq, "")
+}
+
+// subscriptionIssueFor maps a bind failure to the diagnostic code the UI shows.
+// A port held by another program and a port this account may not bind are
+// different problems with different remedies, so they keep separate codes.
+func subscriptionIssueFor(err error) string {
+	switch {
+	case errors.Is(err, delivery.ErrPortDenied):
+		return "SUBSCRIPTION_PORT_DENIED"
+	case errors.Is(err, delivery.ErrPortConflict):
+		return "SUBSCRIPTION_PORT_CONFLICT"
+	}
+	return "DELIVERY_UNAVAILABLE"
 }
 
 // subscriptionStopped records a delivery server that ended without Close. The

@@ -30,6 +30,33 @@ var ErrPortConflict = errors.New("delivery: subscription port is already in use"
 // ErrPortDenied reports that the account may not bind the port.
 var ErrPortDenied = errors.New("delivery: subscription port is not permitted")
 
+// ConflictError is the ErrPortConflict case after the bounded bind retry. It
+// names the process holding the port when the platform can resolve one, so the
+// caller can show the user which program to close instead of a bare "in use".
+type ConflictError struct {
+	Port  int
+	Owner string
+}
+
+func (e *ConflictError) Error() string {
+	if e.Owner == "" {
+		return fmt.Sprintf("delivery: subscription port %d is already in use", e.Port)
+	}
+	return fmt.Sprintf("delivery: subscription port %d is held by %s", e.Port, e.Owner)
+}
+
+// Unwrap keeps errors.Is(err, ErrPortConflict) true for every caller that only
+// branches on the sentinel.
+func (e *ConflictError) Unwrap() error { return ErrPortConflict }
+
+// Bind retries a handful of times before giving up, because the usual conflict
+// is this program's own previous process still finishing its shutdown. The
+// delays stay short enough that a real conflict is reported promptly.
+const (
+	bindAttempts = 4
+	bindBackoff  = 60 * time.Millisecond
+)
+
 // Provider resolves a bearer token into the artifact to serve, its media type
 // and an optional download filename. An empty payload serves 404. The provider
 // runs after the request has passed host, method and token-shape validation.
@@ -61,9 +88,9 @@ func Endpoint(port int) string {
 // first. onStopped, when not nil, runs once if serving ends without Close.
 func (s *Server) Bind(port int, onStopped func()) error {
 	address := Endpoint(port)
-	listener, err := net.Listen("tcp4", address)
+	listener, err := listenWithRetry(port)
 	if err != nil {
-		return classifyListenError(err)
+		return err
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.serve(w, r, address)
