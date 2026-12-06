@@ -14,16 +14,14 @@ import (
 )
 
 func main() {
+	src := loadMasterIcon(filepath.Join("assets", "icon.png"))
+
 	sizes := []int{16, 24, 32, 48, 64, 256}
 	var iconBlobs [][]byte
 	for _, size := range sizes {
-		img := renderIcon(size)
+		img := downsampleNRGBA(src, size)
 		if size == 256 {
-			var buf bytes.Buffer
-			if err := png.Encode(&buf, img); err != nil {
-				panic(err)
-			}
-			iconBlobs = append(iconBlobs, buf.Bytes())
+			iconBlobs = append(iconBlobs, encodePNG(img))
 		} else {
 			iconBlobs = append(iconBlobs, encodeDIBIcon(img))
 		}
@@ -34,83 +32,121 @@ func main() {
 	if err := os.WriteFile(out, syso, 0644); err != nil {
 		panic(err)
 	}
+
+	trayPNG := encodePNG(downsampleNRGBA(src, 32))
+	if err := os.WriteFile(filepath.Join("cmd", "relayloom", "tray_icon.png"), trayPNG, 0644); err != nil {
+		panic(err)
+	}
+
+	feAssetsDir := filepath.Join("frontend", "src", "assets")
+	if err := os.MkdirAll(feAssetsDir, 0755); err != nil {
+		panic(err)
+	}
+	logoPNG := encodePNG(downsampleNRGBA(src, 128))
+	if err := os.WriteFile(filepath.Join(feAssetsDir, "logo.png"), logoPNG, 0644); err != nil {
+		panic(err)
+	}
 }
 
-func renderIcon(size int) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	// Rounded blue tile (#216fae) with crisp white 3-bar weave mark, super-sampled 4x.
-	const ss = 4
-	s := float64(size)
-	pad := s * 0.0625
-	radius := s * 0.22
-	bars := [3][4]float64{
-		{s * 0.24, s * 0.27, s * 0.76, s * 0.37},
-		{s * 0.24, s * 0.45, s * 0.66, s * 0.55},
-		{s * 0.24, s * 0.63, s * 0.56, s * 0.73},
+func loadMasterIcon(path string) *image.NRGBA {
+	f, err := os.Open(path)
+	if err != nil {
+		panic(err)
 	}
-	barR := math.Max(0.5, s*0.03)
-	bgR, bgG, bgB := 33.0, 111.0, 174.0
-
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			var tileHits, barHits float64
-			for sy := 0; sy < ss; sy++ {
-				for sx := 0; sx < ss; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/float64(ss)
-					py := float64(y) + (float64(sy)+0.5)/float64(ss)
-					if inRoundedRect(px, py, pad, pad, s-pad, s-pad, radius) {
-						tileHits++
-						for _, b := range bars {
-							if inRoundedRect(px, py, b[0], b[1], b[2], b[3], barR) {
-								barHits++
-								break
-							}
-						}
-					}
-				}
-			}
-			samples := float64(ss * ss)
-			if tileHits == 0 {
-				continue
-			}
-			alpha := tileHits / samples
-			barFrac := barHits / tileHits
-			r := bgR*(1-barFrac) + 255.0*barFrac
-			g := bgG*(1-barFrac) + 255.0*barFrac
-			b := bgB*(1-barFrac) + 255.0*barFrac
-			a := uint8(math.Round(alpha * 255.0))
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8(math.Round(r)),
-				G: uint8(math.Round(g)),
-				B: uint8(math.Round(b)),
-				A: a,
-			})
+	defer f.Close()
+	decoded, err := png.Decode(f)
+	if err != nil {
+		panic(err)
+	}
+	b := decoded.Bounds()
+	out := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := 0; y < b.Dy(); y++ {
+		for x := 0; x < b.Dx(); x++ {
+			out.Set(x, y, color.NRGBAModel.Convert(decoded.At(b.Min.X+x, b.Min.Y+y)))
 		}
 	}
-	return img
+	return out
 }
 
-func inRoundedRect(px, py, x0, y0, x1, y1, r float64) bool {
-	if px < x0 || px > x1 || py < y0 || py > y1 {
-		return false
+func encodePNG(img image.Image) []byte {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		panic(err)
 	}
-	cx0, cy0 := x0+r, y0+r
-	cx1, cy1 := x1-r, y1-r
-	var dx, dy float64
-	if px < cx0 {
-		dx = cx0 - px
-	} else if px > cx1 {
-		dx = px - cx1
-	}
-	if py < cy0 {
-		dy = cy0 - py
-	} else if py > cy1 {
-		dy = py - cy1
-	}
-	return dx*dx+dy*dy <= r*r
+	return buf.Bytes()
 }
 
-func encodeDIBIcon(img *image.RGBA) []byte {
+// downsampleNRGBA performs exact area-averaging over premultiplied alpha so
+// transparent edges stay crisp on both light and dark Windows taskbars.
+func downsampleNRGBA(src *image.NRGBA, size int) *image.NRGBA {
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
+	scaleX := float64(sw) / float64(size)
+	scaleY := float64(sh) / float64(size)
+
+	for dy := 0; dy < size; dy++ {
+		sy0 := float64(dy) * scaleY
+		sy1 := float64(dy+1) * scaleY
+		iy0 := int(math.Floor(sy0))
+		iy1 := int(math.Ceil(sy1))
+		if iy1 > sh {
+			iy1 = sh
+		}
+		for dx := 0; dx < size; dx++ {
+			sx0 := float64(dx) * scaleX
+			sx1 := float64(dx+1) * scaleX
+			ix0 := int(math.Floor(sx0))
+			ix1 := int(math.Ceil(sx1))
+			if ix1 > sw {
+				ix1 = sw
+			}
+
+			var sumR, sumG, sumB, sumA, sumW float64
+			for sy := iy0; sy < iy1; sy++ {
+				wy := math.Min(float64(sy+1), sy1) - math.Max(float64(sy), sy0)
+				if wy <= 0 {
+					continue
+				}
+				for sx := ix0; sx < ix1; sx++ {
+					wx := math.Min(float64(sx+1), sx1) - math.Max(float64(sx), sx0)
+					if wx <= 0 {
+						continue
+					}
+					w := wx * wy
+					c := src.NRGBAAt(sx, sy)
+					a := float64(c.A) / 255.0
+					sumR += float64(c.R) * a * w
+					sumG += float64(c.G) * a * w
+					sumB += float64(c.B) * a * w
+					sumA += a * w
+					sumW += w
+				}
+			}
+			if sumW <= 0 || sumA <= 1e-6 {
+				continue
+			}
+			outA := sumA / sumW
+			r := clampByte(sumR / sumA)
+			g := clampByte(sumG / sumA)
+			b := clampByte(sumB / sumA)
+			a := clampByte(outA * 255.0)
+			dst.SetNRGBA(dx, dy, color.NRGBA{R: r, G: g, B: b, A: a})
+		}
+	}
+	return dst
+}
+
+func clampByte(v float64) uint8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return uint8(math.Round(v))
+}
+
+func encodeDIBIcon(img *image.NRGBA) []byte {
 	w := img.Bounds().Dx()
 	h := img.Bounds().Dy()
 	andRowStride := ((w + 31) / 32) * 4
@@ -134,7 +170,7 @@ func encodeDIBIcon(img *image.RGBA) []byte {
 	// Bottom-up BGRA pixels
 	for y := h - 1; y >= 0; y-- {
 		for x := 0; x < w; x++ {
-			c := img.RGBAAt(x, y)
+			c := img.NRGBAAt(x, y)
 			buf.WriteByte(c.B)
 			buf.WriteByte(c.G)
 			buf.WriteByte(c.R)
@@ -145,7 +181,7 @@ func encodeDIBIcon(img *image.RGBA) []byte {
 	for y := h - 1; y >= 0; y-- {
 		row := make([]byte, andRowStride)
 		for x := 0; x < w; x++ {
-			if img.RGBAAt(x, y).A == 0 {
+			if img.NRGBAAt(x, y).A == 0 {
 				row[x/8] |= 1 << uint(7-(x%8))
 			}
 		}

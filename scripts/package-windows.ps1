@@ -91,20 +91,25 @@ function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Outpu
         Copy-Item -LiteralPath (Join-Path $Portable 'relayloom.exe'), (Join-Path $Portable 'LICENSE'),
             (Join-Path $Portable 'README.txt'), (Join-Path $Portable 'THIRD_PARTY_LICENSES.md') -Destination $stage
         Add-Type -AssemblyName System.Drawing.Common
-        foreach ($size in @(44, 50, 150)) {
-            $bitmap = [Drawing.Bitmap]::new($size, $size)
-            $graphics = [Drawing.Graphics]::FromImage($bitmap)
-            try {
-                $graphics.Clear([Drawing.Color]::FromArgb(33, 111, 174))
-                for ($line = 0; $line -lt 3; $line++) {
-                    $graphics.FillRectangle([Drawing.Brushes]::White, [int]($size * 0.25),
-                        [int]($size * (0.27 + $line * 0.18)), [int]($size * (0.50 - $line * 0.09)), [int]($size * 0.09))
+        $masterIcon = [Drawing.Image]::FromFile((Join-Path $repoRoot 'assets/icon.png'))
+        try {
+            foreach ($size in @(44, 50, 150)) {
+                $bitmap = [Drawing.Bitmap]::new($size, $size)
+                $graphics = [Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.Clear([Drawing.Color]::Transparent)
+                    $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                    $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::HighQuality
+                    $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+                    $graphics.DrawImage($masterIcon, 0, 0, $size, $size)
+                    $bitmap.Save((Join-Path $stage "Logo$size.png"), [Drawing.Imaging.ImageFormat]::Png)
+                } finally {
+                    $graphics.Dispose()
+                    $bitmap.Dispose()
                 }
-                $bitmap.Save((Join-Path $stage "Logo$size.png"), [Drawing.Imaging.ImageFormat]::Png)
-            } finally {
-                $graphics.Dispose()
-                $bitmap.Dispose()
             }
+        } finally {
+            $masterIcon.Dispose()
         }
         @'
 <?xml version="1.0" encoding="utf-8"?>
