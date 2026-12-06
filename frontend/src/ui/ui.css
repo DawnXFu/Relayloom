@@ -1136,7 +1136,7 @@ small {
 .ant-alert-warning .ant-btn-primary:not(:disabled):hover {
   background: var(--rl-status-warning);
   border-color: var(--rl-status-warning);
-  color: #fff;
+  color: var(--rl-text-inverse);
 }
 
 .ant-alert-warning .ant-btn-primary:not(:disabled):hover {
@@ -1147,14 +1147,14 @@ small {
 .ant-alert-error .ant-btn-primary:not(:disabled):hover {
   background: var(--rl-status-error);
   border-color: var(--rl-status-error);
-  color: #fff;
+  color: var(--rl-text-inverse);
 }
 
 .ant-alert-success .ant-btn-primary,
 .ant-alert-success .ant-btn-primary:not(:disabled):hover {
   background: var(--rl-status-success);
   border-color: var(--rl-status-success);
-  color: #fff;
+  color: var(--rl-text-inverse);
 }
 
 /* ---------- Toolbar: search and filters share one row ---------- */

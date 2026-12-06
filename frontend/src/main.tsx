@@ -8,7 +8,8 @@ import { AppShell } from './AppShell';
 import { WorkspaceService } from './bindings/relayloom/internal/desktop';
 import { read } from './shared/api';
 import { queryKeys } from './shared/queryKeys';
-import { relayloomTheme } from './ui/foundation/theme';
+import { AppearanceProvider, initializeAppearance, useAppearance } from './ui/foundation/appearance';
+import { relayloomDarkTheme, relayloomTheme } from './ui/foundation/theme';
 import { I18nProvider, isLocale, resolveLanguage } from './shared/i18n';
 import type { Locale } from './shared/i18n';
 import { WorkbenchProvider } from './shared/workbench';
@@ -23,6 +24,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false 
  * covers the first frame, before the settings query settles.
  */
 function Root() {
+  const { scheme } = useAppearance();
   const settings = useQuery({
     queryKey: queryKeys.workspaceSettings(),
     queryFn: () => read(WorkspaceService.GetSettings()),
@@ -32,7 +34,7 @@ function Root() {
   useEffect(() => {
     if (isLocale(effective)) setLocale(effective);
   }, [effective]);
-  return <ConfigProvider theme={relayloomTheme} button={{ autoInsertSpace: false }} locale={locale === 'zh-CN' ? zhCN : enUS}>
+  return <ConfigProvider theme={scheme === 'dark' ? relayloomDarkTheme : relayloomTheme} button={{ autoInsertSpace: false }} locale={locale === 'zh-CN' ? zhCN : enUS}>
     <App>
       <I18nProvider locale={locale} onChange={setLocale}>
         <WorkbenchProvider><AppShell /></WorkbenchProvider>
@@ -41,8 +43,10 @@ function Root() {
   </ConfigProvider>;
 }
 
+initializeAppearance();
+
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
-    <Root />
+    <AppearanceProvider><Root /></AppearanceProvider>
   </QueryClientProvider>,
 );

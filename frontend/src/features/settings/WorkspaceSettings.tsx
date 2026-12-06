@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DetectionTarget, RestorePreview, SettingsUpdate, WorkspaceSettings } from '../../bindings/relayloom/internal/desktop/models';
 import type { GeoSettings } from '../../bindings/relayloom/internal/application/generation/models';
-import { RelayloomLogo } from '../../AppShell';
+import { RelayloomLogo } from '../../ui/foundation/RelayloomLogo';
 import { failureMessage, read } from '../../shared/api';
 import { defaultGeoSettings, geoSettingsIssue } from '../../shared/geo';
 import { isLocale, resolveLanguage, t, useI18n } from '../../shared/i18n';
@@ -14,6 +14,7 @@ import { ConfirmImpactModal, DetailModal, SectionGroup } from '../../ui/patterns
 import type { ConfirmCard } from '../../ui/patterns';
 import { Button, Notice } from '../../ui/primitives';
 import { SettingsPage } from '../../ui/templates';
+import { AppearanceSetting } from './AppearanceSetting';
 import { KernelManagerCard } from './KernelManagerCard';
 import { LicenseModal } from './LicenseModal';
 import {
@@ -160,7 +161,9 @@ export function WorkspaceSettingsPanel() {
       >
         {value && (
           <>
-            <GeneralSettingsSection value={value} update={draft.update} />
+            <GeneralSettingsSection value={value} update={draft.update}>
+              <AppearanceSetting />
+            </GeneralSettingsSection>
 
             <KernelManagerCard />
 
@@ -195,7 +198,7 @@ export function WorkspaceSettingsPanel() {
 
             <SectionGroup title={t('settings.about.title')} surface="card">
               <div className="about-row">
-                <RelayloomLogo size={32} />
+                <RelayloomLogo decorative />
                 <div className="about-text">
                   <strong>Relayloom</strong>
                   <span className="setting-desc">{t('settings.about.tagline')}</span>

@@ -1,63 +1,63 @@
 :root {
-  /* Surfaces (5-level visual hierarchy) */
-  --rl-surface-canvas: #F5F6F8;
-  --rl-surface-sidebar: #FAFBFD;
-  --rl-surface-region: #F4F7FA;
+  /* Surfaces (5-level visual hierarchy — Clear Blue Workbench) */
+  --rl-surface-canvas: #F4F7FB;
+  --rl-surface-sidebar: #F8FAFD;
+  --rl-surface-region: #F5F9FE;
   --rl-surface-card: #FFFFFF;
-  --rl-surface-inset: #F2F5F8;
-  --rl-surface-selected: #EDF4FB;
-  --rl-surface-hover: #F7FAFD;
-  --rl-surface-subtle: #F0F3F7;
+  --rl-surface-inset: #F1F5FA;
+  --rl-surface-selected: #EAF3FE;
+  --rl-surface-hover: #F3F8FE;
+  --rl-surface-subtle: #EEF3F9;
 
   /* Shared card surfaces */
   --rl-card-bg: var(--rl-surface-card);
   --rl-card-border: 1px solid var(--rl-border-decorative);
   --rl-card-radius: var(--rl-radius-card);
-  --rl-card-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
-  --rl-card-shadow-hover: 0 2px 8px rgba(16, 24, 40, 0.08);
+  --rl-card-shadow: none;
+  --rl-card-shadow-hover: 0 2px 8px rgba(18, 60, 163, 0.08);
   --rl-card-head-bg: var(--rl-surface-region);
   --rl-card-gap: var(--rl-space-3);
   --rl-card-pad: var(--rl-space-4);
 
   /* Borders */
-  --rl-border-decorative: #E7EBF0;
-  --rl-border-control: #768899;
-  --rl-border-global: #8393A3;
-  --rl-border-hover: #DDE4EC;
+  --rl-border-decorative: #E2EAF2;
+  --rl-border-control: #C5D1DF;
+  --rl-border-global: #CFD9E5;
+  --rl-border-hover: #B6C9E8;
 
   /* Text */
-  --rl-text-primary: #233446;
-  --rl-text-secondary: #5E6C7C;
-  --rl-text-muted: #7B8794;
+  --rl-text-primary: #162436;
+  --rl-text-secondary: #52647A;
+  --rl-text-muted: #7B8CA0;
   --rl-text-inverse: #FFFFFF;
 
-  /* Brand */
-  --rl-brand-primary: #216FAE;
-  --rl-brand-hover: #1C6097;
-  --rl-brand-active: #194F7D;
-  --rl-brand-soft: #DCEAF8;
-  --rl-brand-selected-border: #C7DFF4;
+  /* Brand (P4-A Sapphire Royal Blue + Vivid Spring Mint) */
+  --rl-brand-primary: #123CA3;
+  --rl-brand-hover: #0E318A;
+  --rl-brand-active: #0A246B;
+  --rl-brand-soft: #EAF0FC;
+  --rl-brand-selected-border: #B3C6EE;
 
   /* Status */
-  --rl-status-success: #24765D;
-  --rl-status-success-bg: #F0FAF5;
-  --rl-status-success-border: #C9E7DB;
+  --rl-status-success: #0B7A5C;
+  --rl-status-success-bg: #E9FBF4;
+  --rl-status-success-border: #A8EBD1;
   --rl-status-warning: #B45309;
   --rl-status-warning-bg: #FFFBEB;
   --rl-status-warning-border: #FDE68A;
-  --rl-status-error: #B44343;
-  --rl-status-error-bg: #FDF2F2;
-  --rl-status-error-border: #F2CCCC;
+  --rl-status-error: #C03939;
+  --rl-status-error-bg: #FEF2F2;
+  --rl-status-error-border: #F5CACA;
 
   /* Latency traffic-light readout */
-  --rl-latency-good: #1E8E5A;
+  --rl-latency-good: #0B7A5C;
   --rl-latency-fair: #C68A00;
   --rl-latency-slow: #D95F18;
   --rl-latency-bad: #D93025;
 
   /* Focus ring */
-  --rl-focus-ring: 0 0 0 2px rgba(33, 111, 174, 0.24);
-  --rl-focus-outline: 1.5px solid rgba(33, 111, 174, 0.45);
+  --rl-focus-ring: 0 0 0 2px rgba(18, 60, 163, 0.18);
+  --rl-focus-outline: 1.5px solid rgba(18, 60, 163, 0.45);
 
   /* Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 */
   --rl-space-1: 4px;
@@ -67,11 +67,11 @@
   --rl-space-6: 24px;
   --rl-space-8: 32px;
 
-  /* Radius scale: 4 / 6 / 8 (+10 card) */
+  /* Radius scale: 4 / 6 / 8 (tight architectural card radius: 6px) */
   --rl-radius-sm: 4px;
   --rl-radius-md: 6px;
   --rl-radius-lg: 8px;
-  --rl-radius-card: 10px;
+  --rl-radius-card: 6px;
   --rl-radius-pill: 999px;
 
   /* Control heights: 28 / 32 / 36 */
@@ -86,7 +86,7 @@
   --rl-ease: cubic-bezier(0.2, 0, 0, 1);
 
   /* Floating overlay shadow only */
-  --rl-shadow-float: 0 6px 24px rgba(20, 45, 75, 0.12);
+  --rl-shadow-float: 0 8px 24px rgba(24, 26, 31, 0.12);
 
   /* Typography */
   --rl-font-sans: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;

@@ -34,24 +34,23 @@
 }
 
 .brand {
-  height: var(--topbar-height);
+  min-height: 56px;
   margin-bottom: var(--rl-space-2);
   white-space: nowrap;
-  padding-inline: 6px;
-  gap: 9px;
+  padding-inline: var(--rl-space-2);
+  gap: var(--rl-space-2);
 }
 
 .brand strong {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 650;
-  letter-spacing: 0.2px;
   color: var(--rl-text-primary);
 }
 
 .brand-logo {
   flex: none;
-  border-radius: var(--rl-radius-lg);
   display: block;
+  object-fit: contain;
 }
 
 .collapsed .brand {
@@ -61,10 +60,10 @@
 
 .nav-heading {
   margin: var(--rl-space-4) var(--rl-space-2) var(--rl-space-1);
-  color: var(--rl-text-secondary);
-  font-size: 12px;
+  color: var(--rl-text-muted);
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.2px;
 }
 
 .nav-heading hr {
@@ -74,17 +73,19 @@
 }
 
 .nav-link {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 40px;
+  min-height: 36px;
   padding: 0 var(--rl-space-3);
   border: 0;
-  border-radius: var(--rl-radius-lg);
+  border-radius: var(--rl-radius-md);
   background: transparent;
-  color: inherit;
+  color: var(--rl-text-secondary);
   font: inherit;
+  font-size: 13.5px;
   text-align: start;
   cursor: pointer;
   transition:
@@ -92,18 +93,33 @@
     color var(--rl-duration-fast) ease;
 }
 
-.nav-link .anticon {
+.rl-workbench-icon {
+  flex: none;
+  width: 1em;
+  justify-content: center;
   font-size: 16px;
 }
 
 .nav-link:hover {
   background: var(--rl-surface-subtle);
+  color: var(--rl-text-primary);
 }
 
 .nav-link.selected {
   background: var(--rl-surface-selected);
   color: var(--rl-brand-primary);
   font-weight: 600;
+}
+
+.nav-link.selected::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--rl-brand-primary);
 }
 
 .nav-link:focus-visible {
@@ -197,13 +213,13 @@
 
 .sidebar::-webkit-scrollbar-thumb,
 .workspace main::-webkit-scrollbar-thumb {
-  background: rgba(123, 135, 148, 0.28);
+  background: rgba(110, 116, 128, 0.24);
   border-radius: var(--rl-radius-pill);
 }
 
 .sidebar::-webkit-scrollbar-thumb:hover,
 .workspace main::-webkit-scrollbar-thumb:hover {
-  background: rgba(123, 135, 148, 0.48);
+  background: rgba(110, 116, 128, 0.42);
 }
 
 @media (max-width: 900px) {

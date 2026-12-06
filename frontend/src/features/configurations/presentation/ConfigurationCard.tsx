@@ -1,5 +1,6 @@
 import { Tooltip } from 'antd';
-import { CopyOutlined, DeleteOutlined, ProfileOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { CopyOutlined, DeleteOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { WorkbenchIcon } from '../../../ui/foundation/WorkbenchIcon';
 import { t } from '../../../shared/i18nCore';
 import { Button, IconButton, Metadata, Pill, StatusPill } from '../../../ui/primitives';
 import type { ConfigurationSummary } from './configurationViewModels';
@@ -31,7 +32,7 @@ export function ConfigurationCard({
       <header className="rl-cfg-card-head">
         <div className="rl-cfg-card-identity">
           <span className="rl-cfg-card-icon" aria-hidden="true">
-            <ProfileOutlined />
+            <WorkbenchIcon name="configurations" />
           </span>
           <div className="rl-cfg-card-title-wrap">
             <h2 className="rl-cfg-card-title">{summary.name}</h2>
@@ -81,10 +82,11 @@ export function ConfigurationCard({
 
       <footer className="rl-cfg-card-footer">
         <div className="rl-cfg-card-actions-main">
-          <Button variant="primary" size="sm" onClick={onManage}>
+          <Button size="sm" onClick={onManage}>
             {t('cfg.config.action.manage')}
           </Button>
           <Button
+            variant="ghost"
             size="sm"
             icon={summary.isRemote ? <ReloadOutlined /> : <ThunderboltOutlined />}
             loading={refreshing}

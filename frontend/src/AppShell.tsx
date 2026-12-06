@@ -1,16 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ComponentType, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Tooltip } from 'antd';
-import {
-  BranchesOutlined,
-  CloudOutlined,
-  ClusterOutlined,
-  FileProtectOutlined,
-  FileTextOutlined,
-  GlobalOutlined,
-  ProfileOutlined,
-  SettingOutlined,
-} from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
 import {
@@ -43,29 +33,8 @@ import {
 import type { PageId } from './shared/navigation';
 import { useWorkbench } from './shared/workbench';
 import { Notice } from './ui/primitives';
-
-const pageIcons: Record<PageId, ComponentType> = {
-  configurations: ProfileOutlined,
-  sources: CloudOutlined,
-  groups: ClusterOutlined,
-  rulesets: FileProtectOutlined,
-  routing: BranchesOutlined,
-  dns: GlobalOutlined,
-  logs: FileTextOutlined,
-  settings: SettingOutlined,
-};
-
-/** Rounded accent square with three staggered white bars; matches the Windows titlebar mark. */
-export function RelayloomLogo({ size = 26 }: { size?: number }) {
-  return (
-    <svg className="brand-logo" width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="Relayloom">
-      <rect x="1" y="1" width="30" height="30" rx="8" fill="var(--rl-brand-primary)" />
-      <rect x="7" y="8.6" width="18" height="3.3" rx="1.65" fill="var(--rl-text-inverse)" />
-      <rect x="7" y="14.35" width="13" height="3.3" rx="1.65" fill="var(--rl-text-inverse)" opacity="0.9" />
-      <rect x="7" y="20.1" width="15.5" height="3.3" rx="1.65" fill="var(--rl-text-inverse)" opacity="0.8" />
-    </svg>
-  );
-}
+import { RelayloomLogo } from './ui/foundation/RelayloomLogo';
+import { WorkbenchIcon } from './ui/foundation/WorkbenchIcon';
 
 /** Width-only automatic collapse; no manual lock or persisted preference. */
 function useAutoCollapsed(): boolean {
@@ -154,12 +123,11 @@ export function AppShell(): ReactNode {
     <div className={'app-shell' + (collapsed ? ' collapsed' : '')}>
       <aside className="sidebar">
         <div className="brand" title="Relayloom">
-          <RelayloomLogo />
+          <RelayloomLogo decorative={!collapsed} />
           {!collapsed && <strong>Relayloom</strong>}
         </div>
         <nav aria-label={t('app.navigation')}>
           {NAV_DEFINITIONS.map((item, index) => {
-            const Icon = pageIcons[item.id];
             const previous = NAV_DEFINITIONS[index - 1];
             const showHeading = !previous || previous.group !== item.group;
             const selected = wb.intent.page === item.id;
@@ -178,7 +146,7 @@ export function AppShell(): ReactNode {
                     aria-current={selected ? 'page' : undefined}
                     onClick={() => wb.navigate(topLevelIntent(item.id))}
                   >
-                    <Icon />
+                    <WorkbenchIcon name={item.id} />
                     {!collapsed && <span>{t(item.titleKey)}</span>}
                   </button>
                 </Tooltip>

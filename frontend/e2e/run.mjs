@@ -213,6 +213,36 @@ try {
     });
   }
 
+  await test('Appearance · live switch, reload, and system preference', async () => {
+    const emulate = (scheme) => browser.send('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-color-scheme', value: scheme }],
+    });
+    const waitScheme = (scheme) => eventually(() => browser.evaluate((expected) =>
+      document.documentElement.dataset.theme === expected &&
+      getComputedStyle(document.body).backgroundColor === (expected === 'dark' ? 'rgb(17, 24, 36)' : 'rgb(244, 247, 251)'),
+    scheme), `applied ${scheme} theme`);
+    await emulate('light');
+    await nav('设置');
+    await settingsLanguage('外观主题', '暗色');
+    await waitScheme('dark');
+    await browser.send('Page.reload');
+    await waitText('外观主题');
+    await waitScheme('dark');
+    await click('.ant-select', '', '.setting-row', '外观主题');
+    const popupBackground = await browser.evaluate(() =>
+      getComputedStyle(document.querySelector('.ant-select-dropdown:not(.ant-select-dropdown-hidden)')).backgroundColor);
+    assert.equal(popupBackground, 'rgb(32, 46, 66)');
+    await choose('跟随系统');
+    await waitScheme('light');
+    await emulate('dark');
+    await waitScheme('dark');
+    await settingsLanguage('外观主题', '亮色');
+    await waitScheme('light');
+    await settingsLanguage('外观主题', '跟随系统');
+    await emulate('light');
+    await waitScheme('light');
+  });
+
   await test('i18n · Chinese → English → Chinese, without raw keys', async () => {
     await nav('设置');
     await settingsLanguage('界面语言', 'English');

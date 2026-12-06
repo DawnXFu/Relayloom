@@ -58,13 +58,15 @@ export function SettingRow({ label, description, onClick, danger, buttonRole = t
 }
 
 /** Language and close-behaviour preferences. */
-export function GeneralSettingsSection({ value, update }: {
+export function GeneralSettingsSection({ value, update, children }: {
   value: SettingsUpdate;
   update: (next: SettingsUpdate) => void;
+  children?: ReactNode;
 }) {
   const { setLocale } = useI18n();
   return (
     <SectionGroup title={t('settings.general.title')} surface="card">
+      {children}
       <SettingRow label={t('language.label')} description={t('language.description')}>
         <Select
           className="minw-180"

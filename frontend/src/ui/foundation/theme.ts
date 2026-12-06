@@ -1,56 +1,76 @@
+import { theme } from 'antd';
 import type { ThemeConfig } from 'antd';
-import { semanticTokens } from './tokens';
+import { darkColors, semanticTokens } from './tokens';
 
 export { semanticTokens };
 
-export const relayloomTheme: ThemeConfig = {
-  token: {
-    colorPrimary: semanticTokens.brand.primary,
-    colorPrimaryHover: semanticTokens.brand.hover,
-    colorPrimaryActive: semanticTokens.brand.active,
-    colorBgLayout: semanticTokens.surface.canvas,
-    colorBgContainer: semanticTokens.surface.card,
-    colorBgElevated: semanticTokens.surface.card,
-    colorBorder: semanticTokens.border.global,
-    colorBorderSecondary: semanticTokens.border.decorative,
-    colorText: semanticTokens.text.primary,
-    colorTextSecondary: semanticTokens.text.secondary,
-    colorTextPlaceholder: semanticTokens.text.muted,
-    colorSuccess: semanticTokens.status.success,
-    colorWarning: semanticTokens.status.warning,
-    colorError: semanticTokens.status.error,
-    colorInfo: semanticTokens.brand.primary,
-    borderRadius: semanticTokens.radius.lg,
-    borderRadiusSM: semanticTokens.radius.md,
-    borderRadiusLG: semanticTokens.radius.card,
-    fontFamily: semanticTokens.font.sans,
-    fontSize: 14,
-    controlHeight: semanticTokens.controlHeight.md,
-    controlHeightSM: semanticTokens.controlHeight.sm,
-    controlHeightLG: semanticTokens.controlHeight.lg,
-  },
-  components: {
-    Button: {
-      defaultBorderColor: semanticTokens.border.control,
-      defaultColor: semanticTokens.text.primary,
-      primaryShadow: 'none',
+function createTheme(dark: boolean): ThemeConfig {
+  const palette = dark ? { ...semanticTokens, ...darkColors } : semanticTokens;
+  return {
+    algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    token: {
+      colorPrimary: palette.brand.primary,
+      colorPrimaryHover: palette.brand.hover,
+      colorPrimaryActive: palette.brand.active,
+      colorBgLayout: palette.surface.canvas,
+      colorBgContainer: palette.surface.card,
+      colorBgElevated: dark ? darkColors.surface.elevated : palette.surface.card,
+      colorTextLightSolid: palette.text.inverse,
+      colorBorder: palette.border.global,
+      colorBorderSecondary: palette.border.decorative,
+      colorText: palette.text.primary,
+      colorTextSecondary: palette.text.secondary,
+      colorTextPlaceholder: palette.text.muted,
+      colorSuccess: palette.status.success,
+      colorWarning: palette.status.warning,
+      colorError: palette.status.error,
+      colorInfo: palette.brand.primary,
+      borderRadius: semanticTokens.radius.md,
+      borderRadiusSM: semanticTokens.radius.sm,
+      borderRadiusLG: semanticTokens.radius.card,
+      fontFamily: semanticTokens.font.sans,
+      fontSize: 14,
+      controlHeight: semanticTokens.controlHeight.md,
+      controlHeightSM: semanticTokens.controlHeight.sm,
+      controlHeightLG: semanticTokens.controlHeight.lg,
     },
-    Input: {
-      colorBorder: semanticTokens.border.control,
+    components: {
+      Button: {
+        defaultBorderColor: palette.border.control,
+        defaultColor: palette.text.primary,
+        defaultHoverBorderColor: palette.brand.selectedBorder,
+        defaultHoverColor: palette.brand.primary,
+        primaryShadow: 'none',
+        defaultShadow: 'none',
+      },
+      Input: {
+        colorBorder: palette.border.control,
+        hoverBorderColor: palette.brand.selectedBorder,
+        activeBorderColor: palette.brand.primary,
+        activeShadow: palette.focus.ring,
+      },
+      Select: {
+        colorBorder: palette.border.control,
+        hoverBorderColor: palette.brand.selectedBorder,
+        activeBorderColor: palette.brand.primary,
+      },
+      Table: {
+        headerBg: palette.surface.region,
+        headerColor: palette.text.secondary,
+        borderColor: palette.border.decorative,
+        rowHoverBg: palette.surface.hover,
+      },
+      Tabs: {
+        itemColor: palette.text.secondary,
+        itemSelectedColor: palette.brand.primary,
+        inkBarColor: palette.brand.primary,
+      },
+      Tag: {
+        borderRadiusSM: semanticTokens.radius.sm,
+      },
     },
-    Select: {
-      colorBorder: semanticTokens.border.control,
-    },
-    Table: {
-      headerBg: semanticTokens.surface.sidebar,
-      headerColor: semanticTokens.text.secondary,
-      borderColor: semanticTokens.border.decorative,
-      rowHoverBg: semanticTokens.surface.hover,
-    },
-    Tabs: {
-      itemColor: semanticTokens.text.secondary,
-      itemSelectedColor: semanticTokens.brand.primary,
-      inkBarColor: semanticTokens.brand.primary,
-    },
-  },
-};
+  };
+}
+
+export const relayloomTheme = createTheme(false);
+export const relayloomDarkTheme = createTheme(true);
