@@ -307,11 +307,12 @@ func (s *SourceService) ServiceStartup(ctx context.Context, _ application.Servic
 func (s *SourceService) ServiceShutdown() error {
 	if s.stop != nil {
 		s.stop()
-		<-s.stopped
+		waitShutdown(s.stopped, 2*time.Second)
 	}
-	s.mu.Lock()
-	s.clearImport()
-	s.mu.Unlock()
+	if s.mu.TryLock() {
+		s.clearImport()
+		s.mu.Unlock()
+	}
 	return nil
 }
 

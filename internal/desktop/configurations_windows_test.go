@@ -31,7 +31,7 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 	parentRef := resources.Ref{Kind: "group", ID: "parent"}
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Main Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: parentRef}},
 	}}))
 
 	created := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
@@ -41,7 +41,6 @@ func TestConfigurationCopyAndTargetLifecycle(t *testing.T) {
 			{ID: "parent", Name: "Parent", Mode: "fixed", Members: []resources.Ref{childRef}, Selected: &childRef},
 		},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": parentRef},
 		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}})
 	if !created.OK {
@@ -95,7 +94,7 @@ func TestBindingPreviewUsesUnsavedScopeAndEmbeddedGroups(t *testing.T) {
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Unsaved Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: direct}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Unsaved scope",
@@ -105,7 +104,6 @@ func TestBindingPreviewUsesUnsavedScopeAndEmbeddedGroups(t *testing.T) {
 			{ID: "outer", Name: "Nested empty", Mode: "select", Members: []resources.Ref{{Kind: "group", ID: "empty"}}},
 		},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": direct},
 	}}))
 	imported := requireGenerationResult(t, configs.ImportNodeLinks(ctx, ConfigurationResourceImport{
 		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Name: "New node",
@@ -156,11 +154,12 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	grp1Ref := resources.Ref{Kind: "group", ID: "grp-1"}
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Snap Routing", Mode: resources.RoutingReplace,
 		LocalRules: []resources.RoutingRule{
-			{ID: "local-r", Name: "Local", RuleSetIDs: []string{rs.ID}},
-			{ID: "final", Name: "Final", Final: true},
+			{ID: "local-r", Name: "Local", RuleSetIDs: []string{rs.ID}, Outbound: grp1Ref},
+			{ID: "final", Name: "Final", Final: true, Outbound: direct},
 		},
 	}}))
 	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
@@ -168,7 +167,7 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 		LocalDNS: resources.DNSDefinition{
 			Enabled:           true,
 			DefaultResolverID: "local-dns",
-			Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1"}},
+			Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1", Outbound: &grp1Ref}},
 			Matches:           []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "local-dns"}},
 		},
 	}}))
@@ -184,15 +183,8 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 			{ID: "grp-1", Name: "Primary", Mode: "select", Members: []resources.Ref{{Kind: "node", ID: "n-1"}, direct}},
 		},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{
-			"local-r": {Kind: "group", ID: "grp-1"},
-			"final":   direct,
-		},
-		DnsPolicyRef: dp.ID,
-		ResolverOutboundBindings: map[string]resources.Ref{
-			"local-dns": {Kind: "group", ID: "grp-1"},
-		},
-		Targets: []resources.Target{{ID: "tgt-1", Format: "mihomo"}},
+		DnsPolicyRef:     dp.ID,
+		Targets:          []resources.Target{{ID: "tgt-1", Format: "mihomo"}},
 		Snapshot: &resources.ConfigurationSnapshot{
 			Origin: &resources.InputOrigin{ID: "orig-1", URL: "https://sub.example/config"},
 			Sources: []resources.OwnedSource{
@@ -277,8 +269,8 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 	previewUpdate := requireGenerationResult(t, configs.PreviewImpact(ctx, ConfigDraft{
 		Definition: resources.Configuration{
 			ID: saved.ID, Name: "Snapshot Config", Scope: saved.Scope, Groups: saved.Groups,
-			RoutingPolicyRef: saved.RoutingPolicyRef, CategoryBindings: saved.CategoryBindings,
-			DnsPolicyRef: saved.DnsPolicyRef, ResolverOutboundBindings: saved.ResolverOutboundBindings,
+			RoutingPolicyRef: saved.RoutingPolicyRef,
+			DnsPolicyRef:     saved.DnsPolicyRef,
 		},
 		ExpectedRevision: saved.Revision,
 	}))
@@ -427,22 +419,23 @@ func TestLocalYamlEmptyProviderImportAndRestore(t *testing.T) {
 		t.Fatalf("HTTP provider restore failed on local YAML: %+v", restored.Snapshot.Sources[0])
 	}
 
-	// Suppressing the HTTP provider on local YAML keeps it in both tree.Suppressed and tree.Restorable.
-	suppressed := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+	// A local YAML origin cannot reintroduce the provider itself after deletion.
+	deleted := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
 		ConfigID: cfg.ID, ExpectedRevision: restored.Revision, Kind: "delete-resource",
 		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
 	}))
 	tree = requireGenerationResult(t, configs.GetConfigurationTree(ctx, ConfigurationTreeRequest{ConfigID: cfg.ID}))
-	if !slices.Contains(tree.Suppressed, resources.Ref{Kind: "source", ID: sourceID}) ||
-		!slices.Contains(tree.Restorable, resources.Ref{Kind: "source", ID: sourceID}) {
-		t.Fatalf("expected suppressed HTTP provider on local YAML to remain restorable: suppressed=%+v restorable=%+v", tree.Suppressed, tree.Restorable)
+	if deleted.Snapshot.SourceIndex(resources.SourceID(sourceID)) >= 0 ||
+		slices.Contains(tree.Suppressed, resources.Ref{Kind: "source", ID: sourceID}) ||
+		slices.Contains(tree.Restorable, resources.Ref{Kind: "source", ID: sourceID}) {
+		t.Fatalf("deleted local YAML provider left a record: suppressed=%+v restorable=%+v", tree.Suppressed, tree.Restorable)
 	}
-	unSuppressed := requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: suppressed.Revision, Kind: "restore-management",
+	attempt := configs.ApplyConfigurationChange(ctx, ConfigurationChange{
+		ConfigID: cfg.ID, ExpectedRevision: deleted.Revision, Kind: "restore-management",
 		Resource: resources.Ref{Kind: "source", ID: sourceID}, Confirmed: true,
-	}))
-	if unSuppressed.Snapshot.Sources[0].Suppressed || !unSuppressed.Snapshot.Sources[0].Managed {
-		t.Fatalf("suppressed HTTP provider restore failed on local YAML: %+v", unSuppressed.Snapshot.Sources[0])
+	})
+	if attempt.OK || attempt.Error.Code != "OBJECT_OUT_OF_SCOPE" {
+		t.Fatalf("deleted local YAML provider unexpectedly restorable: %+v", attempt)
 	}
 }
 

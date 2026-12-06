@@ -45,7 +45,7 @@ func DefaultGeoSettings() GeoSettings {
 		MihomoGeoIPURL:          "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat",
 		MihomoGeoSiteURL:        "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
 		MihomoMMDBURL:           "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb",
-		MihomoASNURL:            "",
+		MihomoASNURL:            "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
 		SingboxGeoSiteTemplate:  "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-{name}.srs",
 		SingboxGeoIPTemplate:    "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-{name}.srs",
 	}

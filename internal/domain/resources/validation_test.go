@@ -19,10 +19,6 @@ func validationFixture() (WorkspaceCatalog, Configuration) {
 		Groups: []Group{
 			{ID: "grp-1", Name: "Auto", Mode: "urltest", Members: []Ref{{Kind: "source", ID: "src-1"}}},
 		},
-		CategoryBindings: map[string]Ref{"r-1": {Kind: "builtin", ID: "DIRECT"}},
-		ResolverOutboundBindings: map[string]Ref{
-			"dns-1": {Kind: "builtin", ID: "DIRECT"},
-		},
 		Targets:               []Target{{ID: "tgt-1", Format: "mihomo"}},
 		ConnectionPreferences: []ConnectionPreference{{TargetID: "tgt-1", NodeID: "node-1", DefinitionID: "def-1"}},
 	}
@@ -56,9 +52,12 @@ func TestValidateConfigurationReportsTheExactField(t *testing.T) {
 	outOfScope.Scope = []Ref{{Kind: "source", ID: "src-missing"}}
 	assertSharedField(t, ValidateConfiguration(catalog, outOfScope, ConfigurationOptions{}), "INVALID_REFERENCE", "scope[0]")
 
-	missingGroup := config
-	missingGroup.CategoryBindings = map[string]Ref{"r-1": {Kind: "group", ID: "grp-missing"}}
-	assertSharedField(t, ValidateConfiguration(catalog, missingGroup, ConfigurationOptions{}), "INVALID_BINDING", `categoryBindings["r-1"]`)
+	scope := ExpandScope(catalog, config)
+	missingGroupRP := RoutingPolicy{
+		ID: "rp-1", Name: "P", Mode: RoutingReplace,
+		LocalRules: []RoutingRule{{ID: "r-1", Name: "Final", Final: true, Outbound: Ref{Kind: "group", ID: "grp-missing"}}},
+	}
+	assertSharedField(t, ValidateRoutingPolicy(missingGroupRP, map[string]RuleSet{}, RoutingPolicyOptions{Scope: &scope}), "INVALID_BINDING", "localRules[0].outbound")
 
 	badTarget := config
 	badTarget.Targets = []Target{{ID: "tgt-1", Format: "unknown"}}
@@ -71,16 +70,18 @@ func TestValidateConfigurationReportsTheExactField(t *testing.T) {
 
 func TestValidateConfigurationToleratesOnlyUnchangedHistoricalReferences(t *testing.T) {
 	catalog, config := validationFixture()
-	// A rule set that vanished after the draft was saved stays accepted while
-	// the reference is unchanged, but a newly typed one must be rejected.
-	config.CategoryBindings = map[string]Ref{"r-gone": {Kind: "rule_set", ID: "set-missing"}}
-	assertSharedField(t, ValidateConfiguration(catalog, config, ConfigurationOptions{}), "INVALID_BINDING", `categoryBindings["r-gone"]`)
-	if result := ValidateConfiguration(catalog, config, ConfigurationOptions{Previous: &config}); !result.OK() {
-		t.Fatalf("unchanged historical reference must be tolerated: %+v", result.Issues)
+	scope := ExpandScope(catalog, config)
+	rp := RoutingPolicy{
+		ID: "rp-1", Name: "P", Mode: RoutingReplace,
+		LocalRules: []RoutingRule{{ID: "r-gone", Name: "Final", Final: true, Outbound: Ref{Kind: "group", ID: "grp-missing"}}},
 	}
-	newlyTyped := config
-	newlyTyped.CategoryBindings = map[string]Ref{"r-new": {Kind: "rule_set", ID: "set-missing"}}
-	assertSharedField(t, ValidateConfiguration(catalog, newlyTyped, ConfigurationOptions{Previous: &config}), "INVALID_BINDING", `categoryBindings["r-new"]`)
+	assertSharedField(t, ValidateRoutingPolicy(rp, map[string]RuleSet{}, RoutingPolicyOptions{Scope: &scope}), "INVALID_BINDING", "localRules[0].outbound")
+	if result := ValidateRoutingPolicy(rp, map[string]RuleSet{}, RoutingPolicyOptions{Previous: &rp, Scope: &scope}); !result.OK() {
+		t.Fatalf("unchanged historical outbound must be tolerated: %+v", result.Issues)
+	}
+	newlyTyped := rp
+	newlyTyped.LocalRules = []RoutingRule{{ID: "r-new", Name: "Final", Final: true, Outbound: Ref{Kind: "group", ID: "grp-missing"}}}
+	assertSharedField(t, ValidateRoutingPolicy(newlyTyped, map[string]RuleSet{}, RoutingPolicyOptions{Previous: &rp, Scope: &scope}), "INVALID_BINDING", "localRules[0].outbound")
 }
 
 func TestValidateDnsPolicyReportsGranularCodesAndPaths(t *testing.T) {

@@ -20,22 +20,18 @@ func TestRuleExpansionBudgetAppliesAcrossClassifications(t *testing.T) {
 		Name: "Policy",
 		Mode: resources.RoutingReplace,
 	}
-	bindings := make(map[string]resources.Ref)
 	for i := range 10 {
 		id := string(rune('a' + i))
 		routing.LocalRules = append(routing.LocalRules, resources.RoutingRule{
-			ID: id, RuleSetIDs: []string{"set"},
+			ID: id, RuleSetIDs: []string{"set"}, Outbound: outbound,
 		})
-		bindings[id] = outbound
 	}
 	routing.LocalRules = append(routing.LocalRules, resources.RoutingRule{
-		ID: "final", Final: true,
+		ID: "final", Final: true, Outbound: outbound,
 	})
-	bindings["final"] = outbound
 	config := resources.Configuration{
 		ID:               "cfg-1",
 		RoutingPolicyRef: routing.ID,
-		CategoryBindings: bindings,
 	}
 	snapshot := Snapshot{Target: resources.Target{ID: "target", Format: "mihomo"}}
 	got, issues := ResolvePolicies(config, &routing, nil, ruleSets, snapshot, resources.Scope{}, resources.WorkspaceCatalog{})

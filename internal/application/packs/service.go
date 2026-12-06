@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"relayloom/internal/domain/resources"
@@ -253,14 +254,24 @@ func (s *Service) build(request ExportRequest, sets map[string]resources.RuleSet
 		}
 		meta.ID = "export-" + id
 	}
-	if meta.Region == "" {
-		meta.Region = "custom"
+	if strings.TrimSpace(meta.Region) == "" {
+		meta.Region = "global"
+	} else {
+		meta.Region = strings.ToLower(strings.TrimSpace(meta.Region))
 	}
 	if strings.TrimSpace(meta.Name) == "" {
 		meta.Name = defaultName
 	}
 	if strings.TrimSpace(meta.Description) == "" {
 		meta.Description = defaultDescription
+	}
+	meta.Version = strings.TrimSpace(meta.Version)
+	meta.Author = strings.TrimSpace(meta.Author)
+	meta.License = strings.TrimSpace(meta.License)
+	meta.Homepage = strings.TrimSpace(meta.Homepage)
+	meta.SourceURL = strings.TrimSpace(meta.SourceURL)
+	if strings.TrimSpace(meta.UpdatedAt) == "" {
+		meta.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	pack := resources.RulePack{SchemaVersion: resources.RulePackSchemaVersion, Pack: meta}
 	seen := make(map[string]bool, len(request.RuleSetIDs))
@@ -274,7 +285,7 @@ func (s *Service) build(request ExportRequest, sets map[string]resources.RuleSet
 			return resources.RulePack{}, code(CodeInvalidReference)
 		}
 		pack.RuleSets = append(pack.RuleSets, resources.RulePackSet{
-			Key: "set-" + strconv.Itoa(len(pack.RuleSets)+1), Name: set.Name, Atoms: set.Atoms,
+			Key: "set-" + strconv.Itoa(len(pack.RuleSets)+1), Name: set.Name, Category: set.Category, Atoms: set.Atoms,
 			Remote: set.Remote, RemoteVariants: set.RemoteVariants, Geo: set.Geo,
 		})
 	}

@@ -91,6 +91,13 @@ CREATE TABLE IF NOT EXISTS delivery_settings (
 CREATE TABLE IF NOT EXISTS runtime_settings (
 	id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS display_order (
+	scope TEXT NOT NULL,
+	item_id TEXT NOT NULL REFERENCES object_identity(id) ON DELETE CASCADE,
+	position INTEGER NOT NULL,
+	PRIMARY KEY(scope, item_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS display_order_scope_pos ON display_order(scope, position, item_id);
 `
 
 // applySchema creates any missing schema objects. It is idempotent, so it runs

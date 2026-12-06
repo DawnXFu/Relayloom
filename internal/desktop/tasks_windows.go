@@ -91,12 +91,13 @@ func (s *TasksService) ServiceStartup(ctx context.Context, _ application.Service
 func (s *TasksService) ServiceShutdown() error {
 	if s.stop != nil {
 		s.stop()
-		<-s.stopped
+		waitShutdown(s.stopped, 2*time.Second)
 	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	if release := s.takePending(); release != nil {
-		release()
+	if s.workspace.mu.TryLock() {
+		if release := s.takePending(); release != nil {
+			release()
+		}
+		s.workspace.mu.Unlock()
 	}
 	return nil
 }

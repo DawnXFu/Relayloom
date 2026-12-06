@@ -2,11 +2,21 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 
 	"relayloom/internal/domain/source"
 	"relayloom/locales"
 )
+
+type ReorderRequest struct {
+	IDs []string `json:"ids"`
+}
+
+type SourceNodeReorderRequest struct {
+	SourceID string   `json:"sourceId"`
+	NodeIDs  []string `json:"nodeIds"`
+}
 
 type DefinitionSummary struct {
 	ID          string `json:"id"`
@@ -142,6 +152,99 @@ func (s *SourceService) ListNodes(ctx context.Context, request SourceRequest) Re
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
+	nodes, err := s.listNodes(ctx, request.SourceID)
+	if err != nil {
+		return problemKey[[]SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)
+	}
+	return success(nodes)
+}
+
+func (s *SourceService) ReorderSources(ctx context.Context, request ReorderRequest) Result[[]string] {
+	if len(request.IDs) == 0 {
+		return problemKey[[]string]("INVALID_INPUT", "err.sourcenodes.invalidInput", nil)
+	}
+	for _, id := range request.IDs {
+		if !validUUID(id) {
+			return problemKey[[]string]("INVALID_INPUT", "err.sourcenodes.invalidInput", nil)
+		}
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	rows, err := s.workspace.workspace.ImportedSources(ctx, "", 10000)
+	if err != nil {
+		return problemKey[[]string]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)
+	}
+	allIDs := make([]string, 0, len(rows))
+	for _, row := range rows {
+		allIDs = append(allIDs, row.ID)
+	}
+	if err := s.workspace.workspace.ReorderDisplaySubset(ctx, "source", allIDs, request.IDs); err != nil {
+		return problemKey[[]string]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
+	}
+	return success(request.IDs)
+}
+
+func (s *SourceService) ReorderSourceNodes(ctx context.Context, request SourceNodeReorderRequest) Result[[]SourceNodeSummary] {
+	if !validUUID(request.SourceID) || len(request.NodeIDs) == 0 {
+		return problemKey[[]SourceNodeSummary]("INVALID_INPUT", "err.sourcenodes.invalidInput", nil)
+	}
+	seen := make(map[string]bool, len(request.NodeIDs))
+	for _, id := range request.NodeIDs {
+		if !validUUID(id) || seen[id] {
+			return problemKey[[]SourceNodeSummary]("INVALID_INPUT", "err.sourcenodes.invalidInput", nil)
+		}
+		seen[id] = true
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	graph, err := s.readGraph(ctx, request.SourceID)
+	if err != nil {
+		return problemKey[[]SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)
+	}
+	// Group existing links by NodeID, then reassemble in requested order.
+	byNode := make(map[string][]source.ObservationLink)
+	otherLinks := make([]source.ObservationLink, 0)
+	for _, link := range graph.Links {
+		if link.NodeID != "" && seen[link.NodeID] {
+			byNode[link.NodeID] = append(byNode[link.NodeID], link)
+		} else {
+			otherLinks = append(otherLinks, link)
+		}
+	}
+	reorderedLinks := make([]source.ObservationLink, 0, len(graph.Links))
+	for _, id := range request.NodeIDs {
+		reorderedLinks = append(reorderedLinks, byNode[id]...)
+	}
+	reorderedLinks = append(reorderedLinks, otherLinks...)
+	graph.Links = reorderedLinks
+
+	// Keep graph.State.Nodes aligned with the same node order.
+	nodeByID := make(map[string]source.NodeAnchor, len(graph.State.Nodes))
+	otherNodes := make([]source.NodeAnchor, 0)
+	for _, n := range graph.State.Nodes {
+		if seen[n.ID] {
+			nodeByID[n.ID] = n
+		} else {
+			otherNodes = append(otherNodes, n)
+		}
+	}
+	reorderedNodes := make([]source.NodeAnchor, 0, len(graph.State.Nodes))
+	for _, id := range request.NodeIDs {
+		if n, ok := nodeByID[id]; ok {
+			reorderedNodes = append(reorderedNodes, n)
+		}
+	}
+	reorderedNodes = append(reorderedNodes, otherNodes...)
+	graph.State.Nodes = reorderedNodes
+
+	encoded, err := json.Marshal(graph)
+	if err != nil {
+		return problemKey[[]SourceNodeSummary]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
+	}
+	defer clear(encoded)
+	if _, err := s.workspace.workspace.SaveSourceGraphOrder(ctx, request.SourceID, encoded, graph.State); err != nil {
+		return problemKey[[]SourceNodeSummary]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
+	}
 	nodes, err := s.listNodes(ctx, request.SourceID)
 	if err != nil {
 		return problemKey[[]SourceNodeSummary]("SOURCE_READ_FAILED", "err.sourcenodes.logicalNodeReadFailed", nil)

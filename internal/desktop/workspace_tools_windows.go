@@ -13,16 +13,11 @@ import (
 
 const licenseReadLimit = 256 << 10
 
-// CloseToTray reports whether closing the main window should hide it. The
-// default is to keep running in the tray; an explicit "quit" behavior exits.
-func (s *WorkspaceService) CloseToTray(ctx context.Context) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	runtime, err := loadRuntimeSettings(ctx, s.workspace)
-	if err != nil {
-		return true
-	}
-	return runtime.CloseBehavior != "quit"
+// CloseToTray reports whether closing the main window should hide it. It reads
+// the cached atomic preference without acquiring workspace.mu so the Win32 UI
+// thread in WindowClosing can never stall behind background work.
+func (s *WorkspaceService) CloseToTray(_ context.Context) bool {
+	return s.closeToTray.Load()
 }
 
 // OpenDataDir reveals the application data directory in Explorer.

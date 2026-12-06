@@ -27,15 +27,8 @@ func TestValidateConfigurationAndBindings(t *testing.T) {
 			{ID: "grp-1", Name: "Auto", Mode: "urltest", Members: []Ref{{Kind: "source", ID: "src-1"}}},
 		},
 		RoutingPolicyRef: "rp-1",
-		CategoryBindings: map[string]Ref{
-			"r-1":     direct,
-			"r-final": groupRef,
-		},
-		DnsPolicyRef: "dp-1",
-		ResolverOutboundBindings: map[string]Ref{
-			"dns-1": direct,
-		},
-		Targets: []Target{{ID: "tgt-1", Format: "mihomo"}},
+		DnsPolicyRef:     "dp-1",
+		Targets:          []Target{{ID: "tgt-1", Format: "mihomo"}},
 		ConnectionPreferences: []ConnectionPreference{
 			{TargetID: "tgt-1", NodeID: "node-1", DefinitionID: "def-1"},
 		},
@@ -52,17 +45,27 @@ func TestValidateConfigurationAndBindings(t *testing.T) {
 		t.Fatalf("expected INVALID_REFERENCE for group in scope, got %+v", result)
 	}
 
-	// CategoryBindings rejects out-of-scope group/node
-	badCatBinding := cfg
-	badCatBinding.CategoryBindings = map[string]Ref{"r-1": {Kind: "group", ID: "missing-grp"}}
-	if result := ValidateConfiguration(catalog, badCatBinding, ConfigurationOptions{}); result.Code() != "INVALID_BINDING" {
+	// RoutingPolicy validates out-of-scope outbound against owning config scope
+	scope := ExpandScope(catalog, cfg)
+	badRP := RoutingPolicy{
+		ID: "rp-1", ConfigID: "cfg-1", Name: "Bad", Mode: RoutingReplace,
+		LocalRules: []RoutingRule{
+			{ID: "r-final", Name: "Final", Final: true, Outbound: Ref{Kind: "group", ID: "missing-grp"}},
+		},
+	}
+	if result := ValidateRoutingPolicy(badRP, map[string]RuleSet{}, RoutingPolicyOptions{Scope: &scope}); result.Code() != "INVALID_BINDING" {
 		t.Fatalf("expected INVALID_BINDING for unknown group, got %+v", result)
 	}
 
-	// ResolverOutboundBindings rejects REJECT
-	badDNSBinding := cfg
-	badDNSBinding.ResolverOutboundBindings = map[string]Ref{"dns-1": reject}
-	if result := ValidateConfiguration(catalog, badDNSBinding, ConfigurationOptions{}); result.Code() != "INVALID_BINDING" {
+	// DnsPolicy rejects REJECT outbound on resolver
+	badDP := DnsPolicy{
+		ID: "dp-1", ConfigID: "cfg-1", Name: "Bad DNS", Mode: DNSLocal,
+		LocalDNS: DNSDefinition{
+			Enabled: true, DefaultResolverID: "dns-1",
+			Resolvers: []DNSResolver{{ID: "dns-1", Name: "D1", Protocol: "udp", Address: "1.1.1.1", Outbound: &reject}},
+		},
+	}
+	if result := ValidateDnsPolicy(badDP, map[string]RuleSet{}, DnsPolicyOptions{Scope: &scope}); result.Code() != "INVALID_BINDING" {
 		t.Fatalf("expected INVALID_BINDING for REJECT on DNS resolver, got %+v", result)
 	}
 
@@ -79,10 +82,18 @@ func TestValidateConfigurationAndBindings(t *testing.T) {
 		"tgt-1": "tgt-2",
 	})
 	if reconnected.RoutingPolicyRef != "rp-1" || reconnected.DnsPolicyRef != "dp-1" {
-		t.Fatalf("Reconnect mutated shared policy refs: %+v", reconnected)
+		t.Fatalf("Reconnect mutated unmapped policy refs: %+v", reconnected)
 	}
-	if reconnected.CategoryBindings["r-final"] != (Ref{Kind: "group", ID: "grp-2"}) || reconnected.CategoryBindings["r-1"] != direct {
-		t.Fatalf("Reconnect failed to remap private category binding: %+v", reconnected.CategoryBindings)
+	rp := RoutingPolicy{
+		ID: "rp-1", ConfigID: "cfg-1", Name: "P", Mode: RoutingReplace,
+		LocalRules: []RoutingRule{
+			{ID: "r-1", Name: "Direct", RuleSetIDs: []string{"rs-1"}, Outbound: direct},
+			{ID: "r-final", Name: "Final", Final: true, Outbound: groupRef},
+		},
+	}
+	rp.ReconnectOutbounds(map[string]string{"grp-1": "grp-2"})
+	if rp.LocalRules[1].Outbound != (Ref{Kind: "group", ID: "grp-2"}) || rp.LocalRules[0].Outbound != direct {
+		t.Fatalf("ReconnectOutbounds failed to remap private routing outbound: %+v", rp.LocalRules)
 	}
 }
 

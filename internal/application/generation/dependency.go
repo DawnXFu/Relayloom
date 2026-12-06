@@ -66,6 +66,7 @@ func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
 		nodes[i].Name = ""
+		nodes[i].Category = ""
 		nodes[i].Revision = ""
 	}
 	return nodes

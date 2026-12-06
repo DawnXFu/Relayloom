@@ -21,3 +21,18 @@ func TestWriteFileRestrictedWritesExactBytesWithoutOverwrite(t *testing.T) {
 		t.Fatalf("export bytes mismatched: %v", err)
 	}
 }
+
+func TestWriteFileRestrictedReplaceOverwritesExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "artifact.yaml")
+	if err := WriteFileRestricted(path, []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte("second-version")
+	if err := WriteFileRestrictedReplace(path, want); err != nil {
+		t.Fatalf("replace existing file failed: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("replaced bytes mismatched: %v", err)
+	}
+}

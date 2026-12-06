@@ -101,10 +101,10 @@ func TestAmbiguousRefreshAllocatesDistinctNodes(t *testing.T) {
 func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 	groupRef := Ref{Kind: "group", ID: "manual-group"}
 	missingRef := Ref{Kind: "node", ID: "old-node"}
-	manualRule := RoutingRule{ID: "manual", RuleSetIDs: []string{"manual-set"}}
+	manualRule := RoutingRule{ID: "manual", RuleSetIDs: []string{"manual-set"}, Outbound: missingRef}
 	oldRule := RoutingRule{ID: "old", RuleSetIDs: []string{"old-set"}}
-	newRule := RoutingRule{ID: "new", RuleSetIDs: []string{"new-set"}}
-	finalRule := RoutingRule{ID: "final", Final: true}
+	newRule := RoutingRule{ID: "new", RuleSetIDs: []string{"new-set"}, Outbound: groupRef}
+	finalRule := RoutingRule{ID: "final", Final: true, Outbound: groupRef}
 	oldDNS := DNSDefinition{Enabled: true, DefaultResolverID: "old-dns", Resolvers: []DNSResolver{{ID: "old-dns", Name: "Old", Protocol: "udp", Address: "1.1.1.1"}}}
 	newDNS := DNSDefinition{Enabled: true, DefaultResolverID: "new-dns", Resolvers: []DNSResolver{{ID: "new-dns", Name: "New", Protocol: "udp", Address: "8.8.8.8"}}}
 	customDNS := DNSDefinition{Enabled: true, DefaultResolverID: "local-dns", Resolvers: []DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "9.9.9.9"}}}
@@ -127,7 +127,6 @@ func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 		Targets:          []Target{{ID: "target", Format: "mihomo"}},
 		Groups:           []Group{{ID: "manual-group", Members: []Ref{missingRef}}, {ID: "deleted-group"}},
 		RoutingPolicyRef: "rp-1",
-		CategoryBindings: map[string]Ref{"manual": missingRef, "final": groupRef, "new": groupRef},
 		DnsPolicyRef:     "dp-1",
 		Snapshot: &ConfigurationSnapshot{
 			Bindings: bindings,

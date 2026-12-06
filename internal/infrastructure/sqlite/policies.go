@@ -24,8 +24,9 @@ func (w *PolicyRepo) RuleSets(ctx context.Context) ([]resources.RuleSet, error) 
 		SELECT r.id, r.payload
 		FROM rule_set r
 		JOIN object_identity o ON o.id = r.id
+		LEFT JOIN display_order d ON d.scope = 'rule_set' AND d.item_id = r.id
 		WHERE o.kind = 'rule_set' AND o.tombstone = 0
-		ORDER BY r.id
+		ORDER BY COALESCE(d.position, 2147483647), r.id
 	`)
 	if err != nil {
 		return nil, err
@@ -217,7 +218,7 @@ func (w *PolicyRepo) SaveRoutingPolicy(ctx context.Context, policy resources.Rou
 func (w *Workspace) saveRoutingPolicyTx(ctx context.Context, tx *sql.Tx, policy resources.RoutingPolicy, previous *resources.RoutingPolicy, seq int64) (resources.RoutingPolicy, error) {
 	policy.Revision = strconv.FormatInt(seq, 10)
 	if previous == nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'routing_policy')`, policy.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id) VALUES (?,'routing_policy',NULLIF(?,''))`, policy.ID, policy.ConfigID); err != nil {
 			return policy, err
 		}
 	} else {
@@ -325,7 +326,7 @@ func (w *PolicyRepo) SaveDnsPolicy(ctx context.Context, policy resources.DnsPoli
 func (w *Workspace) saveDnsPolicyTx(ctx context.Context, tx *sql.Tx, policy resources.DnsPolicy, previous *resources.DnsPolicy, seq int64) (resources.DnsPolicy, error) {
 	policy.Revision = strconv.FormatInt(seq, 10)
 	if previous == nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind) VALUES (?,'dns_policy')`, policy.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO object_identity(id,kind,owner_id) VALUES (?,'dns_policy',NULLIF(?,''))`, policy.ID, policy.ConfigID); err != nil {
 			return policy, err
 		}
 	} else {
@@ -409,18 +410,27 @@ func (w *PolicyRepo) CommitConfigurationImport(ctx context.Context, commit Confi
 			}
 			commit.RuleSets[i] = saved
 		}
+		var routingOwnerID, dnsOwnerID string
 		if commit.RoutingPolicy != nil {
-			saved, err := w.saveRoutingPolicyTx(ctx, tx, *commit.RoutingPolicy, nil, seq)
+			rp := *commit.RoutingPolicy
+			routingOwnerID = rp.ConfigID
+			rp.ConfigID = ""
+			saved, err := w.saveRoutingPolicyTx(ctx, tx, rp, nil, seq)
 			if err != nil {
 				return err
 			}
+			saved.ConfigID = routingOwnerID
 			commit.RoutingPolicy = &saved
 		}
 		if commit.DnsPolicy != nil {
-			saved, err := w.saveDnsPolicyTx(ctx, tx, *commit.DnsPolicy, nil, seq)
+			dp := *commit.DnsPolicy
+			dnsOwnerID = dp.ConfigID
+			dp.ConfigID = ""
+			saved, err := w.saveDnsPolicyTx(ctx, tx, dp, nil, seq)
 			if err != nil {
 				return err
 			}
+			saved.ConfigID = dnsOwnerID
 			commit.DnsPolicy = &saved
 		}
 		savedCfg, err := w.saveConfigurationTx(ctx, tx, commit.Configuration, nil, seq)
@@ -428,22 +438,49 @@ func (w *PolicyRepo) CommitConfigurationImport(ctx context.Context, commit Confi
 			return err
 		}
 		commit.Configuration = savedCfg
+		if commit.RoutingPolicy != nil && routingOwnerID != "" {
+			sealed, err := w.sealRoutingValue(commit.RoutingPolicy.ID, "routing_policy", *commit.RoutingPolicy)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE routing_policy SET payload=? WHERE id=?`, sealed, commit.RoutingPolicy.ID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET owner_id=? WHERE id=?`, routingOwnerID, commit.RoutingPolicy.ID); err != nil {
+				return err
+			}
+		}
+		if commit.DnsPolicy != nil && dnsOwnerID != "" {
+			sealed, err := w.sealRoutingValue(commit.DnsPolicy.ID, "dns_policy", *commit.DnsPolicy)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE dns_policy SET payload=? WHERE id=?`, sealed, commit.DnsPolicy.ID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE object_identity SET owner_id=? WHERE id=?`, dnsOwnerID, commit.DnsPolicy.ID); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	return commit, err
 }
 
 type ConfigurationRefreshCommit struct {
-	Configuration     resources.Configuration
-	PrevConfiguration *resources.Configuration
-	RoutingPolicy     *resources.RoutingPolicy
-	PrevRoutingPolicy *resources.RoutingPolicy
-	DnsPolicy         *resources.DnsPolicy
-	PrevDnsPolicy     *resources.DnsPolicy
-	SaveRuleSets      []resources.RuleSet
-	PrevRuleSets      map[string]*resources.RuleSet
-	DeleteRuleSetIDs  []string
+	RequirePrivatePolicies bool
+	Configuration          resources.Configuration
+	PrevConfiguration      *resources.Configuration
+	RoutingPolicy          *resources.RoutingPolicy
+	PrevRoutingPolicy      *resources.RoutingPolicy
+	DnsPolicy              *resources.DnsPolicy
+	PrevDnsPolicy          *resources.DnsPolicy
+	SaveRuleSets           []resources.RuleSet
+	PrevRuleSets           map[string]*resources.RuleSet
+	DeleteRuleSetIDs       []string
 }
+
+var ErrSharedRepairPolicy = errors.New("cannot repair a policy referenced by another configuration")
 
 func (w *PolicyRepo) CommitConfigurationRefresh(ctx context.Context, commit ConfigurationRefreshCommit) (resources.Configuration, error) {
 	var saved resources.Configuration
@@ -451,6 +488,26 @@ func (w *PolicyRepo) CommitConfigurationRefresh(ctx context.Context, commit Conf
 		var seq int64
 		if err := tx.QueryRowContext(ctx, `UPDATE workspace_meta SET change_seq=change_seq+1 WHERE id=1 RETURNING change_seq`).Scan(&seq); err != nil {
 			return err
+		}
+		if commit.RequirePrivatePolicies {
+			for _, policy := range []struct{ id, owner string }{
+				repairRoutingOwner(commit.RoutingPolicy),
+				repairDNSOwner(commit.DnsPolicy),
+			} {
+				if policy.id == "" {
+					continue
+				}
+				var shared bool
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+					SELECT 1 FROM configuration_reference WHERE ref_id=? AND config_id<>?
+				)`, policy.id, commit.Configuration.ID).Scan(&shared)
+				if err != nil {
+					return err
+				}
+				if shared || (policy.owner != "" && policy.owner != commit.Configuration.ID) {
+					return ErrSharedRepairPolicy
+				}
+			}
 		}
 		for _, set := range commit.SaveRuleSets {
 			var prev *resources.RuleSet
@@ -481,6 +538,20 @@ func (w *PolicyRepo) CommitConfigurationRefresh(ctx context.Context, commit Conf
 		return err
 	})
 	return saved, err
+}
+
+func repairRoutingOwner(policy *resources.RoutingPolicy) (owner struct{ id, owner string }) {
+	if policy != nil {
+		owner.id, owner.owner = policy.ID, policy.ConfigID
+	}
+	return
+}
+
+func repairDNSOwner(policy *resources.DnsPolicy) (owner struct{ id, owner string }) {
+	if policy != nil {
+		owner.id, owner.owner = policy.ID, policy.ConfigID
+	}
+	return
 }
 
 func (w *Workspace) saveConfigurationTx(ctx context.Context, tx *sql.Tx, config resources.Configuration, previous *resources.Configuration, seq int64) (resources.Configuration, error) {

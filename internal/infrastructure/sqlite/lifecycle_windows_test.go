@@ -57,8 +57,8 @@ func TestSelfContainedConfigurationAndSourceImpact(t *testing.T) {
 	rp, err := workspace.SaveRoutingPolicy(ctx, resources.RoutingPolicy{
 		ID: "rp1", Name: "Main Routing", Mode: resources.RoutingReplace,
 		LocalRules: []resources.RoutingRule{
-			{ID: "r1", Name: "Direct", RuleSetIDs: []string{"rs1"}, OutboundHint: "DIRECT"},
-			{ID: "rf", Name: "Final", Final: true},
+			{ID: "r1", Name: "Direct", RuleSetIDs: []string{"rs1"}, Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}, OutboundHint: "DIRECT"},
+			{ID: "rf", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "group", ID: "g1"}},
 		},
 	}, nil)
 	if err != nil {
@@ -70,11 +70,7 @@ func TestSelfContainedConfigurationAndSourceImpact(t *testing.T) {
 		Scope:            []resources.Ref{{Kind: "source", ID: srcID}},
 		Groups:           []resources.Group{{ID: "g1", Name: "Auto", Mode: "urltest", Members: []resources.Ref{{Kind: "source", ID: srcID}}}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{
-			"r1": {Kind: "builtin", ID: "DIRECT"},
-			"rf": {Kind: "group", ID: "g1"},
-		},
-		Targets: []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
+		Targets:          []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
 	}
 	saved, err := workspace.SaveConfiguration(ctx, cfg, nil)
 	if err != nil {

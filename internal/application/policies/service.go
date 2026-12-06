@@ -155,11 +155,10 @@ func routingBindingState(cfg resources.Configuration, scope resources.Scope, rp 
 		return "incompatible"
 	}
 	for _, rule := range rules {
-		ref, ok := cfg.CategoryBindings[rule.ID]
-		if !ok || ref.Kind == "" || ref.ID == "" {
+		if rule.Outbound.Kind == "" || rule.Outbound.ID == "" {
 			return "missing_binding"
 		}
-		if !resources.ValidBindingOutbound(ref, scope) {
+		if !resources.ValidBindingOutbound(rule.Outbound, scope) {
 			return "incompatible"
 		}
 	}
@@ -178,11 +177,10 @@ func dnsBindingState(cfg resources.Configuration, scope resources.Scope, dp *res
 		return "ok"
 	}
 	for _, resolver := range dnsDef.Resolvers {
-		ref, ok := cfg.ResolverOutboundBindings[resolver.ID]
-		if !ok || ref.Kind == "" || ref.ID == "" {
+		if resolver.Outbound == nil || resolver.Outbound.Kind == "" || resolver.Outbound.ID == "" {
 			return "missing_binding"
 		}
-		if !resources.ValidDNSOutbound(ref, scope) {
+		if !resources.ValidDNSOutbound(*resolver.Outbound, scope) {
 			return "incompatible"
 		}
 	}

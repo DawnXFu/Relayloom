@@ -36,23 +36,29 @@ func (w *Workspace) openConfiguration(id string, sealed []byte) (resources.Confi
 
 // TargetFormat resolves only the owning configuration and rejects tombstones.
 func (w *ConfigRepo) TargetFormat(ctx context.Context, targetID string) (string, error) {
+	format, _, err := w.TargetDescriptor(ctx, targetID)
+	return format, err
+}
+
+// TargetDescriptor resolves the target format and owning configuration name.
+func (w *ConfigRepo) TargetDescriptor(ctx context.Context, targetID string) (string, string, error) {
 	var id string
 	var payload []byte
 	err := w.db.QueryRowContext(ctx, `SELECT c.id,c.payload FROM object_identity AS t JOIN configuration AS c ON c.id=t.owner_id
 		WHERE t.id=? AND t.kind='target' AND t.tombstone=0`, targetID).Scan(&id, &payload)
 	if err != nil {
-		return "", notFound(err)
+		return "", "", notFound(err)
 	}
 	cfg, err := w.openConfiguration(id, payload)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, target := range cfg.Targets {
 		if target.ID == targetID {
-			return target.Format, nil
+			return target.Format, cfg.Name, nil
 		}
 	}
-	return "", fmt.Errorf("target identity has no definition")
+	return "", "", fmt.Errorf("target identity has no definition")
 }
 
 func (w *ConfigRepo) Configurations(ctx context.Context) ([]resources.Configuration, error) {
@@ -143,12 +149,6 @@ func (w *Workspace) saveConfigurationReferences(ctx context.Context, tx *sql.Tx,
 		for _, member := range group.Members {
 			addRef(member)
 		}
-	}
-	for _, ref := range config.CategoryBindings {
-		addRef(ref)
-	}
-	for _, ref := range config.ResolverOutboundBindings {
-		addRef(ref)
 	}
 	for _, preference := range config.ConnectionPreferences {
 		refs = append(refs, preference.NodeID, preference.DefinitionID)

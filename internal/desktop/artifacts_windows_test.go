@@ -29,12 +29,11 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Reject Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Test", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
 		Targets:          []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)
@@ -53,10 +52,13 @@ func TestGenerationTracksActualDependenciesWithoutDetectionKernel(t *testing.T) 
 		plans[target.ID] = plan
 	}
 	// Unrelated configuration edit should not invalidate existing target artifacts.
+	rpUnrelated := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Unrelated Final", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}}},
+	}}))
 	_ = requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:             "Unrelated",
-		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
+		RoutingPolicyRef: rpUnrelated.ID,
 	}}))
 	configs.generatePending(ctx)
 	for _, target := range cfg.Targets {
@@ -88,12 +90,11 @@ func TestGenerationCASDiscardsResolvedOlderSnapshot(t *testing.T) {
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Fixture Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}}},
 	}}))
 	config := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Fixture", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
 		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
 	jobs, retry := configs.generationJobs(ctx, nil)
@@ -131,17 +132,16 @@ func TestGenerationWorkerWakesAndPublishesLatestEdits(t *testing.T) {
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Worker Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "兜底", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Worker", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
 		Targets:          []resources.Target{{Format: "mihomo"}},
 	}}))
 	for _, selection := range []string{"DIRECT", "REJECT", "DIRECT"} {
-		cfg.CategoryBindings["final"] = resources.Ref{Kind: "builtin", ID: selection}
-		cfg = requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *cfg, ExpectedRevision: cfg.Revision}))
+		rp.LocalRules[0].Outbound = resources.Ref{Kind: "builtin", ID: selection}
+		rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: *rp, ExpectedRevision: rp.Revision}))
 	}
 	ticks := time.NewTicker(20 * time.Millisecond)
 	defer ticks.Stop()
@@ -234,8 +234,8 @@ func TestGenerationRetainsLastValidAndRevokesRemovedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer clear(file)
-	served, media := configs.subscriptionContent(ctx, token)
-	if media == "" || !bytes.Equal(served, file) {
+	served, media, filename := configs.subscriptionContent(ctx, token)
+	if media == "" || filename == "" || !bytes.Equal(served, file) {
 		t.Fatal("persisted subscription and file export differ after restart")
 	}
 	config = *updated.Data

@@ -249,11 +249,9 @@ func (doc *mihomoDocument) validate() *MihomoIssue {
 		}
 	}
 	configuration := resources.Configuration{
-		Name:                     "Mihomo import",
-		Scope:                    scope,
-		Groups:                   doc.draft.Groups,
-		CategoryBindings:         doc.draft.CategoryBindings,
-		ResolverOutboundBindings: doc.draft.ResolverOutboundBindings,
+		Name:   "Mihomo import",
+		Scope:  scope,
+		Groups: doc.draft.Groups,
 	}
 	if code := resources.ValidateConfiguration(catalog, configuration, resources.ConfigurationOptions{}).Code(); code != "" {
 		// Empty sources can legitimately be committed by a subsequent

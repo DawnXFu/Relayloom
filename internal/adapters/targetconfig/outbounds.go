@@ -3,6 +3,9 @@ package targetconfig
 import (
 	"net/netip"
 	"slices"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/protocol"
@@ -24,21 +27,56 @@ var Reject = resources.Ref{Kind: "builtin", ID: "REJECT"}
 type Outbounds struct {
 	nodes  map[string]source.Connection
 	groups map[string][]resources.Ref
+	tags   map[resources.Ref]string
 }
 
 func ResolveOutbounds(s generation.FullSnapshot, allowReject bool, report Report) Outbounds {
-	out := Outbounds{nodes: make(map[string]source.Connection), groups: make(map[string][]resources.Ref)}
-	for _, node := range s.Nodes {
-		if _, exists := out.nodes[node.NodeID]; exists || node.NodeID == "" {
-			report("TARGET_OUTBOUND_ID_CONFLICT", node.NodeID, "scope")
+	out := Outbounds{
+		nodes:  make(map[string]source.Connection),
+		groups: make(map[string][]resources.Ref),
+		tags:   make(map[resources.Ref]string, len(s.Groups)+len(s.Nodes)),
+	}
+	used := map[string]bool{
+		"direct":      true,
+		"reject":      true,
+		"reject-drop": true,
+		"compatible":  true,
+		"pass":        true,
+		"global":      true,
+		"local":       true,
+	}
+	claim := func(raw, fallback string) string {
+		base := sanitizeOutboundName(raw, fallback)
+		candidate := base
+		for n := 2; used[strings.ToLower(candidate)]; n++ {
+			candidate = base + " (" + strconv.Itoa(n) + ")"
 		}
-		out.nodes[node.NodeID] = node.Definition.Connection
+		used[strings.ToLower(candidate)] = true
+		return candidate
 	}
 	for _, group := range s.Groups {
 		if _, exists := out.groups[group.ID]; exists || group.ID == "" {
 			report("TARGET_OUTBOUND_ID_CONFLICT", group.ID, "scope")
 		}
 		out.groups[group.ID] = effectiveMembers(group, report)
+		if group.ID != "" {
+			ref := groupRef(group.ID)
+			if _, exists := out.tags[ref]; !exists {
+				out.tags[ref] = claim(group.Name, generation.StableTag("group", group.ID))
+			}
+		}
+	}
+	for _, node := range s.Nodes {
+		if _, exists := out.nodes[node.NodeID]; exists || node.NodeID == "" {
+			report("TARGET_OUTBOUND_ID_CONFLICT", node.NodeID, "scope")
+		}
+		out.nodes[node.NodeID] = node.Definition.Connection
+		if node.NodeID != "" {
+			ref := resources.Ref{Kind: "node", ID: node.NodeID}
+			if _, exists := out.tags[ref]; !exists {
+				out.tags[ref] = claim(node.Definition.Name, generation.StableTag("node", node.NodeID))
+			}
+		}
 	}
 	visited := make(map[string]uint8)
 	var visit func(id string)
@@ -116,6 +154,41 @@ func (o Outbounds) Contains(ref resources.Ref) bool {
 	return false
 }
 
+func sanitizeOutboundName(raw, fallback string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		switch r {
+		case ',', '#', '&', '"':
+			return ' '
+		}
+		return r
+	}, raw)
+	collapsed := strings.Join(strings.Fields(cleaned), " ")
+	if collapsed == "" {
+		return fallback
+	}
+	const maxRunes = 120
+	if runes := []rune(collapsed); len(runes) > maxRunes {
+		collapsed = strings.TrimSpace(string(runes[:maxRunes]))
+	}
+	if collapsed == "" {
+		return fallback
+	}
+	return collapsed
+}
+
+func (o Outbounds) Tag(ref resources.Ref) string {
+	if ref.Kind == "builtin" {
+		return ref.ID
+	}
+	if tag, ok := o.tags[ref]; ok && tag != "" {
+		return tag
+	}
+	return generation.OutboundTag(ref)
+}
+
 func (o Outbounds) Tags(groupID string) []string {
 	members := o.groups[groupID]
 	tags := make([]string, 0, len(members))
@@ -123,7 +196,7 @@ func (o Outbounds) Tags(groupID string) []string {
 	for _, ref := range members {
 		if !seen[ref] {
 			seen[ref] = true
-			tags = append(tags, generation.OutboundTag(ref))
+			tags = append(tags, o.Tag(ref))
 		}
 	}
 	return tags

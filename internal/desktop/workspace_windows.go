@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -59,7 +60,9 @@ type SettingsUpdate struct {
 }
 
 type FileAction struct {
-	Cancelled bool `json:"cancelled"`
+	Cancelled         bool   `json:"cancelled"`
+	OverwriteRequired bool   `json:"overwriteRequired,omitempty"`
+	Path              string `json:"path,omitempty"`
 }
 
 type RestorePreview struct {
@@ -96,10 +99,14 @@ type WorkspaceService struct {
 	kernelCancels map[string]context.CancelFunc
 	kernelManager *kernel.Manager
 	background    backgroundServices
+	closeToTray   atomic.Bool
 	// OnLanguageChanged refreshes native chrome (tray menu) after the language
 	// preference changes. It is a field, not a method, so it never becomes a
 	// binding the frontend cannot call.
 	OnLanguageChanged func(locale string)
+	// OnQuit triggers a clean application exit (destroying the tray and arming
+	// the shutdown watchdog) when the frontend requests termination.
+	OnQuit func()
 }
 
 // backgroundServices is the ordered coordinator for work that outlives a single
@@ -179,7 +186,37 @@ func NewWorkspaceService(workspace *sqlite.Workspace) *WorkspaceService {
 // NewWorkspaceServiceWithDir records the application data directory so the
 // settings page can offer "open data folder" and read bundled licensing text.
 func NewWorkspaceServiceWithDir(workspace *sqlite.Workspace, dataDir string) *WorkspaceService {
-	return &WorkspaceService{workspace: workspace, dataDir: dataDir}
+	s := &WorkspaceService{workspace: workspace, dataDir: dataDir}
+	s.syncCloseToTray(context.Background())
+	return s
+}
+
+func (s *WorkspaceService) syncCloseToTray(ctx context.Context) {
+	if s.workspace == nil {
+		s.closeToTray.Store(true)
+		return
+	}
+	runtime, err := loadRuntimeSettings(ctx, s.workspace)
+	if err != nil {
+		s.closeToTray.Store(true)
+		return
+	}
+	s.closeToTray.Store(runtime.CloseBehavior != "quit")
+}
+
+// waitShutdown bounds how long a desktop background service waits for its
+// worker loop during application exit so slow network I/O or probes never
+// leave a headless zombie process behind.
+func waitShutdown(done <-chan struct{}, limit time.Duration) {
+	if done == nil {
+		return
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
 }
 
 func (s *WorkspaceService) GetSettings(ctx context.Context) Result[WorkspaceSettings] {
@@ -337,6 +374,7 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	if port != current.SubscriptionPort {
 		s.background.RebindDelivery(port, seq)
 	}
+	s.closeToTray.Store(runtime.CloseBehavior != "quit")
 	s.publishLanguage(runtime, update)
 	emitWorkspaceChange(seq)
 	return success(settingsView(sqlite.Settings{RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: nextRevision}, runtime))
@@ -455,7 +493,11 @@ func (s *WorkspaceService) notifyLanguage(locale string) {
 }
 
 func (s *WorkspaceService) RequestQuit() Result[bool] {
-	go application.Get().Quit()
+	if s.OnQuit != nil {
+		go s.OnQuit()
+	} else if app := application.Get(); app != nil {
+		go app.Quit()
+	}
 	return success(true)
 }
 
@@ -583,6 +625,7 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	if err != nil {
 		return problemKey[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "err.workspace.restoredWorkspaceReadFailed", nil)
 	}
+	s.syncCloseToTray(context.WithoutCancel(ctx))
 	seq := strconv.FormatInt(restored.Revision, 10)
 	s.background.RebindDelivery(restored.SubscriptionPort, seq)
 	s.recordActivityKey("info", "system", "activity.workspace.restored", "activity.workspace.restoredDetail", nil)

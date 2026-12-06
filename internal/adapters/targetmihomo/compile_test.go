@@ -74,7 +74,7 @@ func TestMihomoProtocols(t *testing.T) {
 				t.Fatal("proxy endpoint changed")
 			}
 			tag := proxy["name"].(string)
-			if !strings.HasPrefix(tag, "node-") || strings.ContainsAny(tag, ",\n\"") || config["rules"].([]any)[0] != "MATCH,"+tag {
+			if tag == "" || tag == "DIRECT" || strings.ContainsAny(tag, ",\n\"") || config["rules"].([]any)[0] != "MATCH,"+tag {
 				t.Fatal("unsafe or inconsistent proxy identity")
 			}
 			for field, expected := range tc.fields {
@@ -225,7 +225,43 @@ func TestMihomoGuardsUDPAndRemoteDownload(t *testing.T) {
 	}
 	s.Routes[0].Outbound = reject
 	s.Routes[0].Remote = []resources.RuleSet{{ID: "remote", Remote: &resources.RemoteRule{URL: "http://127.0.0.1/rules", Format: "mihomo_text", MatchKind: "domain"}}}
+	// With a dialable final outbound (DIRECT), a remote set on a REJECT route
+	// falls back to that dialable outbound for downloading the rule payload.
+	if _, issues, err := Compile(s); err != nil || len(issues) != 0 {
+		t.Fatalf("expected reject-routed remote set to fall back to dialable final outbound, got err=%v issues=%+v", err, issues)
+	}
+	// When no route in the configuration is dialable at all, downloading is impossible.
+	for i := range s.Routes {
+		s.Routes[i].Outbound = reject
+	}
 	wantMihomoIssue(t, s, "REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED")
 }
 
 func intPointer(value int) *int { return &value }
+
+func TestMihomoReadableSanitizedAndDeduplicatedNames(t *testing.T) {
+	c := source.Connection{Protocol: "trojan", Server: "2001:db8::1", Port: 443, Credential: fixtureUUID, UDP: new(true), TLS: &source.TLS{ServerName: "edge.example"}, Transport: source.Transport{Kind: "tcp"}}
+	s := mihomoFixture()
+	s.Nodes = []generation.Selection{
+		{NodeID: "n1", Definition: generation.Definition{ID: "d1", Name: "香港 01", Connection: c}},
+		{NodeID: "n2", Definition: generation.Definition{ID: "d2", Name: "香港 01", Connection: c}},
+		{NodeID: "n3", Definition: generation.Definition{ID: "d3", Name: "日本,02#test&x\nline", Connection: c}},
+	}
+	s.Groups = []resources.Group{
+		{ID: "g1", Name: "自动选择", Mode: "urltest", Members: []resources.Ref{{Kind: "node", ID: "n1"}, {Kind: "node", ID: "n2"}, {Kind: "node", ID: "n3"}}},
+	}
+	s.Routes = []generation.Route{{ID: "final", Final: true, Outbound: resources.Ref{Kind: "group", ID: "g1"}}}
+	config := decodeMihomo(t, s)
+	groups := config["proxy-groups"].([]any)
+	group := groups[0].(map[string]any)
+	if group["name"] != "自动选择" {
+		t.Fatalf("unexpected group name: %v", group["name"])
+	}
+	wantMembers := []any{"香港 01", "香港 01 (2)", "日本 02 test x line"}
+	if !reflect.DeepEqual(group["proxies"], wantMembers) {
+		t.Fatalf("unexpected group members: got %v, want %v", group["proxies"], wantMembers)
+	}
+	if !reflect.DeepEqual(config["rules"], []any{"MATCH,自动选择"}) {
+		t.Fatalf("unexpected rules: %v", config["rules"])
+	}
+}

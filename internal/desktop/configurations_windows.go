@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +15,7 @@ import (
 	"relayloom/internal/application/configurations"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/delivery"
+	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
 
@@ -242,10 +242,45 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 			copied.Groups[i].Selected = &sel
 		}
 	}
-	copied.CategoryBindings = maps.Clone(old.CategoryBindings)
-	copied.ResolverOutboundBindings = maps.Clone(old.ResolverOutboundBindings)
 	copied.Targets = slices.Clone(old.Targets)
 	copied.ConnectionPreferences = slices.Clone(old.ConnectionPreferences)
+
+	var clonedRP *resources.RoutingPolicy
+	if old.RoutingPolicyRef != "" {
+		if rp, err := s.workspace.workspace.RoutingPolicy(ctx, old.RoutingPolicyRef); err == nil {
+			cp := rp
+			cp.ID = uuid.NewString()
+			cp.ConfigID = copied.ID
+			cp.Revision = ""
+			cp.UpdatedAt = timestamp()
+			cp.LocalRules = cloneRoutingRules(rp.LocalRules)
+			cp.SubscriptionRules = cloneRoutingRules(rp.SubscriptionRules)
+			if rp.Origin != nil {
+				o := *rp.Origin
+				cp.Origin = &o
+			}
+			copied.RoutingPolicyRef = cp.ID
+			clonedRP = &cp
+		}
+	}
+	var clonedDP *resources.DnsPolicy
+	if old.DnsPolicyRef != "" {
+		if dp, err := s.workspace.workspace.DnsPolicy(ctx, old.DnsPolicyRef); err == nil {
+			cp := dp
+			cp.ID = uuid.NewString()
+			cp.ConfigID = copied.ID
+			cp.Revision = ""
+			cp.UpdatedAt = timestamp()
+			cp.LocalDNS = cloneDNSDefinition(dp.LocalDNS)
+			cp.SubscriptionDNS = cloneDNSDefinition(dp.SubscriptionDNS)
+			if dp.Origin != nil {
+				o := *dp.Origin
+				cp.Origin = &o
+			}
+			copied.DnsPolicyRef = cp.ID
+			clonedDP = &cp
+		}
+	}
 
 	targetIDs := make(map[string]string, len(copied.Targets))
 	for i := range copied.Targets {
@@ -262,7 +297,19 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	if result := resources.ValidateConfiguration(catalog, copied, resources.ConfigurationOptions{Previous: &copied}); !result.OK() {
 		return validationProblem[resources.Configuration](result)
 	}
-	return s.persist(ctx, copied, nil)
+	if clonedRP == nil && clonedDP == nil {
+		return s.persist(ctx, copied, nil)
+	}
+	committed, err := s.workspace.workspace.CommitConfigurationImport(ctx, sqlite.ConfigurationImportCommit{
+		Configuration: copied,
+		RoutingPolicy: clonedRP,
+		DnsPolicy:     clonedDP,
+	})
+	if err != nil {
+		return problemKey[resources.Configuration]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
+	}
+	emitResourceDefinition("configuration", committed.Configuration.ID, committed.Configuration.Revision)
+	return success(committed.Configuration)
 }
 
 func (s *ConfigService) Update(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {
@@ -291,7 +338,7 @@ func (s *ConfigService) PreviewImpact(ctx context.Context, draft ConfigDraft) Re
 	if err != nil {
 		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.impactComputeFailed", nil)
 	}
-	impact := configImpact(catalog, *old, draft.Definition)
+	impact := s.configImpact(ctx, catalog, *old, draft.Definition)
 	return s.prepare(ctx, draft, impact, false)
 }
 
@@ -490,7 +537,7 @@ func (s *ConfigService) validateDraft(ctx context.Context, config resources.Conf
 		return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil).Error
 	}
 	if old != nil && !confirmed {
-		impact := configImpact(catalog, *old, config)
+		impact := s.configImpact(ctx, catalog, *old, config)
 		if len(impact.RemovedTargets) != 0 || len(impact.MissingBindings) != 0 {
 			return problemKey[resources.Configuration]("CONFIRMATION_REQUIRED", "err.configurations.confirmationRequired", nil).Error
 		}
@@ -517,8 +564,20 @@ func (s *ConfigService) configurationCatalog(ctx context.Context, config resourc
 	return s.workspace.workspace.WorkspaceCatalog(ctx)
 }
 
-func configImpact(catalog resources.WorkspaceCatalog, old, next resources.Configuration) ConfigImpact {
-	impact := configurations.ComputeImpact(catalog, old, next)
+func (s *ConfigService) configImpact(ctx context.Context, catalog resources.WorkspaceCatalog, old, next resources.Configuration) ConfigImpact {
+	var rp *resources.RoutingPolicy
+	if old.RoutingPolicyRef != "" {
+		if got, err := s.workspace.workspace.RoutingPolicy(ctx, old.RoutingPolicyRef); err == nil {
+			rp = &got
+		}
+	}
+	var dp *resources.DnsPolicy
+	if old.DnsPolicyRef != "" {
+		if got, err := s.workspace.workspace.DnsPolicy(ctx, old.DnsPolicyRef); err == nil {
+			dp = &got
+		}
+	}
+	impact := configurations.ComputeImpact(catalog, old, next, rp, dp)
 	return ConfigImpact{RemovedTargets: impact.RemovedTargets, MissingBindings: impact.MissingBindings}
 }
 

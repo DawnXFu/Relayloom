@@ -141,11 +141,13 @@ func (parser *mihomoDNS) resolver(raw, path string) (string, *MihomoIssue) {
 		return "", mihomoIssue("MIHOMO_DNS_RESOLVER_LIMIT", path)
 	}
 	id := indexedPath("resolver", len(dns.Resolvers))
+	outboundCopy := endpoint.outbound
 	item := resources.DNSResolver{
 		ID:          id,
 		Name:        "DNS " + id,
 		Protocol:    endpoint.protocol,
 		Address:     endpoint.address,
+		Outbound:    &outboundCopy,
 		OutboundReq: resources.DNSOutboundReqForRef(endpoint.outbound),
 	}
 	if !literal {

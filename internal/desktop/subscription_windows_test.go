@@ -34,12 +34,11 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Delivery Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Delivery", Scope: []resources.Ref{{Kind: "source", ID: src.SourceID}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
 		Targets:          []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	configs.generatePending(ctx)

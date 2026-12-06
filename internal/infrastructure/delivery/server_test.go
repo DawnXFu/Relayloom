@@ -13,16 +13,17 @@ import (
 
 // stubProvider serves one fixed payload for one 32-byte bearer token.
 type stubProvider struct {
-	token   []byte
-	content []byte
-	media   string
+	token    []byte
+	content  []byte
+	media    string
+	filename string
 }
 
-func (p *stubProvider) provide(_ context.Context, token []byte) ([]byte, string) {
+func (p *stubProvider) provide(_ context.Context, token []byte) ([]byte, string, string) {
 	if len(token) != len(p.token) || string(token) != string(p.token) {
-		return nil, ""
+		return nil, "", ""
 	}
-	return p.content, p.media
+	return p.content, p.media, p.filename
 }
 
 func freePort(t *testing.T) int {
@@ -71,13 +72,15 @@ func TestServerServesProviderContentAndHeadsIt(t *testing.T) {
 	ctx := t.Context()
 	secret := make([]byte, 32)
 	secret[0] = 7
-	server, port := newBoundServer(t, (&stubProvider{token: secret, content: []byte("c3ludGhldGlj"), media: "text/plain; charset=utf-8"}).provide)
+	server, port := newBoundServer(t, (&stubProvider{token: secret, content: []byte("c3ludGhldGlj"), media: "text/plain; charset=utf-8", filename: "我的配置.yaml"}).provide)
 	if !server.Listening() || server.Port() != port {
 		t.Fatal("server did not report its binding")
 	}
 	base := "http://" + Endpoint(port) + "/s/" + base64.RawURLEncoding.EncodeToString(secret)
 	status, headers, body := call(t, ctx, http.MethodGet, base)
+	wantDisposition := `attachment; filename="Relayloom.yaml"; filename*=UTF-8''%E6%88%91%E7%9A%84%E9%85%8D%E7%BD%AE.yaml`
 	if status != http.StatusOK || string(body) != "c3ludGhldGlj" || headers.Get("Content-Type") != "text/plain; charset=utf-8" ||
+		headers.Get("Content-Disposition") != wantDisposition ||
 		headers.Get("Cache-Control") != "no-store" || headers.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("GET returned %d %v %q", status, headers, body)
 	}
@@ -140,7 +143,7 @@ func TestServerReportsPortConflict(t *testing.T) {
 
 func TestServerCloseIsIdempotentAndSilent(t *testing.T) {
 	stopped := 0
-	server := NewServer(func(context.Context, []byte) ([]byte, string) { return nil, "" })
+	server := NewServer(func(context.Context, []byte) ([]byte, string, string) { return nil, "", "" })
 	port := freePort(t)
 	if err := server.Bind(port, func() { stopped++ }); err != nil {
 		t.Fatal(err)
@@ -153,7 +156,7 @@ func TestServerCloseIsIdempotentAndSilent(t *testing.T) {
 }
 
 func TestServerRebindMovesTheEndpoint(t *testing.T) {
-	server := NewServer(func(context.Context, []byte) ([]byte, string) { return []byte("x"), "text/plain" })
+	server := NewServer(func(context.Context, []byte) ([]byte, string, string) { return []byte("x"), "text/plain", "" })
 	first := freePort(t)
 	if err := server.Bind(first, nil); err != nil {
 		t.Fatal(err)

@@ -36,10 +36,10 @@ func Compatible(c source.Connection) bool {
 	return true
 }
 
-func proxy(node generation.Selection) map[string]any {
+func proxy(node generation.Selection, name string) map[string]any {
 	c := node.Definition.Connection
 	p := map[string]any{
-		"name": generation.StableTag("node", node.NodeID),
+		"name": name,
 		"type": c.Protocol, "server": c.Server, "port": c.Port,
 	}
 	if c.Protocol != "vless" {
@@ -130,11 +130,11 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			report("TARGET_INCOMPATIBLE", node.Definition.ID, "scope")
 			continue
 		}
-		proxies = append(proxies, proxy(node))
+		proxies = append(proxies, proxy(node, out.Tag(resources.Ref{Kind: "node", ID: node.NodeID})))
 	}
 	groups := make([]map[string]any, 0, len(s.Groups))
 	for _, group := range s.Groups {
-		g := map[string]any{"name": generation.StableTag("group", group.ID), "type": "select", "proxies": out.Tags(group.ID), "empty-fallback": "REJECT"}
+		g := map[string]any{"name": out.Tag(resources.Ref{Kind: "group", ID: group.ID}), "type": "select", "proxies": out.Tags(group.ID), "empty-fallback": "REJECT"}
 		if group.Mode == "urltest" {
 			g["type"], g["url"] = "url-test", targetconfig.ProbeURL
 			g["interval"], g["tolerance"] = targetconfig.ProbeIntervalSeconds, targetconfig.ProbeToleranceMS
@@ -167,7 +167,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			}
 			ruleProviders[tag] = map[string]any{
 				"type": "http", "behavior": behavior, "format": format, "url": provider.Rule.URL,
-				"proxy":    generation.OutboundTag(provider.Outbound),
+				"proxy":    out.Tag(provider.Outbound),
 				"interval": interval,
 			}
 		}
@@ -234,7 +234,7 @@ func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report
 	rules := []string{}
 	hasGeo := false
 	for _, route := range s.Routes {
-		tag := generation.OutboundTag(route.Outbound)
+		tag := out.Tag(route.Outbound)
 		maySkipUDP := out.MaySkipUDP(route.Outbound, defaultUDP)
 		add := func(condition, options string) {
 			rules = append(rules, condition+","+tag+options)

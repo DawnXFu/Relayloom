@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -132,13 +133,28 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 		BackgroundColour: application.NewRGB(249, 250, 252),
 		Windows:          application.WindowsWindow{Theme: application.Light},
 	})
+	var tray *application.SystemTray
+	quitApp := sync.OnceFunc(func() {
+		if tray != nil {
+			tray.Destroy()
+		}
+		// Hard safety net: if Wails/WebView2 ever stalls during teardown on
+		// Windows, release handles and exit so no headless zombie remains.
+		time.AfterFunc(5*time.Second, func() {
+			_ = host.Close()
+			_ = windows.CloseHandle(activation)
+			os.Exit(0)
+		})
+		app.Quit()
+	})
+	workspaceService.OnQuit = quitApp
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		if workspaceService.CloseToTray(context.Background()) {
 			event.Cancel()
 			window.Hide()
 			return
 		}
-		app.Quit()
+		quitApp()
 	})
 	firstShow := make(chan struct{})
 	signalFirstShow := sync.OnceFunc(func() { close(firstShow) })
@@ -155,8 +171,8 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 	menu := app.NewMenu()
 	openItem := menu.Add(locales.T("tray.open", nil)).OnClick(func(*application.Context) { restore() })
 	menu.AddSeparator()
-	quitItem := menu.Add(locales.T("tray.quit", nil)).OnClick(func(*application.Context) { app.Quit() })
-	tray := app.SystemTray.New()
+	quitItem := menu.Add(locales.T("tray.quit", nil)).OnClick(func(*application.Context) { quitApp() })
+	tray = app.SystemTray.New()
 	tray.SetIcon(trayIcon()).SetMenu(menu).OnDoubleClick(restore)
 	tray.SetTooltip(locales.T("tray.tooltip", nil))
 	// The tray is built before the page loads, so the stored preference is

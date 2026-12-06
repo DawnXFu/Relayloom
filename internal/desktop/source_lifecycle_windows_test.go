@@ -30,7 +30,7 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 	secondImport := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: second.Token}))
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Surviving Routing", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "group", ID: "leaf"}}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:  "Surviving config",
@@ -39,7 +39,6 @@ func TestSourceRenameAndConfirmedOwnershipDeletePreserveReferencingTargets(t *te
 			{ID: "leaf", Name: "Leaf", Mode: "select", Members: []resources.Ref{{Kind: "source", ID: imported.SourceID}}},
 		},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "group", ID: "leaf"}},
 		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
 	configs.generatePending(ctx)

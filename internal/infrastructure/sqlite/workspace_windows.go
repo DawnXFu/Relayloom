@@ -114,6 +114,12 @@ func openLockedWorkspace(ctx context.Context, path string, permissions workspace
 		if err := migrateV3ToV4(ctx, path, id, aead, permissions); err != nil {
 			return nil, "", nil, err
 		}
+		version = 4
+	}
+	if version == 4 {
+		if err := migrateV4ToV5(ctx, path, id, aead, permissions); err != nil {
+			return nil, "", nil, err
+		}
 	}
 	db, err := openDatabase(ctx, path, nil)
 	return db, id, aead, err

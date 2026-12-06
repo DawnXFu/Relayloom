@@ -2,12 +2,13 @@ package desktop
 
 import (
 	"context"
-	"maps"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
 
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/infrastructure/sqlite"
 )
 
 func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resources.Configuration, name string) Result[resources.Configuration] {
@@ -60,8 +61,34 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 			addRef(*item.Selected)
 		}
 	}
-	config.CategoryBindings = maps.Clone(config.CategoryBindings)
-	config.ResolverOutboundBindings = maps.Clone(config.ResolverOutboundBindings)
+	var clonedRP *resources.RoutingPolicy
+	if config.RoutingPolicyRef != "" {
+		if rp, err := s.workspace.workspace.RoutingPolicy(ctx, config.RoutingPolicyRef); err == nil {
+			allocate(rp.ID)
+			cp := rp
+			cp.LocalRules = cloneRoutingRules(rp.LocalRules)
+			cp.SubscriptionRules = cloneRoutingRules(rp.SubscriptionRules)
+			if rp.Origin != nil {
+				o := *rp.Origin
+				cp.Origin = &o
+			}
+			clonedRP = &cp
+		}
+	}
+	var clonedDP *resources.DnsPolicy
+	if config.DnsPolicyRef != "" {
+		if dp, err := s.workspace.workspace.DnsPolicy(ctx, config.DnsPolicyRef); err == nil {
+			allocate(dp.ID)
+			cp := dp
+			cp.LocalDNS = cloneDNSDefinition(dp.LocalDNS)
+			cp.SubscriptionDNS = cloneDNSDefinition(dp.SubscriptionDNS)
+			if dp.Origin != nil {
+				o := *dp.Origin
+				cp.Origin = &o
+			}
+			clonedDP = &cp
+		}
+	}
 	for _, target := range config.Targets {
 		allocate(target.ID)
 	}
@@ -72,5 +99,45 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 	}
 	config.Reconnect(ids)
 	config.Name = strings.TrimSpace(name)
-	return s.persist(ctx, config, nil)
+	if clonedRP != nil {
+		clonedRP.ID = ids[clonedRP.ID]
+		clonedRP.ConfigID = config.ID
+		clonedRP.Revision = ""
+		clonedRP.UpdatedAt = timestamp()
+		clonedRP.ReconnectOutbounds(ids)
+	}
+	if clonedDP != nil {
+		clonedDP.ID = ids[clonedDP.ID]
+		clonedDP.ConfigID = config.ID
+		clonedDP.Revision = ""
+		clonedDP.UpdatedAt = timestamp()
+		clonedDP.ReconnectOutbounds(ids)
+	}
+	if clonedRP == nil && clonedDP == nil {
+		return s.persist(ctx, config, nil)
+	}
+	committed, err := s.workspace.workspace.CommitConfigurationImport(ctx, sqlite.ConfigurationImportCommit{
+		Configuration: config,
+		RoutingPolicy: clonedRP,
+		DnsPolicy:     clonedDP,
+	})
+	if err != nil {
+		return problemKey[resources.Configuration]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
+	}
+	emitResourceDefinition("configuration", committed.Configuration.ID, committed.Configuration.Revision)
+	return success(committed.Configuration)
+}
+
+func cloneDNSDefinition(def resources.DNSDefinition) resources.DNSDefinition {
+	out := def
+	out.Resolvers = make([]resources.DNSResolver, len(def.Resolvers))
+	for i, r := range def.Resolvers {
+		if r.Outbound != nil {
+			ref := *r.Outbound
+			r.Outbound = &ref
+		}
+		out.Resolvers[i] = r
+	}
+	out.Matches = slices.Clone(def.Matches)
+	return out
 }

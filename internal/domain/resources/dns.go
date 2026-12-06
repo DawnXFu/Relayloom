@@ -6,14 +6,15 @@ import (
 	"net/url"
 )
 
-// DNSResolver defines a logical DNS endpoint and its logical outbound
-// requirement; concrete outbound bindings live on Configuration.
+// DNSResolver defines a DNS endpoint and its concrete Outbound within the
+// owning Configuration.
 type DNSResolver struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Protocol    string `json:"protocol"`
 	Address     string `json:"address"`
 	BootstrapID string `json:"bootstrapId,omitempty"`
+	Outbound    *Ref   `json:"outbound,omitempty"`
 	OutboundReq string `json:"outboundReq,omitempty"`
 }
 
@@ -29,9 +30,10 @@ type DNSDefinition struct {
 	DefaultResolverID string        `json:"defaultResolverId"`
 }
 
-// DnsPolicy is a workspace-level reusable DNS policy.
+// DnsPolicy is a configuration-private DNS policy owned 1:1 by a Configuration.
 type DnsPolicy struct {
 	ID              string        `json:"id"`
+	ConfigID        string        `json:"configId"`
 	Name            string        `json:"name"`
 	Revision        string        `json:"revision"`
 	Mode            string        `json:"mode"` // "follow" | "local"
@@ -39,6 +41,24 @@ type DnsPolicy struct {
 	SubscriptionDNS DNSDefinition `json:"subscriptionDns"`
 	Origin          *PolicyOrigin `json:"origin,omitempty"`
 	UpdatedAt       string        `json:"updatedAt"`
+}
+
+// ReconnectOutbounds rewrites private group/node outbound references when
+// cloning a configuration and its private DNS policy.
+func (p *DnsPolicy) ReconnectOutbounds(ids map[string]string) {
+	remap := func(resolvers []DNSResolver) {
+		for i := range resolvers {
+			if resolvers[i].Outbound != nil && resolvers[i].Outbound.Kind != "builtin" {
+				if next := ids[resolvers[i].Outbound.ID]; next != "" {
+					cp := *resolvers[i].Outbound
+					cp.ID = next
+					resolvers[i].Outbound = &cp
+				}
+			}
+		}
+	}
+	remap(p.LocalDNS.Resolvers)
+	remap(p.SubscriptionDNS.Resolvers)
 }
 
 // EffectiveDNS projects the active DNS definition for the policy's mode.
@@ -116,10 +136,11 @@ func hasDuplicateResolverIDsAcrossLayers(local, subscription []DNSResolver) bool
 	return false
 }
 
-// DnsPolicyOptions carries the previously saved policy so unchanged historical
-// rule-set matches stay valid after their rule set disappears.
+// DnsPolicyOptions carries the previously saved policy (so unchanged historical
+// rule-set matches and outbounds stay valid) and the owning configuration's Scope.
 type DnsPolicyOptions struct {
 	Previous *DnsPolicy
+	Scope    *Scope
 }
 
 // ValidateDnsPolicy validates a workspace-level DnsPolicy.
@@ -162,11 +183,11 @@ func ValidateDnsPolicy(policy DnsPolicy, ruleSets map[string]RuleSet, options Dn
 			len(policy.SubscriptionDNS.Resolvers) == 0 || policy.SubscriptionDNS.DefaultResolverID == "" {
 			return invalidIssue("POLICY_UPSTREAM_EMPTY", "subscriptionDns")
 		}
-		if result := validateDNSLayer(policy.SubscriptionDNS, prevSub, ruleSets, true, "subscriptionDns"); !result.OK() {
+		if result := validateDNSLayer(policy.SubscriptionDNS, prevSub, ruleSets, options.Scope, true, "subscriptionDns"); !result.OK() {
 			return result
 		}
 		if policy.LocalDNS.Enabled || len(policy.LocalDNS.Resolvers) > 0 || len(policy.LocalDNS.Matches) > 0 {
-			if result := validateDNSLayer(policy.LocalDNS, prevLocal, ruleSets, false, "localDns"); !result.OK() {
+			if result := validateDNSLayer(policy.LocalDNS, prevLocal, ruleSets, options.Scope, false, "localDns"); !result.OK() {
 				return result
 			}
 		}
@@ -177,11 +198,11 @@ func ValidateDnsPolicy(policy DnsPolicy, ruleSets map[string]RuleSet, options Dn
 		if policy.LocalDNS.DefaultResolverID == "" {
 			return invalidIssue("DEFAULT_DNS_RESOLVER_REQUIRED", "localDns.defaultResolverId")
 		}
-		if result := validateDNSLayer(policy.LocalDNS, prevLocal, ruleSets, true, "localDns"); !result.OK() {
+		if result := validateDNSLayer(policy.LocalDNS, prevLocal, ruleSets, options.Scope, true, "localDns"); !result.OK() {
 			return result
 		}
 		if policy.SubscriptionDNS.Enabled || len(policy.SubscriptionDNS.Resolvers) > 0 {
-			if result := validateDNSLayer(policy.SubscriptionDNS, prevSub, ruleSets, false, "subscriptionDns"); !result.OK() {
+			if result := validateDNSLayer(policy.SubscriptionDNS, prevSub, ruleSets, options.Scope, false, "subscriptionDns"); !result.OK() {
 				return result
 			}
 		}
@@ -193,13 +214,14 @@ func ValidateDnsPolicy(policy DnsPolicy, ruleSets map[string]RuleSet, options Dn
 // of unchanged historical rule-set matches.
 type DNSDefinitionOptions struct {
 	Previous DNSDefinition
+	Scope    *Scope
 }
 
 func ValidateDNSDefinition(dns DNSDefinition, ruleSets map[string]RuleSet, options DNSDefinitionOptions) ValidationResult {
-	return validateDNSLayer(dns, options.Previous, ruleSets, true, "")
+	return validateDNSLayer(dns, options.Previous, ruleSets, options.Scope, true, "")
 }
 
-func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, requireDefault bool, prefix string) ValidationResult {
+func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, scope *Scope, requireDefault bool, prefix string) ValidationResult {
 	path := func(field string) string {
 		if prefix == "" {
 			return field
@@ -208,6 +230,10 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 	}
 	if len(dns.Resolvers) > 100 || len(dns.Matches) > 1000 {
 		return invalidIssue("INVALID_INPUT", path("resolvers"))
+	}
+	prevResolvers := make(map[string]DNSResolver, len(previous.Resolvers))
+	for _, item := range previous.Resolvers {
+		prevResolvers[item.ID] = item
 	}
 	resolvers := make(map[string]DNSResolver, len(dns.Resolvers))
 	for index, item := range dns.Resolvers {
@@ -229,6 +255,13 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 		}
 		if !validDNSOutboundReq(item.OutboundReq) {
 			return invalidIssue("INVALID_DNS_REQUIREMENT", itemPath+".outboundReq")
+		}
+		if scope != nil && item.Outbound != nil && (item.Outbound.Kind != "" || item.Outbound.ID != "") {
+			prevRes, hadPrev := prevResolvers[item.ID]
+			unchanged := hadPrev && prevRes.Outbound != nil && *prevRes.Outbound == *item.Outbound
+			if !unchanged && !ValidDNSOutbound(*item.Outbound, *scope) {
+				return refIssue("INVALID_BINDING", itemPath+".outbound", *item.Outbound)
+			}
 		}
 		resolvers[item.ID] = item
 	}

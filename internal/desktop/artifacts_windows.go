@@ -61,12 +61,13 @@ func (s *ConfigService) ServiceStartup(ctx context.Context, _ application.Servic
 func (s *ConfigService) ServiceShutdown() error {
 	if s.stopGeneration != nil {
 		s.stopGeneration()
-		<-s.generationStopped
+		waitShutdown(s.generationStopped, 2*time.Second)
 	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	s.subscriptionActive = false
 	s.subscriptions.Close()
+	if s.workspace.mu.TryLock() {
+		s.subscriptionActive = false
+		s.workspace.mu.Unlock()
+	}
 	return nil
 }
 

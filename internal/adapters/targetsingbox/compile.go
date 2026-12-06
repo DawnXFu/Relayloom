@@ -23,10 +23,10 @@ func Compatible(c source.Connection) bool {
 	return true
 }
 
-func proxy(node generation.Selection) map[string]any {
+func proxy(node generation.Selection, tag string) map[string]any {
 	c := node.Definition.Connection
 	p := map[string]any{
-		"tag":  generation.StableTag("node", node.NodeID),
+		"tag":  tag,
 		"type": c.Protocol, "server": c.Server, "server_port": c.Port,
 	}
 	if c.UDP != nil && !*c.UDP {
@@ -109,17 +109,17 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			report("TARGET_INCOMPATIBLE", node.Definition.ID, "scope")
 			continue
 		}
-		outbounds = append(outbounds, proxy(node))
+		outbounds = append(outbounds, proxy(node, out.Tag(resources.Ref{Kind: "node", ID: node.NodeID})))
 	}
 	for _, group := range s.Groups {
-		g := map[string]any{"type": "selector", "tag": generation.StableTag("group", group.ID), "outbounds": out.Tags(group.ID)}
+		g := map[string]any{"type": "selector", "tag": out.Tag(resources.Ref{Kind: "group", ID: group.ID}), "outbounds": out.Tags(group.ID)}
 		if group.Mode == "urltest" {
 			g["type"], g["url"] = "urltest", targetconfig.ProbeURL
 			g["interval"], g["tolerance"] = strconv.Itoa(targetconfig.ProbeIntervalSeconds)+"s", targetconfig.ProbeToleranceMS
 		}
 		outbounds = append(outbounds, g)
 	}
-	route := compileRoutes(s, report)
+	route := compileRoutes(s, out, report)
 	config := map[string]any{
 		"inbounds":  []map[string]any{{"type": "mixed", "tag": "local", "listen": "127.0.0.1", "listen_port": 7891}},
 		"outbounds": outbounds, "route": route,
@@ -132,7 +132,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			// Empty direct outbounds are rejected as detours by sing-box.
 			client := map[string]any{"version": 2}
 			if provider.Outbound != targetconfig.Direct {
-				client["detour"] = generation.OutboundTag(provider.Outbound)
+				client["detour"] = out.Tag(provider.Outbound)
 			}
 			if s.DefaultResolverID != "" && !targetconfig.IPLiteral(provider.Address.Hostname()) {
 				// Pin a transport so the download cannot enter the DNS
@@ -156,7 +156,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}}
 	}
 	if len(s.Resolvers) > 0 {
-		config["dns"] = compileDNS(s, dns, report)
+		config["dns"] = compileDNS(s, dns, out, report)
 		route["default_domain_resolver"] = resolverTag(dns.NodeResolver)
 	}
 	return config, issues, nil
@@ -220,7 +220,7 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	return data, issues, nil
 }
 
-func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[string]any {
+func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) map[string]any {
 	rules := []map[string]any{{"action": "sniff"}}
 	if len(s.Resolvers) > 0 {
 		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
@@ -228,7 +228,7 @@ func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[st
 	route := map[string]any{}
 	for _, row := range s.Routes {
 		reject := row.Outbound == targetconfig.Reject
-		tag := generation.OutboundTag(row.Outbound)
+		tag := out.Tag(row.Outbound)
 		add := func(field, value string) {
 			rule := map[string]any{"action": "reject"}
 			if field != "" {
@@ -273,7 +273,7 @@ func compileRoutes(s generation.FullSnapshot, report targetconfig.Report) map[st
 	return route
 }
 
-func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, report targetconfig.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.Outbounds, report targetconfig.Report) map[string]any {
 	servers := make([]map[string]any, 0, len(s.Resolvers))
 	for _, r := range s.Resolvers {
 		address := d.Resolvers[r.ID].Address
@@ -289,7 +289,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, report targetconf
 		}
 		// A typed server without a detour uses its own direct dialer.
 		if r.Outbound != targetconfig.Direct {
-			server["detour"] = generation.OutboundTag(r.Outbound)
+			server["detour"] = out.Tag(r.Outbound)
 		}
 		if r.BootstrapID != "" {
 			server["domain_resolver"] = resolverTag(r.BootstrapID)

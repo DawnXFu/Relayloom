@@ -195,31 +195,31 @@ func emitDelivery(seq, id string) {
 // subscription guard: every step below is a repository read, and serializing
 // those reads against the workspace mutex made each subscriber poll wait for
 // configuration edits, imports and diagnostics to finish.
-func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) ([]byte, string) {
+func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) ([]byte, string, string) {
 	s.subscriptionMu.RLock()
 	defer s.subscriptionMu.RUnlock()
 	workspace := s.workspace.workspace
 	digest := sha256.Sum256(secret)
 	id, err := workspace.SubscriptionTarget(ctx, digest[:])
 	if err != nil || id == "" {
-		return nil, ""
+		return nil, "", ""
 	}
 	entry, err := workspace.Subscription(ctx, id)
 	defer clear(entry.Token)
 	if err != nil || !entry.Enabled || !delivery.TokensEqual(entry.Token, secret) {
-		return nil, ""
+		return nil, "", ""
 	}
-	format, err := workspace.TargetFormat(ctx, id)
+	format, configName, err := workspace.TargetDescriptor(ctx, id)
 	if err != nil {
-		return nil, ""
+		return nil, "", ""
 	}
 	style, found := deliveryFormatFor(format)
 	if !found {
-		return nil, ""
+		return nil, "", ""
 	}
 	state, err := workspace.GenerationState(ctx, id)
 	if err != nil {
-		return nil, ""
+		return nil, "", ""
 	}
-	return state.Artifact, style.media
+	return state.Artifact, style.media, exportFilename(configName, style.extension)
 }

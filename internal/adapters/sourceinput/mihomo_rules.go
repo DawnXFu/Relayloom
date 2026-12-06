@@ -171,6 +171,7 @@ func (doc *mihomoDocument) routes(node *yaml.Node) *MihomoIssue {
 		rule := resources.RoutingRule{
 			ID:           id,
 			Name:         parts[0],
+			Outbound:     outbound,
 			OutboundHint: resources.OutboundHintForRef(outbound),
 			Final:        final,
 		}

@@ -16,7 +16,17 @@ import (
 // atomically. The temporary file is created in the destination directory so the
 // final move never crosses a volume.
 func WriteFileRestricted(path string, content []byte) error {
-	return WriteFileAtomic(path, ".relayloom-export-", func(w io.Writer) error {
+	return writeFileAtomic(path, ".relayloom-export-", false, func(w io.Writer) error {
+		_, err := w.Write(content)
+		return err
+	})
+}
+
+// WriteFileRestrictedReplace writes a credential-bearing file with a restricted
+// ACL and atomically replaces an existing destination file after explicit user
+// overwrite confirmation.
+func WriteFileRestrictedReplace(path string, content []byte) error {
+	return writeFileAtomic(path, ".relayloom-export-", true, func(w io.Writer) error {
 		_, err := w.Write(content)
 		return err
 	})
@@ -26,6 +36,10 @@ func WriteFileRestricted(path string, content []byte) error {
 // restricted ACL, syncs it and moves it onto path. Nothing is visible at the
 // destination until the whole payload has been written.
 func WriteFileAtomic(path, prefix string, fill func(io.Writer) error) error {
+	return writeFileAtomic(path, prefix, false, fill)
+}
+
+func writeFileAtomic(path, prefix string, replace bool, fill func(io.Writer) error) error {
 	id, err := uuid.NewRandom()
 	if err != nil {
 		return err
@@ -61,5 +75,9 @@ func WriteFileAtomic(path, prefix string, fill func(io.Writer) error) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
+	flags := uint32(windows.MOVEFILE_WRITE_THROUGH)
+	if replace {
+		flags |= windows.MOVEFILE_REPLACE_EXISTING
+	}
+	return windows.MoveFileEx(from, to, flags)
 }

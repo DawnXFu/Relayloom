@@ -24,7 +24,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 		if addr.RawPath != "" && addr.EscapedPath() != (&url.URL{Path: addr.Path}).EscapedPath() {
 			report("TARGET_DNS_INCOMPATIBLE", r.ID, "dnsPolicyId")
 		}
-		endpoints[r.ID] = addr.String() + "#" + generation.OutboundTag(r.Outbound)
+		endpoints[r.ID] = addr.String() + "#" + out.Tag(r.Outbound)
 		if targetconfig.IPLiteral(addr.Hostname()) {
 			if firstIP == "" || r.ID == s.DefaultResolverID {
 				firstIP = r.ID

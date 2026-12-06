@@ -27,7 +27,6 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
-	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -87,7 +86,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	if len(cfg.Groups) != 1 || len(cfg.Targets) != 1 || cfg.Targets[0].Format != "mihomo" {
 		t.Fatal("complete import did not assemble the fixture group and Mihomo target")
 	}
-	groupID, mihomoTargetID := cfg.Groups[0].ID, cfg.Targets[0].ID
+	groupID, groupName, mihomoTargetID := cfg.Groups[0].ID, cfg.Groups[0].Name, cfg.Targets[0].ID
 	cfg = requireGenerationResult(t, service.ApplyConfigurationChange(ctx, ConfigurationChange{
 		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-targets",
 		Targets: []resources.Target{cfg.Targets[0], {Format: "singbox"}, {Format: "uri_base64"}},
@@ -105,7 +104,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	localURL := *requireGenerationResult(t, service.GetSubscriptionURL(ctx, delivery))
 	before := getMihomoLiveSubscription(t, ctx, localURL)
 	if !bytes.Contains(before, []byte(fmt.Sprint(oldPort))) ||
-		!bytes.Contains(before, []byte("DOMAIN,"+liveMihomoHost+","+generation.StableTag("group", groupID))) {
+		!bytes.Contains(before, []byte("DOMAIN,"+liveMihomoHost+","+groupName)) {
 		t.Fatal("initial delivery differs from the imported source and route")
 	}
 
@@ -132,7 +131,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	}
 	delivered := getMihomoLiveSubscription(t, ctx, localURL)
 	if bytes.Equal(delivered, before) ||
-		!bytes.Contains(delivered, []byte("DOMAIN,"+liveMihomoHost+","+generation.StableTag("group", groupID))) {
+		!bytes.Contains(delivered, []byte("DOMAIN,"+liveMihomoHost+","+groupName)) {
 		t.Fatal("replacement did not update delivery while retaining its rule")
 	}
 	for _, target := range cfg.Targets {
@@ -148,9 +147,9 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 		t.Fatal("replacement source did not contribute exactly two runtime candidates")
 	}
 	nodes := tree.Sources[sourceIndex].Nodes
-	first := generation.StableTag("node", nodes[0].ID)
-	second := generation.StableTag("node", nodes[1].ID)
-	selector := generation.StableTag("group", groupID)
+	first := nodes[0].Name
+	second := nodes[1].Name
+	selector := groupName
 	mihomoExerciseSelector(t, ctx, executable, delivered, selector, first, second)
 	t.Log("same subscription address and routing group, runtime marker new-airport-a -> new-airport-b; sing-box incompatible, Mihomo and URI delivery generated")
 }

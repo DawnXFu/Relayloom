@@ -75,7 +75,7 @@ func TestSingboxProtocols(t *testing.T) {
 				t.Fatal("outbound endpoint changed")
 			}
 			tag := ob["tag"].(string)
-			if !strings.HasPrefix(tag, "node-") || strings.ContainsAny(tag, ",\n") || cfg["route"].(map[string]any)["final"] != tag {
+			if tag == "" || tag == "DIRECT" || strings.ContainsAny(tag, ",\n") || cfg["route"].(map[string]any)["final"] != tag {
 				t.Fatal("unsafe or inconsistent outbound identity")
 			}
 			for field, want := range tc.fields {
@@ -173,6 +173,10 @@ func TestSingboxDoesNotInferDirectForRejectRemote(t *testing.T) {
 	}}
 	s.Routes = append([]generation.Route{{ID: "deny", Outbound: reject, Remote: []resources.RuleSet{rule}}}, s.Routes...)
 	wantSingIssue(t, s, "REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED")
+	s.Routes[1].Outbound = direct
+	if _, issues, err := Compile(s); err != nil || len(issues) != 0 {
+		t.Fatalf("expected reject-routed remote set to fall back to dialable final outbound, got err=%v issues=%+v", err, issues)
+	}
 }
 
 func TestSingboxDNSAndRemoteBootstrap(t *testing.T) {

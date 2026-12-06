@@ -233,7 +233,12 @@ func (w *Workspace) writeSourceGraph(ctx context.Context, tx *sql.Tx, sourceID s
 }
 
 func (w *SourceRepo) ImportedSources(ctx context.Context, after string, limit int) ([]ImportedSource, error) {
-	return w.importedSourceRows(ctx, "p.id > ?", after, limit)
+	if after == "" {
+		return w.importedSourceRows(ctx, "1=1", nil, limit)
+	}
+	cursorPos := 2147483647
+	_ = w.db.QueryRowContext(ctx, `SELECT position FROM display_order WHERE scope='source' AND item_id=?`, after).Scan(&cursorPos)
+	return w.importedSourceRows(ctx, "(COALESCE(d.position, 2147483647), p.id) > (?, ?)", []any{cursorPos, after}, limit)
 }
 
 func (w *SourceRepo) ImportedSource(ctx context.Context, id string) (ImportedSource, error) {
@@ -244,7 +249,7 @@ func (w *SourceRepo) ImportedSource(ctx context.Context, id string) (ImportedSou
 	if !exists {
 		return ImportedSource{}, ErrNotFound
 	}
-	rows, err := w.importedSourceRows(ctx, "p.id = ?", id, 1)
+	rows, err := w.importedSourceRows(ctx, "p.id = ?", []any{id}, 1)
 	if err != nil {
 		return ImportedSource{}, err
 	}
@@ -254,13 +259,16 @@ func (w *SourceRepo) ImportedSource(ctx context.Context, id string) (ImportedSou
 	return rows[0], nil
 }
 
-func (w *Workspace) importedSourceRows(ctx context.Context, condition, id string, limit int) ([]ImportedSource, error) {
+func (w *Workspace) importedSourceRows(ctx context.Context, condition string, args []any, limit int) ([]ImportedSource, error) {
 	var sources []ImportedSource
+	queryArgs := append(append([]any{}, args...), limit)
 	rows, err := w.db.QueryContext(ctx, `SELECT p.id, p.name_payload, COALESCE(e.id,''), COALESCE(e.input_kind,''), COALESCE(e.imported_at,'')
-		FROM proxy_source p LEFT JOIN source_entry e ON e.id=(
+		FROM proxy_source p
+		LEFT JOIN display_order d ON d.scope='source' AND d.item_id=p.id
+		LEFT JOIN source_entry e ON e.id=(
 			SELECT id FROM source_entry WHERE source_id=p.id ORDER BY imported_at,id LIMIT 1
 		)
-		WHERE `+condition+` ORDER BY p.id LIMIT ?`, id, limit)
+		WHERE `+condition+` ORDER BY COALESCE(d.position, 2147483647), p.id LIMIT ?`, queryArgs...)
 	if err != nil {
 		return nil, err
 	}

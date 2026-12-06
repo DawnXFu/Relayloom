@@ -5,20 +5,21 @@ import (
 	"slices"
 )
 
-// RoutingRule preserves a stable category identity ID and references workspace
-// public RuleSets. OutboundHint is advisory only; actual outbounds come from
-// Configuration.CategoryBindings.
+// RoutingRule preserves a stable category identity ID, references workspace
+// public RuleSets, and carries its concrete Outbound within the owning Configuration.
 type RoutingRule struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
 	RuleSetIDs   []string `json:"ruleSetIds"`
+	Outbound     Ref      `json:"outbound"`
 	OutboundHint string   `json:"outboundHint,omitempty"`
 	Final        bool     `json:"isFinal"`
 }
 
-// RoutingPolicy is a workspace-level reusable routing policy.
+// RoutingPolicy is a configuration-private routing policy owned 1:1 by a Configuration.
 type RoutingPolicy struct {
 	ID                string        `json:"id"`
+	ConfigID          string        `json:"configId"`
 	Name              string        `json:"name"`
 	Revision          string        `json:"revision"`
 	Mode              string        `json:"mode"` // "follow" | "overlay" | "replace"
@@ -26,6 +27,25 @@ type RoutingPolicy struct {
 	SubscriptionRules []RoutingRule `json:"subscriptionRules"`
 	Origin            *PolicyOrigin `json:"origin,omitempty"`
 	UpdatedAt         string        `json:"updatedAt"`
+}
+
+// ReconnectOutbounds rewrites private group/node outbound references when
+// cloning a configuration and its private routing policy.
+func (p *RoutingPolicy) ReconnectOutbounds(ids map[string]string) {
+	remap := func(ref Ref) Ref {
+		if ref.Kind != "builtin" {
+			if next := ids[ref.ID]; next != "" {
+				ref.ID = next
+			}
+		}
+		return ref
+	}
+	for i := range p.LocalRules {
+		p.LocalRules[i].Outbound = remap(p.LocalRules[i].Outbound)
+	}
+	for i := range p.SubscriptionRules {
+		p.SubscriptionRules[i].Outbound = remap(p.SubscriptionRules[i].Outbound)
+	}
 }
 
 // EffectiveRules projects the active ordered routing rules for the policy's
@@ -105,11 +125,12 @@ func hasDuplicateRuleIDsAcrossLayers(local, subscription []RoutingRule) bool {
 	return false
 }
 
-// RoutingPolicyOptions carries the previously saved policy so unchanged
-// dangling RuleSetIDs are tolerated and rule-set deletion does not block
-// unrelated edits.
+// RoutingPolicyOptions carries the previously saved policy (so unchanged
+// dangling RuleSetIDs and Outbounds are tolerated) and the owning configuration's
+// expanded Scope (when non-nil, outbound refs are validated against it).
 type RoutingPolicyOptions struct {
 	Previous *RoutingPolicy
+	Scope    *Scope
 }
 
 // ValidateRoutingPolicy validates a workspace-level RoutingPolicy.
@@ -149,28 +170,28 @@ func ValidateRoutingPolicy(policy RoutingPolicy, ruleSets map[string]RuleSet, op
 		if policy.Origin == nil || len(policy.SubscriptionRules) == 0 {
 			return invalidIssue("POLICY_UPSTREAM_EMPTY", "subscriptionRules")
 		}
-		if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, "subscriptionRules"); !result.OK() {
+		if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, options.Scope, "subscriptionRules"); !result.OK() {
 			return result
 		}
-		if result := validateDormantRoutingLayer(policy.LocalRules, prevLocal, ruleSets, "localRules"); !result.OK() {
+		if result := validateDormantRoutingLayer(policy.LocalRules, prevLocal, ruleSets, options.Scope, "localRules"); !result.OK() {
 			return result
 		}
 	case RoutingOverlay:
 		if policy.Origin == nil || len(policy.SubscriptionRules) == 0 {
 			return invalidIssue("POLICY_UPSTREAM_EMPTY", "subscriptionRules")
 		}
-		if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, "subscriptionRules"); !result.OK() {
+		if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, options.Scope, "subscriptionRules"); !result.OK() {
 			return result
 		}
-		if result := validateRoutingLayer(policy.LocalRules, prevLocal, false, ruleSets, "localRules"); !result.OK() {
+		if result := validateRoutingLayer(policy.LocalRules, prevLocal, false, ruleSets, options.Scope, "localRules"); !result.OK() {
 			return result
 		}
 	case RoutingReplace:
-		if result := validateRoutingLayer(policy.LocalRules, prevLocal, true, ruleSets, "localRules"); !result.OK() {
+		if result := validateRoutingLayer(policy.LocalRules, prevLocal, true, ruleSets, options.Scope, "localRules"); !result.OK() {
 			return result
 		}
 		if len(policy.SubscriptionRules) > 0 {
-			if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, "subscriptionRules"); !result.OK() {
+			if result := validateRoutingLayer(policy.SubscriptionRules, prevSub, true, ruleSets, options.Scope, "subscriptionRules"); !result.OK() {
 				return result
 			}
 		}
@@ -178,7 +199,7 @@ func ValidateRoutingPolicy(policy RoutingPolicy, ruleSets map[string]RuleSet, op
 	return ValidationResult{}
 }
 
-func validateRoutingLayer(rules, previous []RoutingRule, withFallback bool, ruleSets map[string]RuleSet, path string) ValidationResult {
+func validateRoutingLayer(rules, previous []RoutingRule, withFallback bool, ruleSets map[string]RuleSet, scope *Scope, path string) ValidationResult {
 	if withFallback && len(rules) == 0 {
 		return invalidIssue("FINAL_CLASSIFICATION_REQUIRED", path)
 	}
@@ -201,6 +222,11 @@ func validateRoutingLayer(rules, previous []RoutingRule, withFallback bool, rule
 			return invalidIssue("INVALID_CLASSIFICATION", rowPath+".ruleSetIds")
 		}
 		prevRule, hadPrev := prevByID[row.ID]
+		if scope != nil && (row.Outbound.Kind != "" || row.Outbound.ID != "") {
+			if (!hadPrev || prevRule.Outbound != row.Outbound) && !ValidBindingOutbound(row.Outbound, *scope) {
+				return refIssue("INVALID_BINDING", rowPath+".outbound", row.Outbound)
+			}
+		}
 		seenSets := make(map[string]bool, len(row.RuleSetIDs))
 		for setIndex, id := range row.RuleSetIDs {
 			if seenSets[id] {
@@ -215,7 +241,7 @@ func validateRoutingLayer(rules, previous []RoutingRule, withFallback bool, rule
 	return ValidationResult{}
 }
 
-func validateDormantRoutingLayer(rules, previous []RoutingRule, ruleSets map[string]RuleSet, path string) ValidationResult {
+func validateDormantRoutingLayer(rules, previous []RoutingRule, ruleSets map[string]RuleSet, scope *Scope, path string) ValidationResult {
 	prevByID := make(map[string]RoutingRule, len(previous))
 	for _, row := range previous {
 		prevByID[row.ID] = row
@@ -238,6 +264,11 @@ func validateDormantRoutingLayer(rules, previous []RoutingRule, ruleSets map[str
 			return invalidIssue("INVALID_CLASSIFICATION", rowPath+".ruleSetIds")
 		}
 		prevRule, hadPrev := prevByID[row.ID]
+		if scope != nil && (row.Outbound.Kind != "" || row.Outbound.ID != "") {
+			if (!hadPrev || prevRule.Outbound != row.Outbound) && !ValidBindingOutbound(row.Outbound, *scope) {
+				return refIssue("INVALID_BINDING", rowPath+".outbound", row.Outbound)
+			}
+		}
 		seenSets := make(map[string]bool, len(row.RuleSetIDs))
 		for setIndex, id := range row.RuleSetIDs {
 			if seenSets[id] {

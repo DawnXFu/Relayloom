@@ -220,16 +220,18 @@ func migrateV3ConfigurationRow(ctx context.Context, tx *sql.Tx, w *Workspace, cf
 		return fmt.Errorf("decode v3 configuration %s: %w", cfgID, err)
 	}
 
-	v4 := resources.Configuration{
-		ID:                       v3.ID,
-		Name:                     v3.Name,
-		Revision:                 revStr,
-		Scope:                    v3.Scope,
-		Groups:                   v3.Groups,
+	v4 := v4SealedConfiguration{
+		Configuration: resources.Configuration{
+			ID:                    v3.ID,
+			Name:                  v3.Name,
+			Revision:              revStr,
+			Scope:                 v3.Scope,
+			Groups:                v3.Groups,
+			ConnectionPreferences: v3.ConnectionPreferences,
+			Targets:               v3.Targets,
+		},
 		CategoryBindings:         make(map[string]resources.Ref),
 		ResolverOutboundBindings: make(map[string]resources.Ref),
-		ConnectionPreferences:    v3.ConnectionPreferences,
-		Targets:                  v3.Targets,
 	}
 	if v4.ID == "" {
 		v4.ID = cfgID
@@ -241,6 +243,7 @@ func migrateV3ConfigurationRow(ctx context.Context, tx *sql.Tx, w *Workspace, cf
 			Edges:    v3.Private.Edges,
 			Bindings: slices.Clone(v3.Private.Bindings),
 		}
+		v4.Private = v4.Snapshot
 	}
 
 	// Extract RuleSets with cross-config ID collision detection & remap.
@@ -289,14 +292,14 @@ func migrateV3ConfigurationRow(ctx context.Context, tx *sql.Tx, w *Workspace, cf
 		return err
 	}
 
-	resealed, err := w.sealRoutingValue(cfgID, "configuration", sealedConfiguration{Configuration: v4, Private: v4.Snapshot})
+	resealed, err := w.sealRoutingValue(cfgID, "configuration", v4)
 	if err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE configuration SET payload=? WHERE id=?`, resealed, cfgID); err != nil {
 		return err
 	}
-	return w.saveConfigurationReferences(ctx, tx, v4)
+	return w.saveConfigurationReferences(ctx, tx, v4.Configuration)
 }
 
 func remapV3RoutingRules(rules []v3RoutingRule, remap map[string]string) {
@@ -357,7 +360,7 @@ func normalizeV3DNSMode(mode string) string {
 	}
 }
 
-func migrateV3RoutingPolicy(ctx context.Context, tx *sql.Tx, w *Workspace, v4 *resources.Configuration, v3 v3SealedConfiguration, seq int64, now string, usedIDs map[string]bool) error {
+func migrateV3RoutingPolicy(ctx context.Context, tx *sql.Tx, w *Workspace, v4 *v4SealedConfiguration, v3 v3SealedConfiguration, seq int64, now string, usedIDs map[string]bool) error {
 	var policy resources.RoutingPolicy
 	if v3.Private == nil {
 		if len(v3.Routing.Rules) == 0 {
@@ -477,7 +480,7 @@ func convertV3DNS(dns v3EmbeddedDNS, bindings map[string]resources.Ref) resource
 	return out
 }
 
-func migrateV3DnsPolicy(ctx context.Context, tx *sql.Tx, w *Workspace, v4 *resources.Configuration, v3 v3SealedConfiguration, seq int64, now string, usedIDs map[string]bool) error {
+func migrateV3DnsPolicy(ctx context.Context, tx *sql.Tx, w *Workspace, v4 *v4SealedConfiguration, v3 v3SealedConfiguration, seq int64, now string, usedIDs map[string]bool) error {
 	var policy resources.DnsPolicy
 	if v3.Private == nil {
 		if !v3.DNS.Enabled && len(v3.DNS.Resolvers) == 0 {

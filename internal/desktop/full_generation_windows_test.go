@@ -49,11 +49,14 @@ func TestFullTargetsCompileFixtureAndRequireExplicitBinding(t *testing.T) {
 			t.Fatalf("expected MISSING_CATEGORY_BINDING for unbound final on %s, got issues=%+v err=%v", tgt.Format, issues, err)
 		}
 	}
+	rpBound := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Fixture Final Bound", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}}},
+	}}))
 	config := configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:             "Complete fixture",
 		Scope:            []resources.Ref{{Kind: "source", ID: imported.Data.SourceID}},
-		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "REJECT"}},
+		RoutingPolicyRef: rpBound.ID,
 		Targets:          []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
 	}})
 	if !config.OK {
@@ -114,9 +117,9 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 		Enabled:           true,
 		DefaultResolverID: "https",
 		Resolvers: []resources.DNSResolver{
-			{ID: "udp", Name: "UDP bootstrap", Protocol: "udp", Address: "127.0.0.1:5300"},
-			{ID: "https", Name: "HTTPS", Protocol: "https", Address: "resolver.fixture.example/dns-query", BootstrapID: "udp"},
-			{ID: "proxied", Name: "Proxied HTTPS", Protocol: "https", Address: "127.0.0.1:8543/dns-query"},
+			{ID: "udp", Name: "UDP bootstrap", Protocol: "udp", Address: "127.0.0.1:5300", Outbound: &loopback},
+			{ID: "https", Name: "HTTPS", Protocol: "https", Address: "resolver.fixture.example/dns-query", BootstrapID: "udp", Outbound: &loopback},
+			{ID: "proxied", Name: "Proxied HTTPS", Protocol: "https", Address: "127.0.0.1:8543/dns-query", Outbound: &fixedRef},
 		},
 		Matches: []resources.DNSMatch{{RuleSetID: localSet.ID, ResolverID: "proxied"}},
 	}
@@ -140,9 +143,9 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 			rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 				Name: "Full " + tc.format + " Routing", Mode: resources.RoutingReplace,
 				LocalRules: []resources.RoutingRule{
-					{ID: "r-remote", Name: "Remote", RuleSetIDs: []string{remoteSet.ID}},
-					{ID: "r-inline", Name: "Inline", RuleSetIDs: []string{localSet.ID}},
-					{ID: "r-final", Name: "Final", Final: true},
+					{ID: "r-remote", Name: "Remote", RuleSetIDs: []string{remoteSet.ID}, Outbound: loopback},
+					{ID: "r-inline", Name: "Inline", RuleSetIDs: []string{localSet.ID}, Outbound: fixedRef},
+					{ID: "r-final", Name: "Final", Final: true, Outbound: reject},
 				},
 			}}))
 			cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
@@ -154,18 +157,8 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 					{ID: fixedID, Name: "Fixed", Mode: "fixed", Selected: &selected, Members: []resources.Ref{node, selected}},
 				},
 				RoutingPolicyRef: rp.ID,
-				CategoryBindings: map[string]resources.Ref{
-					"r-remote": loopback,
-					"r-inline": fixedRef,
-					"r-final":  reject,
-				},
-				DnsPolicyRef: dp.ID,
-				ResolverOutboundBindings: map[string]resources.Ref{
-					"udp":     loopback,
-					"https":   loopback,
-					"proxied": fixedRef,
-				},
-				Targets: []resources.Target{{Format: tc.format}},
+				DnsPolicyRef:     dp.ID,
+				Targets:          []resources.Target{{Format: tc.format}},
 			}}))
 			target := cfg.Targets[0]
 			check := requireGenerationResult(t, configs.preflightTarget(ctx, GroupRequest{ID: target.ID}))
@@ -194,8 +187,8 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 			}
 			nodes := byName(tc.nodeKey)
 			protocols := map[string]bool{}
-			for id, item := range nodes {
-				if strings.HasPrefix(id, "node-") {
+			for _, name := range []string{"Alpha", "Bravo", "Charlie", "Delta"} {
+				if item, ok := nodes[name]; ok {
 					protocols[item["type"].(string)] = true
 				}
 			}
@@ -203,16 +196,14 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 				t.Fatalf("protocols missing from generated target: %v", protocols)
 			}
 			groups := byName(tc.groupKey)
-			wantMembers := []any{"node-" + node.ID}
-			for _, id := range nodeIDs[:len(nodeIDs)-1] {
-				wantMembers = append(wantMembers, "node-"+id)
-			}
-			wantMembers = append(wantMembers, "group-"+autoID)
-			if !reflect.DeepEqual(groups["group-"+selectID][tc.memberKey], wantMembers) ||
-				!reflect.DeepEqual(groups["group-"+fixedID][tc.memberKey], []any{"group-" + selectID}) {
+			latencyMembers := groups["Latency"][tc.memberKey].([]any)
+			wantMembers := append([]any{latencyMembers[len(latencyMembers)-1]}, latencyMembers[:len(latencyMembers)-1]...)
+			wantMembers = append(wantMembers, "Latency")
+			if len(latencyMembers) != 4 || !reflect.DeepEqual(groups["Manual"][tc.memberKey], wantMembers) ||
+				!reflect.DeepEqual(groups["Fixed"][tc.memberKey], []any{"Manual"}) {
 				t.Fatal("dynamic expansion, deduplication or fixed group changed")
 			}
-			assertFullTargetPolicies(t, tc.format, artifact, fixedID, remoteSet.ID, dns)
+			assertFullTargetPolicies(t, tc.format, artifact, "Fixed", remoteSet.ID, dns)
 		})
 	}
 }
@@ -225,9 +216,9 @@ func requireGenerationResult[T any](t *testing.T, result Result[T]) *T {
 	return result.Data
 }
 
-func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupID, remoteID string, dns resources.DNSDefinition) {
+func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupTag, remoteID string, dns resources.DNSDefinition) {
 	t.Helper()
-	groupTag, remoteTag := "group-"+groupID, "rule-"+remoteID
+	remoteTag := "rule-" + remoteID
 	dnsConfig := artifact["dns"].(map[string]any)
 	if format == "mihomo" {
 		rules := artifact["rules"].([]any)

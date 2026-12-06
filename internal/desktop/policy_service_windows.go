@@ -41,6 +41,14 @@ type RuleSetDraft struct {
 	ExpectedRevision string            `json:"expectedRevision"`
 }
 
+// RuleSetCategoryRequest moves rule sets into one category; an empty Category
+// clears it. It is the only way to change a category, so editing a rule set
+// never loses or rewrites its grouping.
+type RuleSetCategoryRequest struct {
+	RuleSetIDs []string `json:"ruleSetIds"`
+	Category   string   `json:"category"`
+}
+
 type CopyPolicyRequest struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -222,16 +230,43 @@ func (s *PolicyService) saveRoutingPolicy(ctx context.Context, draft RoutingPoli
 		}
 	}
 	policy.UpdatedAt = timestamp()
+	if !create && prior != nil && policy.ConfigID == "" {
+		policy.ConfigID = prior.ConfigID
+	}
+	var ownerCfg *resources.Configuration
+	var ownerScope *resources.Scope
+	if policy.ConfigID != "" {
+		cfg, err := s.workspace.workspace.ConfigurationByID(ctx, policy.ConfigID)
+		if err != nil {
+			if notFoundError(err) {
+				return problemKey[resources.RoutingPolicy]("NOT_FOUND", "err.configurations.notFound", nil)
+			}
+			return problemKey[resources.RoutingPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		}
+		ownerCfg = &cfg
+		scope, err := s.expandConfigurationScope(ctx, cfg)
+		if err != nil {
+			return problemKey[resources.RoutingPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		}
+		ownerScope = &scope
+	}
 	ruleSets, err := s.ruleSetsMap(ctx)
 	if err != nil {
 		return problemKey[resources.RoutingPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
 	}
-	if result := resources.ValidateRoutingPolicy(policy, ruleSets, resources.RoutingPolicyOptions{Previous: prior}); !result.OK() {
+	if result := resources.ValidateRoutingPolicy(policy, ruleSets, resources.RoutingPolicyOptions{Previous: prior, Scope: ownerScope}); !result.OK() {
 		return validationProblem[resources.RoutingPolicy](result)
 	}
 	saved, problem := policyWrites.check(s.workspace.workspace.SaveRoutingPolicy(ctx, policy, prior))
 	if problem != nil {
 		return Result[resources.RoutingPolicy]{Error: problem}
+	}
+	if create && ownerCfg != nil && ownerCfg.RoutingPolicyRef != saved.ID {
+		updatedCfg := *ownerCfg
+		updatedCfg.RoutingPolicyRef = saved.ID
+		if savedCfg, err := s.workspace.workspace.SaveConfiguration(ctx, updatedCfg, ownerCfg); err == nil {
+			emitResourceDefinition("configuration", savedCfg.ID, savedCfg.Revision)
+		}
 	}
 	emitResourceDefinition("routing_policy", saved.ID, saved.Revision)
 	s.workspace.recordActivityKey("info", "policy", "activity.policy.routingSavedTitle", "activity.policy.savedDetail", map[string]string{"name": saved.Name})
@@ -403,16 +438,43 @@ func (s *PolicyService) saveDnsPolicy(ctx context.Context, draft DnsPolicyDraft,
 		}
 	}
 	policy.UpdatedAt = timestamp()
+	if !create && prior != nil && policy.ConfigID == "" {
+		policy.ConfigID = prior.ConfigID
+	}
+	var ownerCfg *resources.Configuration
+	var ownerScope *resources.Scope
+	if policy.ConfigID != "" {
+		cfg, err := s.workspace.workspace.ConfigurationByID(ctx, policy.ConfigID)
+		if err != nil {
+			if notFoundError(err) {
+				return problemKey[resources.DnsPolicy]("NOT_FOUND", "err.configurations.notFound", nil)
+			}
+			return problemKey[resources.DnsPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		}
+		ownerCfg = &cfg
+		scope, err := s.expandConfigurationScope(ctx, cfg)
+		if err != nil {
+			return problemKey[resources.DnsPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+		}
+		ownerScope = &scope
+	}
 	ruleSets, err := s.ruleSetsMap(ctx)
 	if err != nil {
 		return problemKey[resources.DnsPolicy]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
 	}
-	if result := resources.ValidateDnsPolicy(policy, ruleSets, resources.DnsPolicyOptions{Previous: prior}); !result.OK() {
+	if result := resources.ValidateDnsPolicy(policy, ruleSets, resources.DnsPolicyOptions{Previous: prior, Scope: ownerScope}); !result.OK() {
 		return validationProblem[resources.DnsPolicy](result)
 	}
 	saved, problem := policyWrites.check(s.workspace.workspace.SaveDnsPolicy(ctx, policy, prior))
 	if problem != nil {
 		return Result[resources.DnsPolicy]{Error: problem}
+	}
+	if create && ownerCfg != nil && ownerCfg.DnsPolicyRef != saved.ID {
+		updatedCfg := *ownerCfg
+		updatedCfg.DnsPolicyRef = saved.ID
+		if savedCfg, err := s.workspace.workspace.SaveConfiguration(ctx, updatedCfg, ownerCfg); err == nil {
+			emitResourceDefinition("configuration", savedCfg.ID, savedCfg.Revision)
+		}
 	}
 	emitResourceDefinition("dns_policy", saved.ID, saved.Revision)
 	s.workspace.recordActivityKey("info", "policy", "activity.policy.dnsSavedTitle", "activity.policy.savedDetail", map[string]string{"name": saved.Name})
@@ -517,6 +579,48 @@ func (s *PolicyService) ListRuleSets(ctx context.Context) Result[[]resources.Rul
 	return success(items)
 }
 
+func (s *PolicyService) ReorderRuleSets(ctx context.Context, request ReorderRequest) Result[[]resources.RuleSet] {
+	if len(request.IDs) == 0 {
+		return problemKey[[]resources.RuleSet]("INVALID_INPUT", "err.policy.invalidInput", nil)
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	items, err := s.workspace.workspace.RuleSets(ctx)
+	if err != nil {
+		return problemKey[[]resources.RuleSet]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+	}
+	byID := make(map[string]resources.RuleSet, len(items))
+	allIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		byID[item.ID] = item
+		allIDs = append(allIDs, item.ID)
+	}
+	var expectedCategory string
+	for i, id := range request.IDs {
+		item, ok := byID[id]
+		if !ok {
+			return problemKey[[]resources.RuleSet]("NOT_FOUND", "err.policy.notFound", nil)
+		}
+		cat := strings.TrimSpace(item.Category)
+		if i == 0 {
+			expectedCategory = cat
+		} else if cat != expectedCategory {
+			return problemKey[[]resources.RuleSet]("INVALID_INPUT", "err.policy.invalidInput", nil)
+		}
+	}
+	if err := s.workspace.workspace.ReorderDisplaySubset(ctx, "rule_set", allIDs, request.IDs); err != nil {
+		return problemKey[[]resources.RuleSet]("POLICY_SAVE_FAILED", "err.policy.saveFailed", nil)
+	}
+	updated, err := s.workspace.workspace.RuleSets(ctx)
+	if err != nil {
+		return problemKey[[]resources.RuleSet]("POLICY_READ_FAILED", "err.policy.readFailed", nil)
+	}
+	if updated == nil {
+		updated = []resources.RuleSet{}
+	}
+	return success(updated)
+}
+
 func (s *PolicyService) GetRuleSet(ctx context.Context, id string) Result[resources.RuleSet] {
 	if strings.TrimSpace(id) == "" {
 		return problemKey[resources.RuleSet]("INVALID_INPUT", "err.policy.invalidInput", nil)
@@ -539,6 +643,7 @@ func (s *PolicyService) CreateRuleSet(ctx context.Context, draft RuleSetDraft) R
 	set := draft.Definition
 	set.ID = uuid.NewString()
 	set.Name = strings.TrimSpace(set.Name)
+	set.Category = strings.TrimSpace(set.Category)
 	if result := resources.ValidateRuleSet(set); !result.OK() {
 		return validationProblem[resources.RuleSet](result)
 	}
@@ -574,6 +679,7 @@ func (s *PolicyService) UpdateRuleSet(ctx context.Context, draft RuleSetDraft) R
 	if set.BuiltinKey == "" {
 		set.BuiltinKey = prior.BuiltinKey
 	}
+	set.Category = prior.Category
 	if result := resources.ValidateRuleSet(set); !result.OK() {
 		return validationProblem[resources.RuleSet](result)
 	}
@@ -613,6 +719,45 @@ func (s *PolicyService) CopyRuleSet(ctx context.Context, request CopyPolicyReque
 	emitResourceDefinition("rule_set", saved.ID, saved.Revision)
 	s.workspace.recordActivityKey("info", "policy", "activity.policy.ruleSetCopiedTitle", "activity.policy.savedDetail", map[string]string{"name": saved.Name})
 	return success(saved)
+}
+
+// SetRuleSetCategory assigns a category to every listed rule set and returns
+// the number of sets that changed.
+func (s *PolicyService) SetRuleSetCategory(ctx context.Context, request RuleSetCategoryRequest) Result[int] {
+	category := strings.TrimSpace(request.Category)
+	if len(request.RuleSetIDs) == 0 || len(request.RuleSetIDs) > 10000 || len(category) > resources.MaxRuleSetCategoryBytes ||
+		(category != "" && strings.ContainsAny(category, "\r\n\x00")) {
+		return problemKey[int]("INVALID_INPUT", "err.policy.invalidInput", nil)
+	}
+	for _, id := range request.RuleSetIDs {
+		if !validUUID(id) {
+			return problemKey[int]("INVALID_INPUT", "err.policy.invalidInput", nil)
+		}
+	}
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	changed := 0
+	for _, id := range request.RuleSetIDs {
+		prior, problem := policyReads.check(s.workspace.workspace.RuleSetByID(ctx, id))
+		if problem != nil {
+			return Result[int]{Error: problem}
+		}
+		if prior.Category == category {
+			continue
+		}
+		next := prior
+		next.Category = category
+		if result := resources.ValidateRuleSet(next); !result.OK() {
+			return validationProblem[int](result)
+		}
+		saved, problem := policyWrites.check(s.workspace.workspace.SaveRuleSet(ctx, next, &prior))
+		if problem != nil {
+			return Result[int]{Error: problem}
+		}
+		emitResourceDefinition("rule_set", saved.ID, saved.Revision)
+		changed++
+	}
+	return success(changed)
 }
 
 func (s *PolicyService) GetRuleSetDeleteImpact(ctx context.Context, request PolicyDeleteImpactRequest) Result[RuleSetDeleteImpact] {
@@ -695,7 +840,7 @@ func (s *PolicyService) ListBuiltinPacks() Result[[]resources.RulePack] {
 
 func (s *PolicyService) PickImportPackFile() Result[PickedImportFile] {
 	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
-		AddFilter(locales.T("dialog.importPack", nil), "*.rlpack.json;*.json").PromptForSingleSelection()
+		AddFilter(locales.T("dialog.importPack", nil), "*.rlp;*.rlpack.json;*.json").PromptForSingleSelection()
 	if err != nil {
 		return problemKey[PickedImportFile]("FILE_DIALOG_FAILED", "err.packs.fileDialogFailed", nil)
 	}
@@ -752,17 +897,18 @@ func (s *PolicyService) ExportRulePack(ctx context.Context, request RulePackExpo
 	if application.Get() == nil {
 		return success(RulePackExport{JSON: string(data)})
 	}
-	name := strings.TrimSpace(packID) + ".rlpack.json"
+	name := strings.TrimSpace(packID) + resources.RulePackFileExtension
 	path, err := application.Get().Dialog.SaveFile().SetFilename(name).
-		AddFilter(locales.T("dialog.exportPack", nil), "*.rlpack.json").PromptForSingleSelection()
+		AddFilter(locales.T("dialog.exportPack", nil), "*.rlp").PromptForSingleSelection()
 	if err != nil {
 		return problemKey[RulePackExport]("FILE_DIALOG_FAILED", "err.packs.exportDialogFailed", nil)
 	}
 	if path == "" {
 		return success(RulePackExport{Cancelled: true})
 	}
-	if !strings.HasSuffix(strings.ToLower(path), ".json") {
-		path += ".rlpack.json"
+	lowerPath := strings.ToLower(path)
+	if !strings.HasSuffix(lowerPath, resources.RulePackFileExtension) && !strings.HasSuffix(lowerPath, ".json") {
+		path += resources.RulePackFileExtension
 	}
 	if err := platform.WriteFileRestricted(path, data); err != nil {
 		return problemKey[RulePackExport]("EXPORT_FAILED", "err.packs.exportWriteFailed", nil)
@@ -833,6 +979,7 @@ func (s *PolicyService) executePolicyDelete(ctx context.Context, kind string, re
 	}
 	expectedSeq := settings.Revision
 	var currentRev string
+	var ownerConfigID string
 	switch kind {
 	case "routing_policy":
 		item, problem := policyReads.check(s.workspace.workspace.RoutingPolicy(ctx, request.ID))
@@ -840,12 +987,14 @@ func (s *PolicyService) executePolicyDelete(ctx context.Context, kind string, re
 			return Result[string]{Error: problem}
 		}
 		currentRev = item.Revision
+		ownerConfigID = item.ConfigID
 	case "dns_policy":
 		item, problem := policyReads.check(s.workspace.workspace.DnsPolicy(ctx, request.ID))
 		if problem != nil {
 			return Result[string]{Error: problem}
 		}
 		currentRev = item.Revision
+		ownerConfigID = item.ConfigID
 	case "rule_set":
 		item, problem := policyReads.check(s.workspace.workspace.RuleSetByID(ctx, request.ID))
 		if problem != nil {
@@ -871,9 +1020,38 @@ func (s *PolicyService) executePolicyDelete(ctx context.Context, kind string, re
 	if err != nil {
 		return problemKey[string]("POLICY_DELETE_FAILED", "err.policy.deleteFailed", nil)
 	}
+	if ownerConfigID != "" {
+		if cfg, readErr := s.workspace.workspace.ConfigurationByID(ctx, ownerConfigID); readErr == nil {
+			updated := cfg
+			changed := false
+			if kind == "routing_policy" && updated.RoutingPolicyRef == request.ID {
+				updated.RoutingPolicyRef = ""
+				changed = true
+			} else if kind == "dns_policy" && updated.DnsPolicyRef == request.ID {
+				updated.DnsPolicyRef = ""
+				changed = true
+			}
+			if changed {
+				if savedCfg, saveErr := s.workspace.workspace.SaveConfiguration(ctx, updated, &cfg); saveErr == nil {
+					emitResourceDefinition("configuration", savedCfg.ID, savedCfg.Revision)
+				}
+			}
+		}
+	}
 	emitResourceDefinition(kind, request.ID, seq)
 	s.workspace.recordActivityKey("info", "policy", "activity.policy.deletedTitle", "activity.policy.deletedDetail", map[string]string{"kind": kind, "id": request.ID})
 	return success(seq)
+}
+
+func (s *PolicyService) expandConfigurationScope(ctx context.Context, cfg resources.Configuration) (resources.Scope, error) {
+	if cfg.Snapshot != nil {
+		return resources.ExpandScope(cfg.Snapshot.Catalog(), cfg), nil
+	}
+	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
+	if err != nil {
+		return resources.Scope{}, err
+	}
+	return resources.ExpandScope(catalog, cfg), nil
 }
 
 func (s *PolicyService) policyUseCase() *policies.Service {

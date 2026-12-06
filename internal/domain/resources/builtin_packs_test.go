@@ -15,7 +15,7 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 	for i, pack := range packs {
 		edition := editions[i]
 		t.Run(edition.id, func(t *testing.T) {
-			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 18 {
+			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 19 {
 				t.Fatalf("edition identity or set count: %s %d", pack.Pack.ID, len(pack.RuleSets))
 			}
 			if result := ValidateRulePack(pack); !result.OK() {

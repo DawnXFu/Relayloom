@@ -32,19 +32,11 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 			group.Selected = &ref
 		}
 	}
-	if len(c.CategoryBindings) > 0 {
-		next := make(map[string]Ref, len(c.CategoryBindings))
-		for categoryID, ref := range c.CategoryBindings {
-			next[categoryID] = replaceRef(ref)
-		}
-		c.CategoryBindings = next
+	if c.RoutingPolicyRef != "" {
+		c.RoutingPolicyRef = replace(c.RoutingPolicyRef)
 	}
-	if len(c.ResolverOutboundBindings) > 0 {
-		next := make(map[string]Ref, len(c.ResolverOutboundBindings))
-		for resolverID, ref := range c.ResolverOutboundBindings {
-			next[resolverID] = replaceRef(ref)
-		}
-		c.ResolverOutboundBindings = next
+	if c.DnsPolicyRef != "" {
+		c.DnsPolicyRef = replace(c.DnsPolicyRef)
 	}
 	for i := range c.Targets {
 		c.Targets[i].ID = replace(c.Targets[i].ID)

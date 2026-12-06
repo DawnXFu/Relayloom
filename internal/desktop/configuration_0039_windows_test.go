@@ -517,8 +517,8 @@ dns:
 			t.Fatalf("copy binding reused LocalID %q", b.LocalID)
 		}
 	}
-	if copied.RoutingPolicyRef != c1Latest.RoutingPolicyRef || copied.DnsPolicyRef != c1Latest.DnsPolicyRef {
-		t.Fatalf("copy did not share workspace policy refs")
+	if copied.RoutingPolicyRef == "" || copied.RoutingPolicyRef == c1Latest.RoutingPolicyRef || copied.DnsPolicyRef == "" || copied.DnsPolicyRef == c1Latest.DnsPolicyRef {
+		t.Fatalf("copy did not clone private policy refs: orig=(%q,%q) copy=(%q,%q)", c1Latest.RoutingPolicyRef, c1Latest.DnsPolicyRef, copied.RoutingPolicyRef, copied.DnsPolicyRef)
 	}
 	for _, e := range copied.Snapshot.Edges {
 		if origIDs[e.GroupID] || (e.Target.Kind != "builtin" && origIDs[e.Target.ID]) {
@@ -614,13 +614,12 @@ rules:
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	peerRP := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Peer Routing", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "peer-f", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "peer-f", Name: "Final", Final: true, Outbound: direct}},
 	}}))
 	cfg2 := *requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:             "Writable Peer",
 		Groups:           []resources.Group{{ID: "peer-g", Name: "PeerGroup", Mode: "select", Members: []resources.Ref{direct}}},
 		RoutingPolicyRef: peerRP.ID,
-		CategoryBindings: map[string]resources.Ref{"peer-f": direct},
 	}}))
 
 	// Create a backup before modifications so Phase C can restore while a refresh is in-flight.
@@ -672,10 +671,9 @@ rules:
 	assertUpdating("ApplyConfigurationChange(set-scope)", r2.Error, r2.OK)
 
 	r3 := configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, Kind: "set-category-bindings",
-		CategoryBindings: cfg1.CategoryBindings,
+		ConfigID: cfg1.ID, ExpectedRevision: cfg1.Revision, Kind: "clear-routing-policy",
 	})
-	assertUpdating("ApplyConfigurationChange(set-category-bindings)", r3.Error, r3.OK)
+	assertUpdating("ApplyConfigurationChange(clear-routing-policy)", r3.Error, r3.OK)
 
 	r4 := configs.Update(ctx, ConfigDraft{Definition: cfg1, ExpectedRevision: cfg1.Revision})
 	assertUpdating("Update", r4.Error, r4.OK)
@@ -710,8 +708,8 @@ rules:
 
 	// Unrelated second configuration remains writable.
 	cfg2 = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg2.ID, ExpectedRevision: cfg2.Revision, Kind: "set-category-bindings",
-		CategoryBindings: map[string]resources.Ref{"peer-f": direct},
+		ConfigID: cfg2.ID, ExpectedRevision: cfg2.Revision, Kind: "set-routing-policy",
+		RoutingPolicyRef: peerRP.ID,
 	}))
 	cfg2Draft := cfg2
 	cfg2Draft.Name = "Writable Peer Renamed"
@@ -1069,7 +1067,7 @@ proxy-groups:
 		t.Fatalf("explicit Reselect did not clear invalidation: %+v", edge)
 	}
 	_, compiledData, issues, err = configs.compileTarget(ctx, cfg, cfg.Targets[0], nil)
-	if err != nil || len(issues) != 0 || !strings.Contains(string(compiledData), "node-"+yamlAlpha.ID) {
+	if err != nil || len(issues) != 0 || !strings.Contains(string(compiledData), "YAMLAlpha") {
 		t.Fatalf("target compile after Reselect failed: issues=%+v err=%v", issues, err)
 	}
 
@@ -1219,15 +1217,10 @@ dns:
 	rp := requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
 	rp.Mode = resources.RoutingOverlay
 	rp.LocalRules = []resources.RoutingRule{
-		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}},
+		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
 	}
 	rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
 		Definition: *rp, ExpectedRevision: rp.Revision,
-	}))
-	cfg.CategoryBindings["manual-1"] = backupGroupRef
-	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
-		CategoryBindings: cfg.CategoryBindings,
 	}))
 	mu.Lock()
 	subRuleDomain = "sub-v2.example"
@@ -1242,9 +1235,9 @@ dns:
 	}
 	mDoc, sDoc := readArtifacts()
 	mRules := mDoc["rules"].([]any)
-	wantManual := "DOMAIN-SUFFIX,manual.example,group-" + backupGroup.ID
-	wantSub := "DOMAIN-SUFFIX,sub-v2.example,group-" + mainGroup.ID
-	wantMatch := "MATCH,group-" + mainGroup.ID
+	wantManual := "DOMAIN-SUFFIX,manual.example," + backupGroup.Name
+	wantSub := "DOMAIN-SUFFIX,sub-v2.example," + mainGroup.Name
+	wantMatch := "MATCH," + mainGroup.Name
 	if !reflect.DeepEqual(mRules, []any{wantManual, wantSub, wantMatch}) {
 		t.Fatalf("Mihomo overlay rules mismatch: got %v", mRules)
 	}
@@ -1262,24 +1255,18 @@ dns:
 			}
 		}
 	}
-	if manualIdx < 0 || subIdx <= manualIdx || sRoute["final"] != "group-"+mainGroup.ID {
+	if manualIdx < 0 || subIdx <= manualIdx || sRoute["final"] != mainGroup.Name {
 		t.Fatalf("sing-box overlay route mismatch: manualIdx=%d subIdx=%d route=%+v", manualIdx, subIdx, sRoute)
 	}
 
 	// 2. routing replace governs compiled output while SubscriptionRules continue updating.
 	rp.Mode = resources.RoutingReplace
 	rp.LocalRules = []resources.RoutingRule{
-		{ID: "replace-1", Name: "ReplaceCond", RuleSetIDs: []string{rsManual.ID}},
-		{ID: "replace-final", Name: "ReplaceFinal", Final: true},
+		{ID: "replace-1", Name: "ReplaceCond", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
+		{ID: "replace-final", Name: "ReplaceFinal", Final: true, Outbound: directRef},
 	}
 	rp = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
 		Definition: *rp, ExpectedRevision: rp.Revision,
-	}))
-	cfg.CategoryBindings["replace-1"] = backupGroupRef
-	cfg.CategoryBindings["replace-final"] = directRef
-	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
-		CategoryBindings: cfg.CategoryBindings,
 	}))
 	mu.Lock()
 	subRuleDomain = "sub-v3.example"
@@ -1303,11 +1290,11 @@ dns:
 		Definition: *rp, ExpectedRevision: rp.Revision,
 	}))
 	effFollow, err := rp.EffectiveRules()
-	if err != nil || len(effFollow) != 2 || cfg.CategoryBindings[effFollow[1].ID] != mainGroupRef {
+	if err != nil || len(effFollow) != 2 || effFollow[1].Outbound != mainGroupRef {
 		t.Fatalf("routing-follow did not expose updated SubscriptionRules: %+v (%v)", effFollow, err)
 	}
 	mDoc, _ = readArtifacts()
-	if !reflect.DeepEqual(mDoc["rules"].([]any), []any{"DOMAIN-SUFFIX,sub-v3.example,group-" + mainGroup.ID, wantMatch}) {
+	if !reflect.DeepEqual(mDoc["rules"].([]any), []any{"DOMAIN-SUFFIX,sub-v3.example," + mainGroup.Name, wantMatch}) {
 		t.Fatalf("routing-follow compiled unexpected rules: %v", mDoc["rules"])
 	}
 
@@ -1330,8 +1317,8 @@ dns:
 		Enabled:           true,
 		DefaultResolverID: "local-default",
 		Resolvers: []resources.DNSResolver{
-			{ID: "local-default", Name: "LocalDefault", Protocol: "udp", Address: "9.9.9.9"},
-			{ID: "local-policy", Name: "LocalPolicy", Protocol: "udp", Address: "9.9.9.11"},
+			{ID: "local-default", Name: "LocalDefault", Protocol: "udp", Address: "9.9.9.9", Outbound: &directRef},
+			{ID: "local-policy", Name: "LocalPolicy", Protocol: "udp", Address: "9.9.9.11", Outbound: &backupGroupRef},
 		},
 		Matches: []resources.DNSMatch{{RuleSetID: rsManual.ID, ResolverID: "local-policy"}},
 	}
@@ -1340,12 +1327,6 @@ dns:
 	dp.LocalDNS = manualDNS
 	dp = requireGenerationResult(t, policies.UpdateDnsPolicy(ctx, DnsPolicyDraft{
 		Definition: *dp, ExpectedRevision: dp.Revision,
-	}))
-	cfg.ResolverOutboundBindings["local-default"] = directRef
-	cfg.ResolverOutboundBindings["local-policy"] = backupGroupRef
-	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-resolver-bindings",
-		ResolverOutboundBindings: cfg.ResolverOutboundBindings,
 	}))
 	mu.Lock()
 	subDNSServer = "4.2.2.1"
@@ -1356,12 +1337,12 @@ dns:
 	mDoc, sDoc = readArtifacts()
 	mDNS := mDoc["dns"].(map[string]any)
 	if !reflect.DeepEqual(mDNS["nameserver"], []any{"udp://9.9.9.9#DIRECT"}) ||
-		mDNS["nameserver-policy"].(map[string]any)["+.manual.example"] != "udp://9.9.9.11#group-"+backupGroup.ID {
+		mDNS["nameserver-policy"].(map[string]any)["+.manual.example"] != "udp://9.9.9.11#"+backupGroup.Name {
 		t.Fatalf("dns-local did not retain manual Mihomo DNS across refresh: %+v", mDNS)
 	}
 	sDNS := sDoc["dns"].(map[string]any)
 	if sDNS["servers"].([]any)[0].(map[string]any)["server"] != "9.9.9.9" ||
-		sDNS["servers"].([]any)[1].(map[string]any)["detour"] != "group-"+backupGroup.ID {
+		sDNS["servers"].([]any)[1].(map[string]any)["detour"] != backupGroup.Name {
 		t.Fatalf("dns-local did not retain manual sing-box DNS across refresh: %+v", sDNS)
 	}
 	dpAfter := requireGenerationResult(t, policies.GetDnsPolicy(ctx, cfg.DnsPolicyRef))
@@ -1373,15 +1354,10 @@ dns:
 	rp = requireGenerationResult(t, policies.GetRoutingPolicy(ctx, cfg.RoutingPolicyRef))
 	rp.Mode = resources.RoutingOverlay
 	rp.LocalRules = []resources.RoutingRule{
-		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}},
+		{ID: "manual-1", Name: "ManualRule", RuleSetIDs: []string{rsManual.ID}, Outbound: backupGroupRef},
 	}
 	_ = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
 		Definition: *rp, ExpectedRevision: rp.Revision,
-	}))
-	cfg.CategoryBindings["manual-1"] = backupGroupRef
-	cfg = *requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Kind: "set-category-bindings",
-		CategoryBindings: cfg.CategoryBindings,
 	}))
 	readArtifacts()
 	prevMihomoStatus := requireGenerationResult(t, configs.GetArtifactStatus(ctx, GroupRequest{ID: mihomoTarget.ID}))

@@ -79,7 +79,9 @@ type RuleSet struct {
 	// BuiltinKey is the immutable catalog key of a builtin pack set. It keeps
 	// preset matching stable after a set is renamed or the workspace language
 	// changes. Empty for user-authored sets.
-	BuiltinKey       string          `json:"builtinKey,omitempty"`
+	BuiltinKey string `json:"builtinKey,omitempty"`
+	// Category is a user-visible grouping label. It never affects generation.
+	Category         string          `json:"category,omitempty"`
 	Revision         string          `json:"revision,omitempty"`
 	SourceKind       string          `json:"sourceKind"`
 	Atoms            []RuleAtom      `json:"atoms,omitempty"`
@@ -89,6 +91,9 @@ type RuleSet struct {
 	DownloadOutbound *Ref            `json:"downloadOutbound,omitempty"`
 	RefreshSeconds   *int            `json:"refreshSeconds,omitempty"`
 }
+
+// MaxRuleSetCategoryBytes bounds a rule set category label.
+const MaxRuleSetCategoryBytes = 80
 
 var mihomoRemoteFormats = map[string]bool{"mihomo_yaml": true, "mihomo_text": true, "mihomo_mrs": true}
 var singboxRemoteFormats = map[string]bool{"singbox_source": true, "singbox_binary": true}
@@ -185,6 +190,9 @@ func validateRuleSet(set RuleSet, prefix string) ValidationResult {
 	}
 	if !validRuleName(set.Name) {
 		return invalidIssue("INVALID_INPUT", path("name"))
+	}
+	if set.Category != "" && (!validRuleName(set.Category) || len(set.Category) > MaxRuleSetCategoryBytes) {
+		return invalidIssue("INVALID_INPUT", path("category"))
 	}
 	if len(set.Atoms) > 10000 {
 		return invalidIssue("INVALID_INPUT", path("atoms"))

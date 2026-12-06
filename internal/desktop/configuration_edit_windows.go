@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"maps"
 	"reflect"
 	"slices"
 
@@ -12,22 +11,23 @@ import (
 )
 
 type ConfigurationChange struct {
-	ConfigID                 string                   `json:"configId"`
-	ExpectedRevision         string                   `json:"expectedRevision"`
-	Kind                     string                   `json:"kind"`
-	Resource                 resources.Ref            `json:"resource"`
-	Members                  []resources.Ref          `json:"members,omitempty"`
-	Reselect                 []resources.Ref          `json:"reselect,omitempty"`
-	Fixed                    *resources.Ref           `json:"fixed,omitempty"`
-	GroupName                string                   `json:"groupName,omitempty"`
-	GroupMode                string                   `json:"groupMode,omitempty"`
-	RoutingPolicyRef         string                   `json:"routingPolicyRef,omitempty"`
-	CategoryBindings         map[string]resources.Ref `json:"categoryBindings,omitempty"`
-	DnsPolicyRef             string                   `json:"dnsPolicyRef,omitempty"`
-	ResolverOutboundBindings map[string]resources.Ref `json:"resolverOutboundBindings,omitempty"`
-	Targets                  []resources.Target       `json:"targets,omitempty"`
-	Scope                    []resources.Ref          `json:"scope,omitempty"`
-	Confirmed                bool                     `json:"confirmed,omitempty"`
+	ConfigID         string             `json:"configId"`
+	ExpectedRevision string             `json:"expectedRevision"`
+	Kind             string             `json:"kind"`
+	Resource         resources.Ref      `json:"resource"`
+	Members          []resources.Ref    `json:"members,omitempty"`
+	Reselect         []resources.Ref    `json:"reselect,omitempty"`
+	Fixed            *resources.Ref     `json:"fixed,omitempty"`
+	GroupName        string             `json:"groupName,omitempty"`
+	GroupMode        string             `json:"groupMode,omitempty"`
+	GroupIDs         []string           `json:"groupIds,omitempty"`
+	RoutingPolicyRef string             `json:"routingPolicyRef,omitempty"`
+	DnsPolicyRef     string             `json:"dnsPolicyRef,omitempty"`
+	Targets          []resources.Target `json:"targets,omitempty"`
+	Scope            []resources.Ref    `json:"scope,omitempty"`
+	Confirmed        bool               `json:"confirmed,omitempty"`
+	AfterDeleteMode  string             `json:"afterDeleteMode,omitempty"`
+	Replacement      *resources.Ref     `json:"replacement,omitempty"`
 }
 
 func (s *ConfigService) ApplyConfigurationChange(ctx context.Context, request ConfigurationChange) Result[resources.Configuration] {
@@ -39,7 +39,8 @@ func (s *ConfigService) ApplyConfigurationChange(ctx context.Context, request Co
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	requireSnapshot := request.Kind == "set-members" || request.Kind == "take-over" || request.Kind == "delete-resource"
+	requireSnapshot := request.Kind == "set-members" || request.Kind == "take-over" ||
+		request.Kind == "delete-resource" || request.Kind == "purge-suppressed"
 	current, issue := s.editableConfiguration(ctx, request.ConfigID, request.ExpectedRevision, requireSnapshot)
 	if issue != nil {
 		return Result[resources.Configuration]{Error: issue}
@@ -59,8 +60,6 @@ func (s *ConfigService) ApplyConfigurationChange(ctx context.Context, request Co
 // edits, sharing no maps with the cached view.
 func editableConfigurationCopy(current *resources.Configuration) (resources.Configuration, *resources.ConfigurationSnapshot) {
 	next := *current
-	next.CategoryBindings = maps.Clone(current.CategoryBindings)
-	next.ResolverOutboundBindings = maps.Clone(current.ResolverOutboundBindings)
 	var snapshot *resources.ConfigurationSnapshot
 	if current.Snapshot != nil {
 		snapCopy := *current.Snapshot
@@ -79,42 +78,45 @@ func (s *ConfigService) applyConfigurationKind(ctx context.Context, next *resour
 		if problem := applyMembers(next, snapshot, current, request); problem != nil {
 			return nil, problem
 		}
+	case "reorder-groups":
+		if problem := applyGroupOrder(next, current, request.GroupIDs); problem != nil {
+			return nil, problem
+		}
 	case "set-routing-policy":
 		if request.RoutingPolicyRef == "" {
 			return nil, invalidConfigurationChange("INVALID_INPUT").Error
 		}
-		if problem := s.routingPolicyExists(ctx, request.RoutingPolicyRef); problem != nil {
+		if problem := s.routingPolicyExists(ctx, request.RoutingPolicyRef, current.ID); problem != nil {
 			return nil, problem
 		}
 		next.RoutingPolicyRef = request.RoutingPolicyRef
-		if request.CategoryBindings != nil {
-			next.CategoryBindings = maps.Clone(request.CategoryBindings)
-		}
 	case "clear-routing-policy":
 		next.RoutingPolicyRef = ""
-	case "set-category-bindings":
-		next.CategoryBindings = bindingMap(request.CategoryBindings)
 	case "set-dns-policy":
 		if request.DnsPolicyRef == "" {
 			return nil, invalidConfigurationChange("INVALID_INPUT").Error
 		}
-		if problem := s.dnsPolicyExists(ctx, request.DnsPolicyRef); problem != nil {
+		if problem := s.dnsPolicyExists(ctx, request.DnsPolicyRef, current.ID); problem != nil {
 			return nil, problem
 		}
 		next.DnsPolicyRef = request.DnsPolicyRef
-		if request.ResolverOutboundBindings != nil {
-			next.ResolverOutboundBindings = maps.Clone(request.ResolverOutboundBindings)
-		}
 	case "clear-dns-policy":
 		next.DnsPolicyRef = ""
-	case "set-resolver-bindings":
-		next.ResolverOutboundBindings = bindingMap(request.ResolverOutboundBindings)
 	case "set-scope":
 		next.Scope = request.Scope
 	case "set-targets":
 		if problem := applyTargets(next, current, request); problem != nil {
 			return nil, problem
 		}
+	case "purge-suppressed":
+		if !request.Confirmed {
+			return nil, invalidConfigurationChange("CONFIRMATION_REQUIRED").Error
+		}
+		if !purgeSuppressedResource(snapshot, request.Resource) {
+			return nil, invalidConfigurationChange("OBJECT_OUT_OF_SCOPE").Error
+		}
+		persisted := s.persist(ctx, *next, current)
+		return &persisted, nil
 	case "take-over", "delete-resource":
 		if !request.Confirmed {
 			return nil, invalidConfigurationChange("CONFIRMATION_REQUIRED").Error
@@ -126,6 +128,26 @@ func (s *ConfigService) applyConfigurationKind(ctx context.Context, next *resour
 		// Deletion leaves dependent user definitions in place. Generation
 		// diagnoses missing bindings and retains the last good artifact.
 		if request.Kind == "delete-resource" {
+			switch request.AfterDeleteMode {
+			case "", "mark-invalid":
+				if request.Replacement != nil {
+					return nil, invalidConfigurationChange("INVALID_INPUT").Error
+				}
+			case "replace", "remove-safe":
+				if (request.AfterDeleteMode == "replace") != (request.Replacement != nil) {
+					return nil, invalidConfigurationChange("INVALID_INPUT").Error
+				}
+				saved, _, issue := s.repairConfigurationReferences(ctx, current, *next, RepairReferencesRequest{
+					Target: request.Resource, Replacement: request.Replacement,
+				}, true)
+				if issue != nil {
+					return nil, issue
+				}
+				result := success(saved)
+				return &result, nil
+			default:
+				return nil, invalidConfigurationChange("INVALID_INPUT").Error
+			}
 			persisted := s.persist(ctx, *next, current)
 			return &persisted, nil
 		}
@@ -135,33 +157,54 @@ func (s *ConfigService) applyConfigurationKind(ctx context.Context, next *resour
 	return nil, nil
 }
 
-// bindingMap normalizes a binding table: an absent table still clears the
-// stored bindings, so an explicit empty map is what callers get.
-func bindingMap(bindings map[string]resources.Ref) map[string]resources.Ref {
-	if bindings == nil {
-		return map[string]resources.Ref{}
+func applyGroupOrder(next, current *resources.Configuration, orderedIDs []string) *Problem {
+	if len(orderedIDs) != len(current.Groups) {
+		return invalidConfigurationChange("INVALID_INPUT").Error
 	}
-	return maps.Clone(bindings)
+	byID := make(map[string]resources.Group, len(current.Groups))
+	for _, g := range current.Groups {
+		byID[g.ID] = g
+	}
+	reordered := make([]resources.Group, 0, len(orderedIDs))
+	seen := make(map[string]bool, len(orderedIDs))
+	for _, id := range orderedIDs {
+		g, ok := byID[id]
+		if !ok || seen[id] {
+			return invalidConfigurationChange("INVALID_INPUT").Error
+		}
+		seen[id] = true
+		reordered = append(reordered, g)
+	}
+	next.Groups = reordered
+	return nil
 }
 
 // routingPolicyExists reports whether the routing policy a change points at is
-// still stored.
-func (s *ConfigService) routingPolicyExists(ctx context.Context, ref string) *Problem {
-	if _, err := s.workspace.workspace.RoutingPolicy(ctx, ref); notFoundError(err) {
+// still stored and owned by the target configuration.
+func (s *ConfigService) routingPolicyExists(ctx context.Context, ref, configID string) *Problem {
+	policy, err := s.workspace.workspace.RoutingPolicy(ctx, ref)
+	if notFoundError(err) {
 		return invalidConfigurationChange("INVALID_REFERENCE").Error
 	} else if err != nil {
 		return problemKey[resources.Configuration]("CONFIG_READ_FAILED", "err.configurations.configReadFailed", nil).Error
+	}
+	if policy.ConfigID != "" && policy.ConfigID != configID {
+		return invalidConfigurationChange("INVALID_REFERENCE").Error
 	}
 	return nil
 }
 
 // dnsPolicyExists reports whether the DNS policy a change points at is still
-// stored.
-func (s *ConfigService) dnsPolicyExists(ctx context.Context, ref string) *Problem {
-	if _, err := s.workspace.workspace.DnsPolicy(ctx, ref); notFoundError(err) {
+// stored and owned by the target configuration.
+func (s *ConfigService) dnsPolicyExists(ctx context.Context, ref, configID string) *Problem {
+	policy, err := s.workspace.workspace.DnsPolicy(ctx, ref)
+	if notFoundError(err) {
 		return invalidConfigurationChange("INVALID_REFERENCE").Error
 	} else if err != nil {
 		return problemKey[resources.Configuration]("CONFIG_READ_FAILED", "err.configurations.configReadFailed", nil).Error
+	}
+	if policy.ConfigID != "" && policy.ConfigID != configID {
+		return invalidConfigurationChange("INVALID_REFERENCE").Error
 	}
 	return nil
 }
@@ -262,8 +305,19 @@ func managedResource(s *resources.ConfigurationSnapshot, ref resources.Ref) bool
 
 func modifyConfigurationResource(next *resources.Configuration, ref resources.Ref, remove bool) string {
 	snapshot := next.Snapshot
+	missing := map[resources.Ref]bool{ref: true}
 	switch ref.Kind {
 	case "source", "node":
+		if remove && ref.Kind == "source" {
+			for _, source := range snapshot.Sources {
+				if string(source.ID) == ref.ID {
+					for _, node := range source.Nodes {
+						missing[resources.Ref{Kind: "node", ID: string(node.ID)}] = true
+					}
+					break
+				}
+			}
+		}
 		snapshot.Sources = slices.Clone(snapshot.Sources)
 		if !modifyOwnedSource(snapshot, ref, remove) {
 			return "OBJECT_OUT_OF_SCOPE"
@@ -275,9 +329,7 @@ func modifyConfigurationResource(next *resources.Configuration, ref resources.Re
 			return "OBJECT_OUT_OF_SCOPE"
 		}
 		if binding >= 0 {
-			snapshot.Bindings = slices.Clone(snapshot.Bindings)
-			snapshot.Bindings[binding].Managed = false
-			snapshot.Bindings[binding].Suppressed = remove
+			modifyOwnedBinding(snapshot, binding, remove)
 		}
 		if remove {
 			next.Groups = slices.DeleteFunc(slices.Clone(next.Groups), func(item resources.Group) bool { return item.ID == ref.ID })
@@ -287,26 +339,48 @@ func modifyConfigurationResource(next *resources.Configuration, ref resources.Re
 		if binding < 0 {
 			return "OBJECT_OUT_OF_SCOPE"
 		}
-		snapshot.Bindings = slices.Clone(snapshot.Bindings)
-		snapshot.Bindings[binding].Managed = false
-		snapshot.Bindings[binding].Suppressed = remove
+		modifyOwnedBinding(snapshot, binding, remove)
 	default:
 		return "OBJECT_OUT_OF_SCOPE"
 	}
 	if remove && ref.Kind != "rule_set" {
 		next.Scope = slices.DeleteFunc(slices.Clone(next.Scope), func(item resources.Ref) bool { return item == ref })
-		missing := missingOwnedRefs(snapshot.Catalog())
-		missing[ref] = true
+		for ref := range missingOwnedRefs(snapshot.Catalog()) {
+			missing[ref] = true
+		}
 		snapshot.Edges = resources.InvalidateMemberEdges(snapshot.Edges, missing, timestamp())
 		snapshot.SyncMemberEdges(next.Groups, "", uuid.NewString)
 	}
 	return ""
 }
 
+func remoteConfiguration(snapshot *resources.ConfigurationSnapshot) bool {
+	return snapshot.Origin != nil && snapshot.Origin.URL != ""
+}
+
+func nodeCanRestore(source resources.OwnedSource, remote bool) bool {
+	return source.URL != "" || (remote && source.UpstreamKey != "")
+}
+
+func modifyOwnedBinding(snapshot *resources.ConfigurationSnapshot, index int, remove bool) {
+	snapshot.Bindings = slices.Clone(snapshot.Bindings)
+	if remove && !remoteConfiguration(snapshot) {
+		snapshot.Bindings = slices.Delete(snapshot.Bindings, index, index+1)
+		return
+	}
+	snapshot.Bindings[index].Managed = false
+	snapshot.Bindings[index].Suppressed = remove
+}
+
 func modifyOwnedSource(snapshot *resources.ConfigurationSnapshot, ref resources.Ref, remove bool) bool {
+	remote := remoteConfiguration(snapshot)
 	for i := range snapshot.Sources {
 		item := &snapshot.Sources[i]
 		if ref.Kind == "source" && string(item.ID) == ref.ID && !item.Suppressed {
+			if remove && !(remote && item.UpstreamKey != "") {
+				snapshot.Sources = slices.Delete(snapshot.Sources, i, i+1)
+				return true
+			}
 			item.Managed, item.Suppressed = false, remove
 			return true
 		}
@@ -316,8 +390,44 @@ func modifyOwnedSource(snapshot *resources.ConfigurationSnapshot, ref resources.
 		index := slices.IndexFunc(item.Nodes, func(node resources.OwnedNode) bool { return string(node.ID) == ref.ID && !node.Suppressed })
 		if index >= 0 {
 			item.Nodes = slices.Clone(item.Nodes)
+			if remove && !nodeCanRestore(*item, remote) {
+				item.Nodes = slices.Delete(item.Nodes, index, index+1)
+				return true
+			}
 			item.Nodes[index].Managed, item.Nodes[index].Suppressed = false, remove
 			return true
+		}
+	}
+	return false
+}
+
+func purgeSuppressedResource(snapshot *resources.ConfigurationSnapshot, ref resources.Ref) bool {
+	remote := remoteConfiguration(snapshot)
+	switch ref.Kind {
+	case "group", "rule_set":
+		i := snapshot.BindingIndex(ref.Kind, ref.ID)
+		if i < 0 || remote || !snapshot.Bindings[i].Suppressed {
+			return false
+		}
+		snapshot.Bindings = slices.Delete(slices.Clone(snapshot.Bindings), i, i+1)
+		return true
+	case "source", "node":
+		for i, source := range snapshot.Sources {
+			if ref.Kind == "source" && string(source.ID) == ref.ID && source.Suppressed &&
+				!(source.UpstreamKey != "" && (source.URL != "" || remote)) {
+				snapshot.Sources = slices.Delete(slices.Clone(snapshot.Sources), i, i+1)
+				return true
+			}
+			if ref.Kind == "node" && !source.Suppressed && !nodeCanRestore(source, remote) {
+				index := slices.IndexFunc(source.Nodes, func(node resources.OwnedNode) bool {
+					return string(node.ID) == ref.ID && node.Suppressed
+				})
+				if index >= 0 {
+					snapshot.Sources = slices.Clone(snapshot.Sources)
+					snapshot.Sources[i].Nodes = slices.Delete(slices.Clone(source.Nodes), index, index+1)
+					return true
+				}
+			}
 		}
 	}
 	return false

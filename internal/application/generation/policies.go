@@ -180,10 +180,10 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 			} else {
 				for _, row := range rules {
 					var resolvedOutbound resources.Ref
-					if ref, bound := config.CategoryBindings[row.ID]; !bound || ref.Kind == "" || ref.ID == "" {
-						report("MISSING_CATEGORY_BINDING", row.ID, "categoryBindings")
+					if row.Outbound.Kind == "" || row.Outbound.ID == "" {
+						report("MISSING_CATEGORY_BINDING", row.ID, "routingPolicyRef")
 					} else {
-						resolvedOutbound = outbound(ref, row.ID, "categoryBindings")
+						resolvedOutbound = outbound(row.Outbound, row.ID, "routingPolicyRef")
 					}
 					route := Route{ID: row.ID, Final: row.Final, Outbound: resolvedOutbound}
 					if !row.Final {
@@ -221,10 +221,12 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 	out.DefaultResolverID = dnsDef.DefaultResolverID
 	for _, item := range dnsDef.Resolvers {
 		var resolvedOutbound resources.Ref
-		if ref, bound := config.ResolverOutboundBindings[item.ID]; !bound || ref.Kind == "" || ref.ID == "" {
-			report("MISSING_RESOLVER_BINDING", item.ID, "resolverOutboundBindings")
+		if item.Outbound == nil || item.Outbound.Kind == "" || item.Outbound.ID == "" {
+			report("MISSING_RESOLVER_BINDING", item.ID, "dnsPolicyRef")
+		} else if item.Outbound.Kind == "builtin" && item.Outbound.ID == "REJECT" {
+			report("BINDING_MISSING", item.ID, "dnsPolicyRef")
 		} else {
-			resolvedOutbound = outbound(ref, item.ID, "resolverOutboundBindings")
+			resolvedOutbound = outbound(*item.Outbound, item.ID, "dnsPolicyRef")
 		}
 		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: resolvedOutbound})
 	}

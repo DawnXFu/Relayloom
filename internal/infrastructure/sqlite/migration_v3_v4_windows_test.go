@@ -57,8 +57,8 @@ func TestV3ToV4MigrationEmptyWorkspaceAndBackup(t *testing.T) {
 	defer reopened.Close()
 
 	var version int
-	if err := reopened.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 4 {
-		t.Fatalf("expected user_version=4, got %d (err=%v)", version, err)
+	if err := reopened.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 5 {
+		t.Fatalf("expected user_version=5, got %d (err=%v)", version, err)
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -82,7 +82,7 @@ func TestV3ToV4MigrationEmptyWorkspaceAndBackup(t *testing.T) {
 
 func TestV3ToV4MigrationRejectsUnsupportedVersions(t *testing.T) {
 	ctx := t.Context()
-	for _, badVer := range []int{2, 5, 99} {
+	for _, badVer := range []int{2, 6, 99} {
 		dir := filepath.Join(t.TempDir(), "bad-ver")
 		_, dbPath := createEmptyV3Database(t, dir)
 		db, err := sql.Open("sqlite", databaseURL(dbPath, "rw"))
@@ -219,8 +219,8 @@ func TestV3ToV4MigrationManualImportedDualLayerAndRuleSetCollision(t *testing.T)
 	defer migrated.Close()
 
 	var version int
-	if err := migrated.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 4 {
-		t.Fatalf("expected user_version=4, got %d (err=%v)", version, err)
+	if err := migrated.db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != 5 {
+		t.Fatalf("expected user_version=5, got %d (err=%v)", version, err)
 	}
 
 	ruleSets, err := migrated.RuleSets(ctx)
@@ -254,15 +254,12 @@ func TestV3ToV4MigrationManualImportedDualLayerAndRuleSetCollision(t *testing.T)
 	}
 	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	nodeRef := resources.Ref{Kind: "node", ID: nodeID}
-	if gotManual.CategoryBindings["r-man-1"] != nodeRef || gotManual.ResolverOutboundBindings["dns-man-1"] != direct {
-		t.Fatalf("manual config bindings lost: cat=%+v dns=%+v", gotManual.CategoryBindings, gotManual.ResolverOutboundBindings)
-	}
 	rpMan, err := migrated.RoutingPolicy(ctx, gotManual.RoutingPolicyRef)
-	if err != nil || rpMan.Mode != resources.RoutingReplace || rpMan.Origin != nil {
+	if err != nil || rpMan.Mode != resources.RoutingReplace || rpMan.Origin != nil || rpMan.ConfigID != "cfg-1-manual" {
 		t.Fatalf("manual RoutingPolicy invalid: %+v (err=%v)", rpMan, err)
 	}
-	if len(rpMan.LocalRules) != 2 || !rpMan.LocalRules[1].Final || rpMan.LocalRules[1].ID != "r-man-final" {
-		t.Fatalf("manual RoutingPolicy lost rules/final: %+v", rpMan.LocalRules)
+	if len(rpMan.LocalRules) != 2 || rpMan.LocalRules[0].Outbound != nodeRef || !rpMan.LocalRules[1].Final || rpMan.LocalRules[1].ID != "r-man-final" {
+		t.Fatalf("manual RoutingPolicy lost rules/outbound/final: %+v", rpMan.LocalRules)
 	}
 	if result := resources.ValidateRoutingPolicy(rpMan, ruleSetsMap, resources.RoutingPolicyOptions{}); !result.OK() {
 		t.Fatalf("manual RoutingPolicy failed validation: %+v", result)
@@ -277,7 +274,7 @@ func TestV3ToV4MigrationManualImportedDualLayerAndRuleSetCollision(t *testing.T)
 	if result := resources.ValidateDnsPolicy(dpMan, ruleSetsMap, resources.DnsPolicyOptions{}); !result.OK() {
 		t.Fatalf("manual DnsPolicy failed validation: %+v", result)
 	}
-	if def, err := dpMan.EffectiveDNS(); err != nil || def.DefaultResolverID != "dns-man-1" {
+	if def, err := dpMan.EffectiveDNS(); err != nil || def.DefaultResolverID != "dns-man-1" || def.Resolvers[0].Outbound == nil || *def.Resolvers[0].Outbound != direct {
 		t.Fatalf("manual DnsPolicy effective DNS invalid: %+v (err=%v)", def, err)
 	}
 
@@ -334,8 +331,9 @@ func TestV3ToV4MigrationManualImportedDualLayerAndRuleSetCollision(t *testing.T)
 	if def, err := dpImp.EffectiveDNS(); err != nil || def.DefaultResolverID != "dns-custom-1" {
 		t.Fatalf("imported DnsPolicy effective DNS invalid: %+v (err=%v)", def, err)
 	}
-	if gotImported.ResolverOutboundBindings["dns-custom-1"] != direct || gotImported.ResolverOutboundBindings["dns-sub-1"] != direct {
-		t.Fatalf("imported config missing dual-layer resolver bindings: %+v", gotImported.ResolverOutboundBindings)
+	if dpImp.LocalDNS.Resolvers[0].Outbound == nil || *dpImp.LocalDNS.Resolvers[0].Outbound != direct ||
+		dpImp.SubscriptionDNS.Resolvers[0].Outbound == nil || *dpImp.SubscriptionDNS.Resolvers[0].Outbound != direct {
+		t.Fatalf("imported config missing dual-layer resolver outbounds: local=%+v sub=%+v", dpImp.LocalDNS.Resolvers, dpImp.SubscriptionDNS.Resolvers)
 	}
 
 	// Migration-generated policy names are neutral (configuration-derived).
@@ -705,15 +703,12 @@ func TestPolicyCRUDTombstoneAndForeignKeyRetention(t *testing.T) {
 		t.Fatalf("expected ErrRevisionConflict, got %v", err)
 	}
 
-	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 	cfg, err := w.SaveConfiguration(ctx, resources.Configuration{
-		ID:                       uuid.NewString(),
-		Name:                     "Cfg",
-		RoutingPolicyRef:         rp.ID,
-		CategoryBindings:         map[string]resources.Ref{"r1": direct, "final": direct},
-		DnsPolicyRef:             dp.ID,
-		ResolverOutboundBindings: map[string]resources.Ref{"d1": direct},
-		Targets:                  []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
+		ID:               uuid.NewString(),
+		Name:             "Cfg",
+		RoutingPolicyRef: rp.ID,
+		DnsPolicyRef:     dp.ID,
+		Targets:          []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -913,7 +908,7 @@ func TestV3ToV4MigrationRollsBackAfterPartialWrites(t *testing.T) {
 	// then fails while writing cfg-2's configuration_reference rows.
 	insertV3("cfg-2-partial-bad", `{
 		"id":"cfg-2-partial-bad","name":"Partial Bad","revision":"1",
-		"scope":[],"groups":[],"ruleSets":[],
+		"scope":[{"kind":"node","id":"missing-node"}],"groups":[],"ruleSets":[],
 		"routing":{"rules":[
 			{"id":"r-bad","name":"Bad","outbound":{"kind":"node","id":"missing-node"}},
 			{"id":"r-final-bad","name":"Final","isFinal":true,"outbound":{"kind":"builtin","id":"DIRECT"}}

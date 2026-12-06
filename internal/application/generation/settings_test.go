@@ -36,7 +36,7 @@ func TestGeoSettingsNormalizeValidateAndExpandTemplates(t *testing.T) {
 		t.Fatalf("cleared template produced %q", url)
 	}
 	urls := defaults.MihomoGeoURLs()
-	if len(urls) != 3 || urls["asn"] != "" {
+	if len(urls) != 4 || urls["asn"] == "" {
 		t.Fatalf("mihomo urls: %+v", urls)
 	}
 }

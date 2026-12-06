@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -61,13 +60,11 @@ func newMihomoAssembly(draft sourceinput.MihomoDraft, name string, origin *resou
 		configID = previous.ID
 	}
 	next := resources.Configuration{
-		ID:                       configID,
-		Name:                     name,
-		Snapshot:                 snapshot,
-		Groups:                   draft.Groups,
-		CategoryBindings:         make(map[string]resources.Ref),
-		ResolverOutboundBindings: make(map[string]resources.Ref),
-		Targets:                  []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
+		ID:       configID,
+		Name:     name,
+		Snapshot: snapshot,
+		Groups:   draft.Groups,
+		Targets:  []resources.Target{{ID: uuid.NewString(), Format: "mihomo"}},
 	}
 	if previous != nil {
 		snapshot.Bindings = slices.Clone(previous.Snapshot.Bindings)
@@ -263,9 +260,6 @@ func (a *mihomoAssembly) reconnectPayload(draft sourceinput.MihomoDraft) ([]reso
 	mapper := draftRefMapper{ids: a.ids}
 	saveSets := a.reconnectRuleSets(draft, mapper)
 	subRules := a.reconnectRoutingRules(draft, mapper)
-	for oldRuleID, ref := range draft.CategoryBindings {
-		a.next.CategoryBindings[mapper.mapID(oldRuleID)] = mapper.mapRef(ref)
-	}
 	subDNS := a.reconnectDNS(draft, mapper)
 	a.next.Reconnect(a.ids)
 	return saveSets, subRules, subDNS
@@ -292,7 +286,13 @@ func (a *mihomoAssembly) reconnectRuleSets(draft sourceinput.MihomoDraft, mapper
 func (a *mihomoAssembly) reconnectRoutingRules(draft sourceinput.MihomoDraft, mapper draftRefMapper) []resources.RoutingRule {
 	subRules := make([]resources.RoutingRule, 0, len(draft.Routing))
 	for _, r := range draft.Routing {
+		origID := r.ID
 		r.ID = mapper.mapID(r.ID)
+		if r.Outbound.Kind != "" {
+			r.Outbound = mapper.mapRef(r.Outbound)
+		} else if ref, ok := draft.CategoryBindings[origID]; ok {
+			r.Outbound = mapper.mapRef(ref)
+		}
 		if len(r.RuleSetIDs) > 0 {
 			mappedSetIDs := make([]string, len(r.RuleSetIDs))
 			for i, sid := range r.RuleSetIDs {
@@ -314,8 +314,16 @@ func (a *mihomoAssembly) reconnectDNS(draft sourceinput.MihomoDraft, mapper draf
 	subDNS.DefaultResolverID = mapper.mapID(subDNS.DefaultResolverID)
 	subDNS.Resolvers = make([]resources.DNSResolver, len(draft.DNS.Resolvers))
 	for i, res := range draft.DNS.Resolvers {
+		origID := res.ID
 		res.ID = mapper.mapID(res.ID)
 		res.BootstrapID = mapper.mapID(res.BootstrapID)
+		if res.Outbound != nil {
+			mapped := mapper.mapRef(*res.Outbound)
+			res.Outbound = &mapped
+		} else if ref, ok := draft.ResolverOutboundBindings[origID]; ok {
+			mapped := mapper.mapRef(ref)
+			res.Outbound = &mapped
+		}
 		subDNS.Resolvers[i] = res
 	}
 	subDNS.Matches = make([]resources.DNSMatch, len(draft.DNS.Matches))
@@ -323,9 +331,6 @@ func (a *mihomoAssembly) reconnectDNS(draft sourceinput.MihomoDraft, mapper draf
 		m.RuleSetID = mapper.mapID(m.RuleSetID)
 		m.ResolverID = mapper.mapID(m.ResolverID)
 		subDNS.Matches[i] = m
-	}
-	for oldResID, ref := range draft.ResolverOutboundBindings {
-		a.next.ResolverOutboundBindings[mapper.mapID(oldResID)] = mapper.mapRef(ref)
 	}
 	return subDNS
 }
@@ -363,8 +368,6 @@ func (a *mihomoAssembly) mergePreviousScope() []string {
 			}
 		}
 	}
-	a.next.CategoryBindings = mergeBindings(previous.CategoryBindings, a.next.CategoryBindings)
-	a.next.ResolverOutboundBindings = mergeBindings(previous.ResolverOutboundBindings, a.next.ResolverOutboundBindings)
 	var keptBindings []resources.UpstreamBinding
 	for _, b := range a.snapshot.Bindings {
 		if b.Kind == "rule_set" && !a.seenRuleSets[b.LocalID] && b.Managed && !b.Suppressed {
@@ -375,21 +378,6 @@ func (a *mihomoAssembly) mergePreviousScope() []string {
 	}
 	a.snapshot.Bindings = keptBindings
 	return deleteRuleSetIDs
-}
-
-// mergeBindings preserves existing user bindings and prefills any newly added
-// upstream identities.
-func mergeBindings(previous, incoming map[string]resources.Ref) map[string]resources.Ref {
-	merged := maps.Clone(previous)
-	if merged == nil {
-		merged = make(map[string]resources.Ref)
-	}
-	for id, ref := range incoming {
-		if _, exists := merged[id]; !exists {
-			merged[id] = ref
-		}
-	}
-	return merged
 }
 
 // finish assembles the import result and, for a fresh import, creates the
@@ -425,6 +413,7 @@ func (a *mihomoAssembly) finish(draft sourceinput.MihomoDraft, subRules []resour
 	}
 	rp := resources.RoutingPolicy{
 		ID:                uuid.NewString(),
+		ConfigID:          a.next.ID,
 		Name:              resources.PolicyName(a.next.Name, " Routing"),
 		Mode:              resources.PolicyFollow,
 		SubscriptionRules: subRules,
@@ -438,6 +427,7 @@ func (a *mihomoAssembly) finish(draft sourceinput.MihomoDraft, subRules []resour
 	}
 	dp := resources.DnsPolicy{
 		ID:              uuid.NewString(),
+		ConfigID:        a.next.ID,
 		Name:            resources.PolicyName(a.next.Name, " DNS"),
 		Mode:            resources.PolicyFollow,
 		SubscriptionDNS: subDNS,

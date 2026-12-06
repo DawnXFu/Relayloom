@@ -222,15 +222,32 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 			add(geo, ref, true)
 		}
 	}
+	fallbackOutbound := func() (resources.Ref, bool) {
+		for i := len(s.Routes) - 1; i >= 0; i-- {
+			if s.Routes[i].Final && out.CanDial(s.Routes[i].Outbound, false, nil) {
+				return s.Routes[i].Outbound, true
+			}
+		}
+		for _, route := range s.Routes {
+			if out.CanDial(route.Outbound, false, nil) {
+				return route.Outbound, true
+			}
+		}
+		return resources.Ref{}, false
+	}
 	for _, route := range s.Routes {
 		if out.CanDial(route.Outbound, false, nil) {
 			continue
 		}
+		ref := route.Outbound
+		if fb, ok := fallbackOutbound(); ok {
+			ref = fb
+		}
 		for _, remote := range route.Remote {
-			add(remote, route.Outbound, false)
+			add(remote, ref, false)
 		}
 		for _, geo := range route.Geo {
-			add(geo, route.Outbound, false)
+			add(geo, ref, false)
 		}
 	}
 	return ordered

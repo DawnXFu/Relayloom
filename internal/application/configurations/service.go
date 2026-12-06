@@ -49,7 +49,7 @@ type Impact struct {
 
 // ComputeImpact compares the previous and next configuration within one scope
 // catalog and lists removed targets plus bindings that lose their outbound.
-func ComputeImpact(catalog resources.WorkspaceCatalog, old, next resources.Configuration) Impact {
+func ComputeImpact(catalog resources.WorkspaceCatalog, old, next resources.Configuration, rp *resources.RoutingPolicy, dp *resources.DnsPolicy) Impact {
 	result := Impact{RemovedTargets: []string{}, MissingBindings: []string{}}
 	for _, target := range old.Targets {
 		if !slices.Contains(next.Targets, target) {
@@ -57,17 +57,28 @@ func ComputeImpact(catalog resources.WorkspaceCatalog, old, next resources.Confi
 		}
 	}
 	before, after := resources.ExpandScope(catalog, old), resources.ExpandScope(catalog, next)
+	seen := make(map[string]bool)
 	checkRef := func(id string, ref resources.Ref) {
+		if seen[id] {
+			return
+		}
 		if ref.Kind == "node" && slices.Contains(before.Nodes, ref.ID) && !slices.Contains(after.Nodes, ref.ID) ||
 			ref.Kind == "group" && slices.Contains(before.Groups, ref.ID) && !slices.Contains(after.Groups, ref.ID) {
+			seen[id] = true
 			result.MissingBindings = append(result.MissingBindings, id)
 		}
 	}
-	for categoryID, ref := range old.CategoryBindings {
-		checkRef(categoryID, ref)
+	if rp != nil {
+		for _, rule := range append(slices.Clone(rp.LocalRules), rp.SubscriptionRules...) {
+			checkRef(rule.ID, rule.Outbound)
+		}
 	}
-	for resolverID, ref := range old.ResolverOutboundBindings {
-		checkRef(resolverID, ref)
+	if dp != nil {
+		for _, resolver := range append(slices.Clone(dp.LocalDNS.Resolvers), dp.SubscriptionDNS.Resolvers...) {
+			if resolver.Outbound != nil {
+				checkRef(resolver.ID, *resolver.Outbound)
+			}
+		}
 	}
 	return result
 }
@@ -116,14 +127,18 @@ func WalkDeleteGraph(ctx context.Context, ports Ports, config resources.Configur
 			}
 		}
 	}
-	for categoryID, ref := range config.CategoryBindings {
-		if lost[ref] {
-			report(resources.Ref{Kind: "routing_rule", ID: categoryID})
+	if rp != nil {
+		for _, rule := range append(slices.Clone(rp.LocalRules), rp.SubscriptionRules...) {
+			if lost[rule.Outbound] {
+				report(resources.Ref{Kind: "routing_rule", ID: rule.ID})
+			}
 		}
 	}
-	for resolverID, ref := range config.ResolverOutboundBindings {
-		if lost[ref] {
-			report(resources.Ref{Kind: "dns_resolver", ID: resolverID})
+	if dp != nil {
+		for _, resolver := range append(slices.Clone(dp.LocalDNS.Resolvers), dp.SubscriptionDNS.Resolvers...) {
+			if resolver.Outbound != nil && lost[*resolver.Outbound] {
+				report(resources.Ref{Kind: "dns_resolver", ID: resolver.ID})
+			}
 		}
 	}
 	if target.Kind == "rule_set" {
@@ -294,8 +309,8 @@ func collectPolicyIssues(ctx context.Context, ports Ports, cfg resources.Configu
 		default:
 			if rules, err := rp.EffectiveRules(); err == nil {
 				for _, rule := range rules {
-					if ref, ok := cfg.CategoryBindings[rule.ID]; !ok || ref.Kind == "" || ref.ID == "" {
-						sink.add("MISSING_CATEGORY_BINDING", "error", rule.ID, "", "categoryBindings", "")
+					if rule.Outbound.Kind == "" || rule.Outbound.ID == "" {
+						sink.add("MISSING_CATEGORY_BINDING", "error", rule.ID, "", "routingPolicyRef", "")
 					}
 					for _, setID := range rule.RuleSetIDs {
 						if _, ok := ruleSets[setID]; !ok {
@@ -322,8 +337,8 @@ func collectPolicyIssues(ctx context.Context, ports Ports, cfg resources.Configu
 		return nil
 	}
 	for _, resolver := range dnsDef.Resolvers {
-		if ref, ok := cfg.ResolverOutboundBindings[resolver.ID]; !ok || ref.Kind == "" || ref.ID == "" {
-			sink.add("MISSING_RESOLVER_BINDING", "error", resolver.ID, "", "resolverOutboundBindings", "")
+		if resolver.Outbound == nil || resolver.Outbound.Kind == "" || resolver.Outbound.ID == "" {
+			sink.add("MISSING_RESOLVER_BINDING", "error", resolver.ID, "", "dnsPolicyRef", "")
 		}
 	}
 	for _, match := range dnsDef.Matches {

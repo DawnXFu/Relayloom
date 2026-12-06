@@ -50,12 +50,11 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		cfg := resources.Configuration{
 			ID:               "cfg-1",
 			RoutingPolicyRef: "rp-1",
-			CategoryBindings: map[string]resources.Ref{"rule-1": direct, "final": direct},
 			DnsPolicyRef:     "dp-missing",
 		}
 		rpValid := &resources.RoutingPolicy{
 			ID: "rp-1", Mode: resources.RoutingReplace,
-			LocalRules: []resources.RoutingRule{{ID: "rule-1", RuleSetIDs: []string{"rs-1"}}, {ID: "final", Final: true}},
+			LocalRules: []resources.RoutingRule{{ID: "rule-1", RuleSetIDs: []string{"rs-1"}, Outbound: direct}, {ID: "final", Final: true, Outbound: direct}},
 		}
 		_, issues := ResolvePolicies(cfg, rpValid, nil, ruleSets, Snapshot{Target: resources.Target{ID: "t1", Format: "singbox"}}, resources.Scope{}, resources.WorkspaceCatalog{})
 		if len(issues) != 1 || issues[0].Code != "MISSING_DNS_POLICY" || issues[0].SubjectID != "dp-missing" {
@@ -67,7 +66,6 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		cfg := resources.Configuration{
 			ID:               "cfg-1",
 			RoutingPolicyRef: "rp-1",
-			CategoryBindings: map[string]resources.Ref{}, // intentionally empty despite OutboundHint="DIRECT"
 			DnsPolicyRef:     "dp-1",
 		}
 		full, issues := ResolvePolicies(cfg, rp, dp, ruleSets, Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}}, resources.Scope{}, resources.WorkspaceCatalog{})

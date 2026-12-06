@@ -6,6 +6,7 @@ import (
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/generation"
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
 )
 
 type PolicyRepo struct{ *Workspace }
@@ -76,6 +77,9 @@ func (w *Workspace) TargetOwner(ctx context.Context, id string) (string, error) 
 func (w *Workspace) TargetFormat(ctx context.Context, targetID string) (string, error) {
 	return w.Configs().TargetFormat(ctx, targetID)
 }
+func (w *Workspace) TargetDescriptor(ctx context.Context, targetID string) (string, string, error) {
+	return w.Configs().TargetDescriptor(ctx, targetID)
+}
 func (w *Workspace) Configurations(ctx context.Context) ([]resources.Configuration, error) {
 	return w.Configs().Configurations(ctx)
 }
@@ -96,6 +100,19 @@ func (w *Workspace) SaveSubscription(ctx context.Context, targetID string, value
 }
 func (w *Workspace) SubscriptionTarget(ctx context.Context, digest []byte) (string, error) {
 	return w.Configs().SubscriptionTarget(ctx, digest)
+}
+
+// OrderRepo accessor and delegations.
+func (w *Workspace) Orders() *OrderRepo { return &OrderRepo{w} }
+
+func (w *Workspace) SaveDisplayOrder(ctx context.Context, scope string, orderedIDs []string) error {
+	return w.Orders().SaveDisplayOrder(ctx, scope, orderedIDs)
+}
+func (w *Workspace) ReorderDisplaySubset(ctx context.Context, scope string, allIDsInCurrentOrder []string, subsetOrderedIDs []string) error {
+	return w.Orders().ReorderDisplaySubset(ctx, scope, allIDsInCurrentOrder, subsetOrderedIDs)
+}
+func (w *Workspace) SaveSourceGraphOrder(ctx context.Context, sourceID string, graph []byte, identity source.IdentityState) (int64, error) {
+	return w.Sources().SaveSourceGraphOrder(ctx, sourceID, graph, identity)
 }
 
 // SourceRepo accessor and delegations.

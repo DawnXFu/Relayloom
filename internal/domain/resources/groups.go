@@ -90,10 +90,10 @@ func ValidateEmbeddedGroups(catalog WorkspaceCatalog, groups []Group, options Gr
 			case "node", "source":
 				kind := map[string]string{"node": "proxy_node", "source": "source"}[member.Kind]
 				identity, exists := catalog.Identities[member.ID]
-				if !exists || identity.Kind != kind {
+				if exists && identity.Kind != kind {
 					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
-				if identity.Missing && (!hasPrev || !slices.Contains(prev.Members, member)) {
+				if (!exists || identity.Missing) && (!hasPrev || !slices.Contains(prev.Members, member)) {
 					return refIssue("INVALID_REFERENCE", memberPath, member)
 				}
 			default:

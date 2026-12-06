@@ -94,6 +94,9 @@ func localizedBuiltinPacks() []resources.RulePack {
 		pack.Pack.Description = locales.Translate(locale, pack.Pack.Description, nil)
 		for j := range pack.RuleSets {
 			pack.RuleSets[j].Name = locales.Translate(locale, pack.RuleSets[j].Name, nil)
+			if pack.RuleSets[j].Category != "" {
+				pack.RuleSets[j].Category = locales.Translate(locale, pack.RuleSets[j].Category, nil)
+			}
 		}
 	}
 	return packs
@@ -117,7 +120,7 @@ func (s *ConfigService) PreviewImportPackJSON(jsonText string) Result[RulePackPr
 
 func (s *ConfigService) PreviewImportPackFromFile() Result[RulePackPreview] {
 	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
-		AddFilter(locales.T("dialog.importPack", nil), "*.rlpack.json;*.json").PromptForSingleSelection()
+		AddFilter(locales.T("dialog.importPack", nil), "*.rlp;*.rlpack.json;*.json").PromptForSingleSelection()
 	if err != nil {
 		return problemKey[RulePackPreview]("FILE_DIALOG_FAILED", "err.packs.fileDialogFailed", nil)
 	}

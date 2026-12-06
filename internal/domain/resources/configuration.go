@@ -1,7 +1,6 @@
 package resources
 
 import (
-	"fmt"
 	"slices"
 )
 
@@ -17,18 +16,16 @@ type ConnectionPreference struct {
 }
 
 type Configuration struct {
-	ID                       string                 `json:"id"`
-	Name                     string                 `json:"name"`
-	Revision                 string                 `json:"revision"`
-	Scope                    []Ref                  `json:"scope"`
-	Groups                   []Group                `json:"groups"`
-	RoutingPolicyRef         string                 `json:"routingPolicyRef,omitempty"`
-	CategoryBindings         map[string]Ref         `json:"categoryBindings"`
-	DnsPolicyRef             string                 `json:"dnsPolicyRef,omitempty"`
-	ResolverOutboundBindings map[string]Ref         `json:"resolverOutboundBindings"`
-	ConnectionPreferences    []ConnectionPreference `json:"connectionPreferences"`
-	Targets                  []Target               `json:"targets"`
-	Snapshot                 *ConfigurationSnapshot `json:"-"`
+	ID                    string                 `json:"id"`
+	Name                  string                 `json:"name"`
+	Revision              string                 `json:"revision"`
+	Scope                 []Ref                  `json:"scope"`
+	Groups                []Group                `json:"groups"`
+	RoutingPolicyRef      string                 `json:"routingPolicyRef,omitempty"`
+	DnsPolicyRef          string                 `json:"dnsPolicyRef,omitempty"`
+	ConnectionPreferences []ConnectionPreference `json:"connectionPreferences"`
+	Targets               []Target               `json:"targets"`
+	Snapshot              *ConfigurationSnapshot `json:"-"`
 }
 
 // ConfigurationOptions describes the persisted aggregate an edit started from.
@@ -50,12 +47,6 @@ func ValidateConfiguration(catalog WorkspaceCatalog, config Configuration, optio
 	if len(config.Groups) > 1000 {
 		return invalidIssue("INVALID_INPUT", "groups")
 	}
-	if len(config.CategoryBindings) > 2000 {
-		return invalidIssue("INVALID_INPUT", "categoryBindings")
-	}
-	if len(config.ResolverOutboundBindings) > 200 {
-		return invalidIssue("INVALID_INPUT", "resolverOutboundBindings")
-	}
 	if len(config.Targets) > 3 {
 		return invalidIssue("INVALID_INPUT", "targets")
 	}
@@ -75,26 +66,6 @@ func ValidateConfiguration(catalog WorkspaceCatalog, config Configuration, optio
 	scope := ExpandScope(catalog, config)
 	if scope.Limited {
 		return invalidIssue(ExpansionLimit, "scope")
-	}
-	for categoryID, ref := range config.CategoryBindings {
-		path := fmt.Sprintf("categoryBindings[%q]", categoryID)
-		if categoryID == "" {
-			return invalidIssue("INVALID_INPUT", path)
-		}
-		prevRef, hadPrev := old.CategoryBindings[categoryID]
-		if (!hadPrev || prevRef != ref) && !ValidBindingOutbound(ref, scope) {
-			return refIssue("INVALID_BINDING", path, ref)
-		}
-	}
-	for resolverID, ref := range config.ResolverOutboundBindings {
-		path := fmt.Sprintf("resolverOutboundBindings[%q]", resolverID)
-		if resolverID == "" {
-			return invalidIssue("INVALID_INPUT", path)
-		}
-		prevRef, hadPrev := old.ResolverOutboundBindings[resolverID]
-		if (!hadPrev || prevRef != ref) && !ValidDNSOutbound(ref, scope) {
-			return refIssue("INVALID_BINDING", path, ref)
-		}
 	}
 	formats := make(map[string]bool)
 	targets := make(map[string]bool)
@@ -118,9 +89,9 @@ func ValidateConfiguration(catalog WorkspaceCatalog, config Configuration, optio
 			return invalidIssue("INVALID_CONNECTION_PREFERENCE", path)
 		}
 		preferences[key] = true
-		definition := catalog.Identities[item.DefinitionID]
-		if definition.Kind != "connection_definition" || definition.Owner != item.NodeID ||
-			((definition.Missing || !slices.Contains(scope.Nodes, item.NodeID)) && !slices.Contains(old.ConnectionPreferences, item)) {
+		definition, exists := catalog.Identities[item.DefinitionID]
+		if (exists && (definition.Kind != "connection_definition" || definition.Owner != item.NodeID)) ||
+			((!exists || definition.Missing || !slices.Contains(scope.Nodes, item.NodeID)) && !slices.Contains(old.ConnectionPreferences, item)) {
 			return invalidIssue("INVALID_CONNECTION_PREFERENCE", path+".definitionId")
 		}
 	}
@@ -148,7 +119,7 @@ func ValidateScope(catalog WorkspaceCatalog, refs []Ref, options ScopeOptions) V
 		seen[ref] = true
 		identity, found := catalog.Identities[ref.ID]
 		kind := map[string]string{"source": "source", "node": "proxy_node"}[ref.Kind]
-		if kind == "" || !found || identity.Kind != kind || (identity.Missing && !slices.Contains(options.Previous, ref)) {
+		if kind == "" || (found && identity.Kind != kind) || ((!found || identity.Missing) && !slices.Contains(options.Previous, ref)) {
 			return refIssue("INVALID_REFERENCE", path, ref)
 		}
 	}

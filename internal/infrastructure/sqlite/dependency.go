@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 
 	"relayloom/internal/domain/resources"
+	"relayloom/internal/domain/source"
 )
 
 type SourceDeletionImpact struct {
@@ -33,12 +35,51 @@ func (w *GenerationRepo) WorkspaceCatalog(ctx context.Context) (resources.Worksp
 			}
 		}
 		for owner, nodes := range catalog.SourceNodes {
-			slices.Sort(nodes)
+			rank := sourceNodeOrder(ctx, w.Workspace, tx, owner)
+			slices.SortFunc(nodes, func(a, b string) int {
+				ra, oka := rank[a]
+				rb, okb := rank[b]
+				if oka && okb {
+					return cmp.Compare(ra, rb)
+				}
+				if oka != okb {
+					if oka {
+						return -1
+					}
+					return 1
+				}
+				return cmp.Compare(a, b)
+			})
 			catalog.SourceNodes[owner] = nodes
 		}
 		return nil
 	})
 	return catalog, err
+}
+
+func sourceNodeOrder(ctx context.Context, w *Workspace, tx *sql.Tx, sourceID string) map[string]int {
+	var sealed []byte
+	if err := tx.QueryRowContext(ctx, `SELECT graph_payload FROM source_graph WHERE source_id=?`, sourceID).Scan(&sealed); err != nil {
+		return nil
+	}
+	plain, err := w.OpenPayload(PayloadIdentity{ObjectID: sourceID, Kind: "source-graph", Version: 1}, sealed)
+	if err != nil {
+		return nil
+	}
+	defer clear(plain)
+	var graph source.Reconciliation
+	if err := json.Unmarshal(plain, &graph); err != nil {
+		return nil
+	}
+	rank := make(map[string]int, len(graph.Links))
+	for _, link := range graph.Links {
+		if link.NodeID != "" {
+			if _, exists := rank[link.NodeID]; !exists {
+				rank[link.NodeID] = len(rank)
+			}
+		}
+	}
+	return rank
 }
 
 func (w *GenerationRepo) SourceImpact(ctx context.Context, sourceID string) (SourceDeletionImpact, error) {
@@ -211,6 +252,8 @@ func (w *Workspace) deleteOwnership(ctx context.Context, tx *sql.Tx, id string, 
 		{"source", "manual_source", "source_id"},
 		{"source", "source_graph", "source_id"},
 		{"source", "proxy_source", "id"},
+		{"routing_policy", "routing_policy", "id"},
+		{"dns_policy", "dns_policy", "id"},
 		{"configuration", "configuration", "id"},
 	}
 	for _, row := range payloads {

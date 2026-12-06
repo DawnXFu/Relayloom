@@ -2,7 +2,6 @@ package resources
 
 import (
 	"errors"
-	"maps"
 )
 
 var (
@@ -18,24 +17,6 @@ func MergeUpstreamDefinitions(previous, incoming Configuration, at string) (Conf
 		return Configuration{}, ErrConfigurationSnapshot
 	}
 	result := previous
-	result.CategoryBindings = maps.Clone(previous.CategoryBindings)
-	if result.CategoryBindings == nil && len(incoming.CategoryBindings) > 0 {
-		result.CategoryBindings = make(map[string]Ref, len(incoming.CategoryBindings))
-	}
-	for k, ref := range incoming.CategoryBindings {
-		if _, exists := result.CategoryBindings[k]; !exists {
-			result.CategoryBindings[k] = ref
-		}
-	}
-	result.ResolverOutboundBindings = maps.Clone(previous.ResolverOutboundBindings)
-	if result.ResolverOutboundBindings == nil && len(incoming.ResolverOutboundBindings) > 0 {
-		result.ResolverOutboundBindings = make(map[string]Ref, len(incoming.ResolverOutboundBindings))
-	}
-	for k, ref := range incoming.ResolverOutboundBindings {
-		if _, exists := result.ResolverOutboundBindings[k]; !exists {
-			result.ResolverOutboundBindings[k] = ref
-		}
-	}
 	snapshot := *incoming.Snapshot
 	result.Snapshot = &snapshot
 	result.Scope = incoming.Scope

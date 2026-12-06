@@ -14,7 +14,7 @@ import (
 
 const (
 	applicationID = 0x524C4F4D
-	schemaVersion = 4
+	schemaVersion = 5
 )
 
 var ErrUnsupportedWorkspace = errors.New("unsupported workspace database")
@@ -98,7 +98,7 @@ func readWorkspaceVersion(ctx context.Context, path string) (int, error) {
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return 0, err
 	}
-	if id != applicationID || (version != 3 && version != 4) {
+	if id != applicationID || (version != 3 && version != 4 && version != 5) {
 		return 0, fmt.Errorf("%w (application ID %d, schema %d)", ErrUnsupportedWorkspace, id, version)
 	}
 	return version, nil

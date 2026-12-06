@@ -45,8 +45,15 @@ func Test0040PolicyServiceCRUDCopyUsageAndTombstoneDiagnostics(t *testing.T) {
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Shared Routing", Mode: resources.RoutingReplace,
 		LocalRules: []resources.RoutingRule{
-			{ID: "cat-work", Name: "Work", RuleSetIDs: []string{rs.ID}},
-			{ID: "cat-final", Name: "Final", Final: true},
+			{ID: "cat-work", Name: "Work", RuleSetIDs: []string{rs.ID}, Outbound: direct},
+			{ID: "cat-final", Name: "Final", Final: true, Outbound: direct},
+		},
+	}}))
+	rpMissing := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
+		Name: "Unbound Routing", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{
+			{ID: "cat-work", Name: "Work", RuleSetIDs: []string{rs.ID}}, // missing outbound
+			{ID: "cat-final", Name: "Final", Final: true, Outbound: direct},
 		},
 	}}))
 	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
@@ -54,7 +61,7 @@ func Test0040PolicyServiceCRUDCopyUsageAndTombstoneDiagnostics(t *testing.T) {
 		LocalDNS: resources.DNSDefinition{
 			Enabled:           true,
 			DefaultResolverID: "res-1",
-			Resolvers:         []resources.DNSResolver{{ID: "res-1", Name: "Main", Protocol: "udp", Address: "1.1.1.1"}},
+			Resolvers:         []resources.DNSResolver{{ID: "res-1", Name: "Main", Protocol: "udp", Address: "1.1.1.1", Outbound: &direct}},
 			Matches:           []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "res-1"}},
 		},
 	}}))
@@ -67,47 +74,40 @@ func Test0040PolicyServiceCRUDCopyUsageAndTombstoneDiagnostics(t *testing.T) {
 	}
 
 	cfgOK := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:                     "Cfg OK",
-		Scope:                    []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyRef:         rp.ID,
-		CategoryBindings:         map[string]resources.Ref{"cat-work": direct, "cat-final": direct},
-		DnsPolicyRef:             dp.ID,
-		ResolverOutboundBindings: map[string]resources.Ref{"res-1": direct},
-		Targets:                  []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
+		Name:             "Cfg OK",
+		Scope:            []resources.Ref{{Kind: "source", ID: src.SourceID}},
+		RoutingPolicyRef: rp.ID,
+		DnsPolicyRef:     dp.ID,
+		Targets:          []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	cfgMissing := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:                     "Cfg Unbound",
-		Scope:                    []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyRef:         rp.ID,
-		CategoryBindings:         map[string]resources.Ref{"cat-final": direct}, // missing cat-work
-		DnsPolicyRef:             dp.ID,
-		ResolverOutboundBindings: map[string]resources.Ref{}, // missing res-1
-		Targets:                  []resources.Target{{Format: "mihomo"}},
+		Name:             "Cfg Unbound",
+		Scope:            []resources.Ref{{Kind: "source", ID: src.SourceID}},
+		RoutingPolicyRef: rpMissing.ID,
+		DnsPolicyRef:     dp.ID,
+		Targets:          []resources.Target{{Format: "mihomo"}},
 	}}))
 
-	// GetPolicyUsage reports ok vs missing_binding across shared configurations.
+	// GetPolicyUsage reports ok vs missing_binding across configurations.
 	rpUsage := requireGenerationResult(t, policies.GetPolicyUsage(ctx, PolicyUsageRequest{Kind: "routing_policy", ID: rp.ID}))
-	if len(*rpUsage) != 2 {
-		t.Fatalf("expected 2 routing policy usages, got %+v", *rpUsage)
+	if len(*rpUsage) != 1 || (*rpUsage)[0].ConfigID != cfgOK.ID || (*rpUsage)[0].BindingState != "ok" {
+		t.Fatalf("unexpected routing policy usage for rp: %+v", *rpUsage)
 	}
-	states := map[string]string{}
-	for _, u := range *rpUsage {
-		states[u.ConfigID] = u.BindingState
-	}
-	if states[cfgOK.ID] != "ok" || states[cfgMissing.ID] != "missing_binding" {
-		t.Fatalf("unexpected routing policy usage states: %+v", states)
+	rpMissingUsage := requireGenerationResult(t, policies.GetPolicyUsage(ctx, PolicyUsageRequest{Kind: "routing_policy", ID: rpMissing.ID}))
+	if len(*rpMissingUsage) != 1 || (*rpMissingUsage)[0].ConfigID != cfgMissing.ID || (*rpMissingUsage)[0].BindingState != "missing_binding" {
+		t.Fatalf("unexpected routing policy usage for rpMissing: %+v", *rpMissingUsage)
 	}
 
-	// ApplyConfigurationChange supports clear-dns-policy / set-dns-policy / set-category-bindings on manual configs.
+	// ApplyConfigurationChange supports clear-dns-policy / set-dns-policy on manual configs, and UpdateRoutingPolicy updates outbounds.
 	cfgMissing = requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
 		ConfigID: cfgMissing.ID, ExpectedRevision: cfgMissing.Revision, Kind: "clear-dns-policy",
 	}))
 	if cfgMissing.DnsPolicyRef != "" {
 		t.Fatalf("expected clear-dns-policy to clear ref")
 	}
-	cfgMissing = requireGenerationResult(t, configs.ApplyConfigurationChange(ctx, ConfigurationChange{
-		ConfigID: cfgMissing.ID, ExpectedRevision: cfgMissing.Revision, Kind: "set-category-bindings",
-		CategoryBindings: map[string]resources.Ref{"cat-work": direct, "cat-final": direct},
+	rpMissing.LocalRules[0].Outbound = direct
+	rpMissing = requireGenerationResult(t, policies.UpdateRoutingPolicy(ctx, RoutingPolicyDraft{
+		Definition: *rpMissing, ExpectedRevision: rpMissing.Revision,
 	}))
 
 	// Deleting RuleSet tombstones it and blocks mihomo/singbox with MISSING_RULESET_REFERENCE while uri_base64 keeps working.
@@ -189,13 +189,12 @@ func Test0040ClearRoutingPolicyCompilesCompleteTargetsWithoutRules(t *testing.T)
 
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Emptyable Routing", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: direct}},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name:             "No Routing",
 		Scope:            []resources.Ref{{Kind: "source", ID: src.SourceID}},
 		RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": direct},
 		Targets:          []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 
@@ -596,22 +595,20 @@ func Test0040DeleteImpactSurfacesPolicyReadFailures(t *testing.T) {
 
 	rp := requireGenerationResult(t, policies.CreateRoutingPolicy(ctx, RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Corruptable Routing", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: direct}},
 	}}))
 	rpCfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "Routing Read Failure", RoutingPolicyRef: rp.ID,
-		CategoryBindings: map[string]resources.Ref{"final": direct},
 	}}))
 	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
 		Name: "Corruptable DNS", Mode: resources.DNSLocal,
 		LocalDNS: resources.DNSDefinition{
 			Enabled: true, DefaultResolverID: "res-1",
-			Resolvers: []resources.DNSResolver{{ID: "res-1", Name: "Main", Protocol: "udp", Address: "1.1.1.1"}},
+			Resolvers: []resources.DNSResolver{{ID: "res-1", Name: "Main", Protocol: "udp", Address: "1.1.1.1", Outbound: &direct}},
 		},
 	}}))
 	dpCfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
 		Name: "DNS Read Failure", DnsPolicyRef: dp.ID,
-		ResolverOutboundBindings: map[string]resources.Ref{"res-1": direct},
 	}}))
 
 	db, err := sqlite.OpenRaw(dir, false)
@@ -700,8 +697,8 @@ dns:
   default-nameserver: [1.1.1.1]
   nameserver: [1.1.1.1]
 rules:
-  - DOMAIN-SUFFIX,fixed.example,Main
-  - RULE-SET,SharedProv,Main
+  - DOMAIN-SUFFIX,fixed.example,DIRECT
+  - RULE-SET,SharedProv,DIRECT
   - MATCH,DIRECT
 `, domain)
 	}))
@@ -716,7 +713,6 @@ rules:
 	sources := NewSourceService(host)
 	configs := NewConfigService(host)
 	policies := NewPolicyService(host)
-	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
 
 	imp := requireGenerationResult(t, configs.ImportConfiguration(ctx, ConfigurationImportRequest{
 		Name: "Owner Cfg", URL: server.URL + "/config",
@@ -740,30 +736,18 @@ rules:
 	}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: preview.Token}))
 
-	effectiveRules, err := rpBefore.EffectiveRules()
-	if err != nil {
+	if _, err := rpBefore.EffectiveRules(); err != nil {
 		t.Fatal(err)
 	}
-	categoryBindings := make(map[string]resources.Ref, len(effectiveRules))
-	for _, rule := range effectiveRules {
-		categoryBindings[rule.ID] = direct
-	}
-	effectiveDNS, err := dpBefore.EffectiveDNS()
-	if err != nil {
+	if _, err := dpBefore.EffectiveDNS(); err != nil {
 		t.Fatal(err)
-	}
-	resolverBindings := make(map[string]resources.Ref, len(effectiveDNS.Resolvers))
-	for _, resolver := range effectiveDNS.Resolvers {
-		resolverBindings[resolver.ID] = direct
 	}
 	second := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:                     "Second Cfg",
-		Scope:                    []resources.Ref{{Kind: "source", ID: src.SourceID}},
-		RoutingPolicyRef:         rpBefore.ID,
-		CategoryBindings:         categoryBindings,
-		DnsPolicyRef:             dpBefore.ID,
-		ResolverOutboundBindings: resolverBindings,
-		Targets:                  []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
+		Name:             "Second Cfg",
+		Scope:            []resources.Ref{{Kind: "source", ID: src.SourceID}},
+		RoutingPolicyRef: rpBefore.ID,
+		DnsPolicyRef:     dpBefore.ID,
+		Targets:          []resources.Target{{Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	secondRevision := second.Revision
 

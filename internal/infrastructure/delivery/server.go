@@ -11,14 +11,17 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // ErrPortConflict reports that another process already holds the port.
@@ -27,10 +30,10 @@ var ErrPortConflict = errors.New("delivery: subscription port is already in use"
 // ErrPortDenied reports that the account may not bind the port.
 var ErrPortDenied = errors.New("delivery: subscription port is not permitted")
 
-// Provider resolves a bearer token into the artifact to serve and its media
-// type. An empty payload serves 404. The provider runs after the request has
-// passed host, method and token-shape validation.
-type Provider func(ctx context.Context, token []byte) (content []byte, media string)
+// Provider resolves a bearer token into the artifact to serve, its media type
+// and an optional download filename. An empty payload serves 404. The provider
+// runs after the request has passed host, method and token-shape validation.
+type Provider func(ctx context.Context, token []byte) (content []byte, media string, filename string)
 
 // Server is one loopback HTTP delivery endpoint. A Server is safe for concurrent
 // use; Bind and Close may run while requests are being served.
@@ -145,13 +148,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, address string) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	content, media := s.provider(r.Context(), secret)
+	content, media, filename := s.provider(r.Context(), secret)
 	defer clear(content)
 	if len(content) == 0 {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", media)
+	if disposition := contentDisposition(filename); disposition != "" {
+		w.Header().Set("Content-Disposition", disposition)
+	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
@@ -162,4 +168,54 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, address string) {
 // TokensEqual compares two bearer tokens without leaking timing information.
 func TokensEqual(stored, presented []byte) bool {
 	return subtle.ConstantTimeCompare(stored, presented) == 1
+}
+
+func contentDisposition(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|', ';':
+			return '_'
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	cleaned = strings.Trim(cleaned, ". ")
+	if cleaned == "" {
+		return ""
+	}
+	ext := filepath.Ext(cleaned)
+	stem := strings.TrimSuffix(cleaned, ext)
+	var asciiStem strings.Builder
+	for _, r := range stem {
+		if r >= 0x20 && r <= 0x7E && r != '"' && r != '\\' && r != ';' {
+			asciiStem.WriteRune(r)
+		}
+	}
+	fallbackStem := strings.Trim(asciiStem.String(), ". ")
+	if fallbackStem == "" {
+		fallbackStem = "Relayloom"
+	}
+	var asciiExt strings.Builder
+	for _, r := range ext {
+		if r >= 0x20 && r <= 0x7E && r != '"' && r != '\\' && r != ';' {
+			asciiExt.WriteRune(r)
+		}
+	}
+	fallback := fallbackStem + asciiExt.String()
+	return fmt.Sprintf(`attachment; filename="%s"; filename*=UTF-8''%s`, fallback, encodeRFC5987(cleaned))
+}
+
+func encodeRFC5987(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
 }

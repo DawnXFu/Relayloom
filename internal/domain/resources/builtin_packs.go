@@ -43,11 +43,23 @@ func BuiltinRulePacks() []RulePack {
 	}
 }
 
+// builtinSetGroups maps builtin set keys to the localized category labels
+// (dictionary keys "pack.group.<id>") their imported rule sets start in.
+var builtinSetGroups = map[string]string{
+	"lan": "local", "cn": "local", "geoip:cn": "local", "geolocation-!cn": "local",
+	"category-ai-!cn": "ai", "category-ai-cn": "ai",
+	"telegram": "social", "twitter": "social",
+	"youtube": "streaming", "netflix": "streaming", "disney": "streaming", "spotify": "streaming",
+	"category-dev": "dev", "category-scholar-!cn": "dev",
+	"google": "platform", "apple": "platform", "microsoft": "platform",
+	"category-games": "games", "category-ads-all": "ads",
+}
+
 func builtinRulePack(id, license string, makeSet func(kind, code string) RulePackSet) RulePack {
 	pack := RulePack{SchemaVersion: RulePackSchemaVersion, Pack: RulePackMeta{
 		ID: id, Region: "global", Name: "pack." + id + ".name", Description: "pack." + id + ".description", Author: "Relayloom", License: license,
 	}}
-	pack.RuleSets = append(pack.RuleSets, RulePackSet{Key: "lan", Name: "pack.set.lan.name", Atoms: []RuleAtom{
+	pack.RuleSets = append(pack.RuleSets, RulePackSet{Key: "lan", Name: "pack.set.lan.name", Category: "pack.group.local", Atoms: []RuleAtom{
 		{Kind: "suffix", Value: "local"}, {Kind: "suffix", Value: "localhost"},
 		{Kind: "cidr", Value: "10.0.0.0/8"}, {Kind: "cidr", Value: "100.64.0.0/10"},
 		{Kind: "cidr", Value: "127.0.0.0/8"}, {Kind: "cidr", Value: "169.254.0.0/16"},
@@ -55,7 +67,7 @@ func builtinRulePack(id, license string, makeSet func(kind, code string) RulePac
 		{Kind: "cidr", Value: "::1/128"}, {Kind: "cidr", Value: "fc00::/7"}, {Kind: "cidr", Value: "fe80::/10"},
 	}})
 	for _, key := range []string{
-		"category-ads-all", "category-ai-!cn", "telegram", "twitter", "youtube", "netflix", "disney", "spotify",
+		"category-ads-all", "category-ai-!cn", "category-ai-cn", "telegram", "twitter", "youtube", "netflix", "disney", "spotify",
 		"category-dev", "google", "apple", "microsoft", "category-games", "category-scholar-!cn", "cn", "geoip:cn", "geolocation-!cn",
 	} {
 		kind, code := "geosite", key
@@ -64,6 +76,7 @@ func builtinRulePack(id, license string, makeSet func(kind, code string) RulePac
 		}
 		set := makeSet(kind, code)
 		set.Key, set.Name = key, "pack.set."+key+".name"
+		set.Category = "pack.group." + builtinSetGroups[key]
 		pack.RuleSets = append(pack.RuleSets, set)
 	}
 	return pack

@@ -24,13 +24,12 @@ func newPackService(t *testing.T) (*ConfigService, string) {
 	service := NewConfigService(host)
 	rp := requireGenerationResult(t, NewPolicyService(host).CreateRoutingPolicy(t.Context(), RoutingPolicyDraft{Definition: resources.RoutingPolicy{
 		Name: "Pack Final", Mode: resources.RoutingReplace,
-		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true}},
+		LocalRules: []resources.RoutingRule{{ID: "final", Name: "Final", Final: true, Outbound: resources.Ref{Kind: "builtin", ID: "DIRECT"}}},
 	}}))
 	cfg := requireGenerationResult(t, service.Create(t.Context(), ConfigDraft{
 		Definition: resources.Configuration{
 			Name:             "Pack Target",
 			RoutingPolicyRef: rp.ID,
-			CategoryBindings: map[string]resources.Ref{"final": {Kind: "builtin", ID: "DIRECT"}},
 		},
 	}))
 	return service, cfg.ID
@@ -110,11 +109,11 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 	}
 	request := RulePackCommitRequest{BuiltinPackID: "builtin-remote"}
 	first := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(first.SetIDs) != 18 {
+	if len(first.SetIDs) != 19 {
 		t.Fatalf("built-in import: %+v", first)
 	}
 	repeated := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(repeated.SetIDs) != 0 || len(repeated.DuplicateNames) != 18 || !slices.Contains(repeated.DuplicateNames, "Mainland China domains") || !slices.Contains(repeated.DuplicateNames, "Mainland China IP") {
+	if len(repeated.SetIDs) != 0 || len(repeated.DuplicateNames) != 19 || !slices.Contains(repeated.DuplicateNames, "CN Domains") || !slices.Contains(repeated.DuplicateNames, "CN IP Ranges") {
 		t.Fatalf("localized duplicate names: %+v", repeated)
 	}
 	request.DuplicateMode = "skip"
@@ -122,7 +121,7 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 		t.Fatal("all duplicates should be skipped")
 	}
 	request.DuplicateMode = "copy"
-	if result := requireGenerationResult(t, service.CommitImportPack(ctx, request)); len(result.SetIDs) != 18 {
+	if result := requireGenerationResult(t, service.CommitImportPack(ctx, request)); len(result.SetIDs) != 19 {
 		t.Fatal("copy should import the whole pack")
 	}
 	locales.SetActive(locales.Chinese)
