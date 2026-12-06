@@ -138,6 +138,12 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 		if tray != nil {
 			tray.Destroy()
 		}
+		// Release the loopback listener, the running probe and the kernel
+		// children before Wails starts draining services. The drain waits for
+		// each service, and holding the subscription port through that wait is
+		// what made an immediate relaunch collide with its own previous
+		// process.
+		host.PrepareShutdown()
 		// Hard safety net: if Wails/WebView2 ever stalls during teardown on
 		// Windows, release handles and exit so no headless zombie remains.
 		time.AfterFunc(5*time.Second, func() {

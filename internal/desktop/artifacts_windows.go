@@ -59,16 +59,25 @@ func (s *ConfigService) ServiceStartup(ctx context.Context, _ application.Servic
 }
 
 func (s *ConfigService) ServiceShutdown() error {
-	if s.stopGeneration != nil {
-		s.stopGeneration()
-		waitShutdown(s.generationStopped, 2*time.Second)
-	}
-	s.subscriptions.Close()
+	s.prepareShutdown()
+	waitShutdown(s.generationStopped, 2*time.Second)
+	return nil
+}
+
+// prepareShutdown releases the loopback listener and stops the generation loop
+// without waiting for it. Quitting runs it before Wails drains its services so
+// the subscription port is free immediately: the old order closed the listener
+// only after the two second shutdown wait, which made an immediate relaunch
+// lose the port race against its own previous process.
+func (s *ConfigService) prepareShutdown() {
 	if s.workspace.mu.TryLock() {
 		s.subscriptionActive = false
 		s.workspace.mu.Unlock()
 	}
-	return nil
+	s.subscriptions.Close()
+	if s.stopGeneration != nil {
+		s.stopGeneration()
+	}
 }
 
 type generationJob struct {

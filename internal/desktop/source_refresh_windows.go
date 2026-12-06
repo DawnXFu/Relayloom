@@ -305,15 +305,22 @@ func (s *SourceService) ServiceStartup(ctx context.Context, _ application.Servic
 }
 
 func (s *SourceService) ServiceShutdown() error {
+	s.prepareShutdown()
+	waitShutdown(s.stopped, 2*time.Second)
+	return nil
+}
+
+// prepareShutdown stops the refresh loop and drops the import file handles
+// without waiting for the loop to return, so quitting never holds the
+// workspace lock against a refresh that is still reading a source.
+func (s *SourceService) prepareShutdown() {
 	if s.stop != nil {
 		s.stop()
-		waitShutdown(s.stopped, 2*time.Second)
 	}
 	if s.mu.TryLock() {
 		s.clearImport()
 		s.mu.Unlock()
 	}
-	return nil
 }
 
 func (s *SourceService) refreshDueEntries(ctx context.Context) {

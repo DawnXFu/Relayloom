@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -18,8 +19,12 @@ import (
 type Host struct {
 	workspace        *sqlite.Workspace
 	workspaceService *WorkspaceService
+	tasksService     *TasksService
+	sourceService    *SourceService
+	configService    *ConfigService
 	services         []application.Service
 	profile          string
+	shutdown         sync.Once
 }
 
 // OpenHost opens the workspace under dataDir and assembles everything the
@@ -45,16 +50,22 @@ func newHost(workspace *sqlite.Workspace, dataDir string) (*Host, error) {
 	}
 	registerDesktopEvents()
 	workspaceService := NewWorkspaceServiceWithDir(workspace, dataDir)
+	tasksService := NewTasksService(workspaceService)
+	sourceService := NewSourceService(workspaceService)
+	configService := NewConfigService(workspaceService)
 	services := []application.Service{
 		application.NewService(workspaceService),
-		application.NewService(NewTasksService(workspaceService)),
-		application.NewService(NewSourceService(workspaceService)),
+		application.NewService(tasksService),
+		application.NewService(sourceService),
 		application.NewService(NewPolicyService(workspaceService)),
-		application.NewService(NewConfigService(workspaceService)),
+		application.NewService(configService),
 	}
 	return &Host{
 		workspace:        workspace,
 		workspaceService: workspaceService,
+		tasksService:     tasksService,
+		sourceService:    sourceService,
+		configService:    configService,
 		services:         services,
 		profile:          profile,
 	}, nil
@@ -93,7 +104,25 @@ func (h *Host) WebViewProfile() string {
 	return h.profile
 }
 
-// Close releases the workspace database and its file locks.
+// PrepareShutdown releases every resource that outlives the process — the
+// loopback subscription listener, the running detection probe, the source
+// refresh loop and any kernel install child process — without waiting for the
+// Wails service drain. Quitting calls it before app.Quit so a relaunch that
+// starts while the old process is still tearing down does not find its own
+// previous process holding the subscription port.
+func (h *Host) PrepareShutdown() {
+	h.shutdown.Do(func() {
+		h.configService.prepareShutdown()
+		h.tasksService.prepareShutdown()
+		h.sourceService.prepareShutdown()
+		h.workspaceService.cancelAllKernelInstalls()
+	})
+}
+
+// Close releases the workspace database and its file locks. It runs the
+// prepared shutdown first so closing a host directly is as complete as
+// quitting the application.
 func (h *Host) Close() error {
+	h.PrepareShutdown()
 	return h.workspace.Close()
 }

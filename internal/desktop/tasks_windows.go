@@ -89,17 +89,28 @@ func (s *TasksService) ServiceStartup(ctx context.Context, _ application.Service
 }
 
 func (s *TasksService) ServiceShutdown() error {
+	s.prepareShutdown()
+	waitShutdown(s.stopped, 2*time.Second)
+	return nil
+}
+
+// prepareShutdown interrupts the queued and running detection without waiting
+// for the worker to notice. A probe started here can hold the kernel gate for
+// the whole task timeout, so quitting cancels it before Wails drains services
+// instead of leaving a kernel child process behind for the relaunch to find.
+func (s *TasksService) prepareShutdown() {
 	if s.stop != nil {
 		s.stop()
-		waitShutdown(s.stopped, 2*time.Second)
 	}
 	if s.workspace.mu.TryLock() {
 		if release := s.takePending(); release != nil {
 			release()
 		}
+		if s.cancelActive != nil {
+			s.cancelActive()
+		}
 		s.workspace.mu.Unlock()
 	}
-	return nil
 }
 
 func (s *TasksService) recoverInterrupted(ctx context.Context) error {
