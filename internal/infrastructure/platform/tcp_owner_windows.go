@@ -29,7 +29,7 @@ type PortOwner struct {
 // 127.0.0.1 only, so a port held on another interface is not this program's
 // conflict.
 const (
-	loopbackIPv4 = 0x0100007F // 127.0.0.1 in network byte order, read as a DWORD
+	loopbackIPv4        = 0x0100007F // 127.0.0.1 in network byte order, read as a DWORD
 	tcpTableOwnerPIDAll = 5
 	addressFamilyIPv4   = 2
 	tcpStateListen      = 2
