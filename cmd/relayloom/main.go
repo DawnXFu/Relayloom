@@ -119,16 +119,19 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 	}
 	defer func() { err = errors.Join(err, host.Close()) }()
 	workspaceService := host.WorkspaceService()
+	var window *application.WebviewWindow
 	app := application.New(application.Options{
 		Name: "Relayloom",
 		Icon: trayIcon(),
 		Assets: application.AssetOptions{
-			Handler: application.BundledAssetFileServer(frontend.Assets), Middleware: desktopAssets, DisableLogging: true,
+			Handler: withTitleBarAppearance(application.BundledAssetFileServer(frontend.Assets), func() *application.WebviewWindow {
+				return window
+			}), Middleware: desktopAssets, DisableLogging: true,
 		},
 		Windows:  application.WindowsOptions{WndClass: mainWindowClass, WebviewUserDataPath: host.WebViewProfile(), DisableQuitOnLastWindowClosed: true},
 		Services: host.Services(),
 	})
-	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Relayloom", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 600, URL: "/",
 		BackgroundColour: application.NewRGB(249, 250, 252),
 		Windows:          application.WindowsWindow{Theme: application.Light},
