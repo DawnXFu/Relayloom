@@ -319,35 +319,48 @@ func settingsGeo(update *generation.GeoSettings) (*generation.GeoSettings, *Prob
 }
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
+	result, previous, next, seq := s.saveSettings(ctx, update)
+	// Rebind outside the workspace lock. bindSubscriptions records activity and
+	// its stop callback reacquires workspace.mu, so rebinding while holding the
+	// mutex would re-enter it from the delivery goroutine.
+	if result.Error == nil && next != previous {
+		s.background.RebindDelivery(next, seq)
+	}
+	return result
+}
+
+// saveSettings persists the update and reports the port that was replaced, the
+// port now stored and the revision sequence of the new settings row.
+func (s *WorkspaceService) saveSettings(ctx context.Context, update SettingsUpdate) (Result[WorkspaceSettings], int, int, string) {
 	input, problem := validateSettingsUpdate(update)
 	if problem != nil {
-		return Result[WorkspaceSettings]{Error: problem}
+		return Result[WorkspaceSettings]{Error: problem}, 0, 0, ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, err := s.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable", nil)
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.workspaceUnavailable", nil), 0, 0, ""
 	}
 	if current.Revision != input.revision {
-		return settingsConflict(current.Revision)
+		return settingsConflict(current.Revision), 0, 0, ""
 	}
 	port, problem := settingsPort(update, current.SubscriptionPort)
 	if problem != nil {
-		return Result[WorkspaceSettings]{Error: problem}
+		return Result[WorkspaceSettings]{Error: problem}, 0, 0, ""
 	}
 	runtime, err := loadRuntimeSettings(ctx, s.workspace)
 	if err != nil {
-		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.runtimeConfigReadFailed", nil)
+		return problemKey[WorkspaceSettings]("WORKSPACE_UNAVAILABLE", "err.workspace.runtimeConfigReadFailed", nil), 0, 0, ""
 	}
 	wasDisabled := runtime.AutoRefreshDisabled
 	problem = applyRuntimeUpdate(&runtime, update, input.targets, input.geo)
 	if problem != nil {
-		return Result[WorkspaceSettings]{Error: problem}
+		return Result[WorkspaceSettings]{Error: problem}, 0, 0, ""
 	}
 	payload, problem := settingsRuntimePayload(runtime, update, input.targets, input.geo, wasDisabled)
 	if problem != nil {
-		return Result[WorkspaceSettings]{Error: problem}
+		return Result[WorkspaceSettings]{Error: problem}, 0, 0, ""
 	}
 	defer clear(payload)
 	// The legacy workspace table enforces CHECK (refresh_minutes>=15). Turning
@@ -365,19 +378,17 @@ func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUp
 	})
 	if conflictError(err) {
 		conflict, _ := s.workspace.Settings(ctx)
-		return settingsConflict(conflict.Revision)
+		return settingsConflict(conflict.Revision), 0, 0, ""
 	}
 	if err != nil {
-		return problemKey[WorkspaceSettings]("INTERNAL_ERROR", "err.workspace.settingsSaveFailed", nil)
+		return problemKey[WorkspaceSettings]("INTERNAL_ERROR", "err.workspace.settingsSaveFailed", nil), 0, 0, ""
 	}
 	seq := strconv.FormatInt(nextRevision, 10)
-	if port != current.SubscriptionPort {
-		s.background.RebindDelivery(port, seq)
-	}
 	s.closeToTray.Store(runtime.CloseBehavior != "quit")
 	s.publishLanguage(runtime, update)
 	emitWorkspaceChange(seq)
-	return success(settingsView(sqlite.Settings{RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: nextRevision}, runtime))
+	view := settingsView(sqlite.Settings{RefreshMinutes: storedRefresh, SubscriptionPort: port, Revision: nextRevision}, runtime)
+	return success(view), current.SubscriptionPort, port, seq
 }
 
 // settingsPort reports the subscription port the save keeps or moves to.

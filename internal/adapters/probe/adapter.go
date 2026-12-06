@@ -108,7 +108,14 @@ func (mihomoAdapter) BuildProbeConfig(conn source.Connection, socksPort int, use
 	if err != nil || len(issues) > 0 {
 		return "", nil, nil, errors.New("probe config is incompatible")
 	}
-	delete(config, "mixed-port")
+	// A probe runs one throwaway instance beside the live one, so every
+	// listener key the target compiler emits has to go: a second process must
+	// never contend for the ports the real configuration owns, and an
+	// external controller would expose an unauthenticated API while the probe
+	// runs. The probe gets its own socks port and no other inbound.
+	for _, key := range []string{"port", "mixed-port", "redir-port", "tproxy-port", "external-controller", "external-ui"} {
+		delete(config, key)
+	}
 	config["socks-port"] = socksPort
 	config["bind-address"] = "127.0.0.1"
 	config["allow-lan"] = false

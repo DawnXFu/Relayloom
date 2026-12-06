@@ -142,6 +142,13 @@ func TestMihomoAdapterBuildProbeConfig(t *testing.T) {
 	if _, hasMixed := doc["mixed-port"]; hasMixed {
 		t.Fatal("mihomo probe config should not set mixed-port")
 	}
+	// A probe instance runs beside the live one, so it must own no inbound
+	// listener other than its own socks port and no controller API.
+	for _, key := range []string{"port", "redir-port", "tproxy-port", "external-controller", "external-ui"} {
+		if _, present := doc[key]; present {
+			t.Fatalf("mihomo probe config should not set %s", key)
+		}
+	}
 	if doc["socks-port"] != 10809 || doc["bind-address"] != "127.0.0.1" || doc["log-level"] != "silent" {
 		t.Fatalf("unexpected mihomo settings: %+v", doc)
 	}
