@@ -81,7 +81,9 @@ export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
  * RestoreConfirm replaces the workspace database with the previewed backup and
  * then rebinds the services that cache workspace state. The three phases run in
  * a fixed order without the workspace lock held: stop background work, replace
- * the database, rebind delivery.
+ * the database, rebind delivery. RebindDelivery takes workspace.mu itself, so
+ * calling it here without the lock is what keeps the delivery stop callback
+ * from deadlocking against this goroutine.
  */
 export function RestoreConfirm(confirmation: $models.RestoreConfirmation): $CancellablePromise<$models.Result<$models.WorkspaceStatus>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.RestoreConfirm", confirmation);

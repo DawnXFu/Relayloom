@@ -133,6 +133,11 @@ export function PreviewImportPackJSON(jsonText: string): $CancellablePromise<$mo
     return $Call.ByName("relayloom/internal/desktop.ConfigService.PreviewImportPackJSON", jsonText);
 }
 
+/**
+ * RebindSubscriptionServer re-arms delivery from the saved settings. It takes
+ * workspace.mu itself, so callers must not hold it, and it is a no-op after
+ * shutdown has latched the service closed.
+ */
 export function RebindSubscriptionServer(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.RebindSubscriptionServer");
 }
