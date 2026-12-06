@@ -238,4 +238,23 @@ test('buildDeliveryTargetView and buildDiagnosticView wire diagnostics and repai
     page: 'settings',
     returnTo: { page: 'configurations', objectId: 'cfg-1' },
   });
+
+  // A denied port has the same remedy as a taken one — change the port — so it
+  // must route to Settings too, even when the diagnostic carries no field path.
+  const deniedDiag = buildDiagnosticView(
+    {
+      id: 'd-denied',
+      code: 'SUBSCRIPTION_PORT_DENIED',
+      severity: 'error',
+      subject: 'workspace',
+      reason: '端口不可用',
+      impact: '订阅服务不可用',
+    },
+    names,
+    'cfg-1',
+  );
+  deepEqual(deniedDiag.repairIntent, {
+    page: 'settings',
+    returnTo: { page: 'configurations', objectId: 'cfg-1' },
+  });
 });
