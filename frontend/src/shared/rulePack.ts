@@ -10,7 +10,11 @@ export type PackSource = { pack: RulePack; builtin: boolean };
 export function packRegions() {
   return [
     { value: 'global', label: t('pack.region.global.label') },
-    { value: 'cn', label: t('pack.region.cn.label') },
+    { value: 'cn', label: 'cn' },
+    { value: '!cn', label: '!cn' },
+    { value: 'us', label: 'us' },
+    { value: 'eu', label: 'eu' },
+    { value: 'jp', label: 'jp' },
     { value: 'custom', label: t('pack.region.custom.label') },
   ];
 }
@@ -25,6 +29,55 @@ export function packDescription({ pack: { pack }, builtin }: PackSource): string
 
 export function packSetName(item: RulePackSet, builtin: boolean): string {
   return builtin ? tk(`pack.set.${item.key}.name`, undefined, item.name) : item.name;
+}
+
+const BUILTIN_SET_GROUPS: [string, () => string, string[]][] = [
+  ['local', () => t('res.pack.group.local'), ['lan', 'cn', 'geoip:cn', 'geolocation-!cn']],
+  ['ai', () => t('res.pack.group.ai'), ['category-ai-!cn', 'category-ai-cn']],
+  ['social', () => t('res.pack.group.social'), ['telegram', 'twitter']],
+  ['streaming', () => t('res.pack.group.streaming'), ['youtube', 'netflix', 'disney', 'spotify']],
+  ['dev', () => t('res.pack.group.dev'), ['category-dev', 'category-scholar-!cn']],
+  ['platform', () => t('res.pack.group.platform'), ['google', 'apple', 'microsoft']],
+  ['games', () => t('res.pack.group.games'), ['category-games']],
+  ['ads', () => t('res.pack.group.ads'), ['category-ads-all']],
+];
+
+/**
+ * Groups built-in sets by theme and external .rlp sets by their declared
+ * category (with uncategorized sets trailing when mixed).
+ */
+export function groupPackSets(sets: RulePackSet[], builtin: boolean): { id: string; label: string; sets: RulePackSet[] }[] {
+  if (!builtin) {
+    const hasCategories = sets.some((set) => Boolean(set.category?.trim()));
+    if (!hasCategories) return [{ id: 'all', label: '', sets }];
+    const buckets = new Map<string, RulePackSet[]>();
+    const uncategorized: RulePackSet[] = [];
+    for (const set of sets) {
+      const cat = set.category?.trim() ?? '';
+      if (!cat) {
+        uncategorized.push(set);
+        continue;
+      }
+      const list = buckets.get(cat) ?? [];
+      list.push(set);
+      buckets.set(cat, list);
+    }
+    const groups = [...buckets.keys()]
+      .sort((a, b) => a.localeCompare(b))
+      .map((cat) => ({ id: `cat:${cat}`, label: cat, sets: buckets.get(cat) ?? [] }));
+    if (uncategorized.length > 0) {
+      groups.push({ id: 'cat:uncategorized', label: t('rs.category.uncategorized'), sets: uncategorized });
+    }
+    return groups;
+  }
+  const placed = new Set<string>();
+  const groups = BUILTIN_SET_GROUPS.map(([id, label, keys]) => {
+    const members = keys.flatMap((key) => sets.filter((set) => set.key === key));
+    members.forEach((set) => placed.add(set.key));
+    return { id, label: label(), sets: members };
+  }).filter((group) => group.sets.length > 0);
+  const rest = sets.filter((set) => !placed.has(set.key));
+  return rest.length > 0 ? [...groups, { id: 'other', label: '', sets: rest }] : groups;
 }
 
 export function packSetSummary(set: Pick<RuleSet, 'atoms' | 'geo' | 'remote' | 'remoteVariants'>): string {

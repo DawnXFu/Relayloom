@@ -1,21 +1,18 @@
 import { t, tk } from '../../../shared/i18nCore.ts';
 import type { NavigationIntent } from '../../../shared/navigation.ts';
+import { effectiveRoutingRules } from '../../../shared/policyHelpers.ts';
+export { effectiveRoutingRules } from '../../../shared/policyHelpers.ts';
+import type { ConfigGroupLike, ConfigRefLike, ConfigTreeMemberLike } from '../../../shared/configurationTypes.ts';
+export type { ConfigGroupLike, ConfigRefLike, ConfigTreeMemberLike } from '../../../shared/configurationTypes.ts';
 import { diagnosticLabel, formatDiagnosticLocation, targetStatus } from '../../../shared/presentation.ts';
 import type { StatusTone } from '../../../ui/primitives/Status.tsx';
 
-export type ConfigRefLike = { kind: string; id: string };
 export type ConfigTargetLike = { id: string; format: string };
-export type ConfigGroupLike = {
-  id: string;
-  name: string;
-  mode: string;
-  members?: ConfigRefLike[] | null;
-  selected?: ConfigRefLike | null;
-};
 export type ConfigRoutingRuleLike = {
   id: string;
   name: string;
   ruleSetIds?: string[] | null;
+  outbound?: ConfigRefLike | null;
   outboundHint?: string;
   isFinal: boolean;
 };
@@ -25,6 +22,7 @@ export type ConfigResolverLike = {
   protocol: string;
   address: string;
   bootstrapId?: string;
+  outbound?: ConfigRefLike | null;
   outboundReq?: string;
 };
 export type ConfigMatchLike = { ruleSetId: string; resolverId: string };
@@ -38,6 +36,7 @@ export type ConfigDNSDefinitionLike = {
 /** Workspace-level routing policy shape consumed by presentation helpers. */
 export type RoutingPolicyLike = {
   id: string;
+  configId?: string;
   name: string;
   mode: string;
   localRules?: ConfigRoutingRuleLike[] | null;
@@ -45,9 +44,10 @@ export type RoutingPolicyLike = {
   origin?: { sourceConfigId?: string; originId?: string } | null;
 };
 
-/** Workspace-level DNS policy shape consumed by presentation helpers. */
+/** Configuration-private DNS policy shape consumed by presentation helpers. */
 export type DnsPolicyLike = {
   id: string;
+  configId?: string;
   name: string;
   mode: string;
   localDns: ConfigDNSDefinitionLike;
@@ -62,9 +62,7 @@ export type ConfigLike = {
   scope?: ConfigRefLike[] | null;
   groups?: ConfigGroupLike[] | null;
   routingPolicyRef?: string;
-  categoryBindings?: Record<string, ConfigRefLike | undefined> | null;
   dnsPolicyRef?: string;
-  resolverOutboundBindings?: Record<string, ConfigRefLike | undefined> | null;
   targets?: ConfigTargetLike[] | null;
 };
 
@@ -82,12 +80,6 @@ export type ConfigTreeSourceLike = {
   managed: boolean;
   missing: boolean;
   nodes?: ConfigTreeNodeLike[] | null;
-};
-
-export type ConfigTreeMemberLike = {
-  groupId: string;
-  target: ConfigRefLike;
-  invalidatedAt?: string;
 };
 
 export type ConfigTreeLike = {
@@ -172,28 +164,6 @@ function targetToneForHealth(state: TargetHealthState): StatusTone {
 }
 
 export type EffectiveRule = { rule: ConfigRoutingRuleLike; layer: 'local' | 'subscription' };
-
-/**
- * Mirrors the backend policy projection so the UI can show what will really be
- * compiled without inventing a second source of truth.
- */
-export function effectiveRoutingRules(policy?: RoutingPolicyLike | null): EffectiveRule[] {
-  if (!policy) return [];
-  const local = policy.localRules ?? [];
-  const subscription = policy.subscriptionRules ?? [];
-  switch (policy.mode) {
-    case 'follow':
-      return subscription.map((rule) => ({ rule, layer: 'subscription' }));
-    case 'overlay':
-      return [
-        ...local.map((rule) => ({ rule, layer: 'local' as const })),
-        ...subscription.map((rule) => ({ rule, layer: 'subscription' as const })),
-      ];
-    case 'replace':
-    default:
-      return local.map((rule) => ({ rule, layer: 'local' }));
-  }
-}
 
 export type EffectiveDns = { definition: ConfigDNSDefinitionLike; layer: 'local' | 'subscription' };
 
@@ -511,11 +481,11 @@ export function buildCompositionGroup(
       ? t('cfg.detail.routing.missing')
       : modeLabel(routingPolicy?.mode ?? 'replace', hasOrigin);
 
-  const categoryBindings = cfg.categoryBindings ?? {};
   const effectiveRules = effectiveRoutingRules(routingPolicy);
   const previewLimit = effectiveRules.length <= 5 ? effectiveRules.length : 4;
   const previewRules: CompositionRuleRow[] = effectiveRules.slice(0, previewLimit).map(({ rule, layer }, index) => {
-    const outbound = resolveOutboundDisplay(categoryBindings[rule.id], groupNames, nodeNames);
+    const outboundRef = rule.outbound && rule.outbound.kind && rule.outbound.id ? rule.outbound : undefined;
+    const outbound = resolveOutboundDisplay(outboundRef, groupNames, nodeNames);
     return {
       id: rule.id,
       index: index + 1,
@@ -528,7 +498,9 @@ export function buildCompositionGroup(
     };
   });
   const finalRule = [...effectiveRules].reverse().find((item) => item.rule.isFinal)?.rule;
-  const finalBinding = finalRule ? categoryBindings[finalRule.id] : undefined;
+  const finalBinding = finalRule?.outbound && finalRule.outbound.kind && finalRule.outbound.id
+    ? finalRule.outbound
+    : undefined;
   const finalOutbound = resolveOutboundDisplay(finalBinding, groupNames, nodeNames);
 
   const dnsState = policyState(cfg.dnsPolicyRef, Boolean(dnsPolicy));
@@ -544,9 +516,9 @@ export function buildCompositionGroup(
       ? t('cfg.detail.dns.missing')
       : modeLabel(dnsPolicy?.mode ?? 'local', hasOrigin);
 
-  const resolverBindings = cfg.resolverOutboundBindings ?? {};
   const resolvers: CompositionResolverRow[] = (dnsDefinition?.resolvers ?? []).map((resolver) => {
-    const outbound = resolveOutboundDisplay(resolverBindings[resolver.id], groupNames, nodeNames);
+    const outboundRef = resolver.outbound && resolver.outbound.kind && resolver.outbound.id ? resolver.outbound : undefined;
+    const outbound = resolveOutboundDisplay(outboundRef, groupNames, nodeNames);
     return {
       id: resolver.id,
       name: resolver.name || resolver.address,

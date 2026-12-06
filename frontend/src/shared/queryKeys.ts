@@ -15,6 +15,7 @@ export const queryKeys = {
   sourceRecords: (entryId: string) => ['sources', 'records', entryId] as const,
   configurations: () => ['configurations'] as const,
   configurationTree: (id: string) => ['configurations', 'tree', id] as const,
+  brokenReferences: (id: string) => ['configurations', 'brokenReferences', id] as const,
   configurationBindings: (id: string) => ['configurations', 'bindings', id] as const,
   ruleSets: () => ['ruleSets'] as const,
   routingPolicies: () => ['routingPolicies'] as const,
@@ -53,6 +54,11 @@ export const queryScope = {
   tasks: ['tasks'] as const,
   logs: ['logs'] as const,
 } as const;
+
+export const configurationRepairScopes = [
+  queryScope.configurations, queryScope.sources, queryScope.routingPolicies,
+  queryScope.dnsPolicies, queryScope.ruleSets, queryScope.artifact, queryScope.diagnostics,
+];
 
 /** Invalidate several domain scopes at once instead of the whole cache. */
 export async function invalidateScopes(client: QueryClient, ...scopes: QueryKey[]) {

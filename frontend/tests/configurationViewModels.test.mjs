@@ -42,14 +42,15 @@ const sampleConfig = {
 
 const sampleRoutingPolicy = {
   id: 'rp-1',
+  configId: 'cfg-1',
   name: '工作区分流',
   mode: 'overlay',
   localRules: [
-    { id: 'r-1', name: '本地直连', ruleSetIds: ['rs-cn'], isFinal: false },
+    { id: 'r-1', name: '本地直连', ruleSetIds: ['rs-cn'], outbound: { kind: 'builtin', id: 'DIRECT' }, isFinal: false },
   ],
   subscriptionRules: [
     { id: 'r-sub', name: '订阅规则', ruleSetIds: [], isFinal: false },
-    { id: 'r-final', name: '兜底流量', ruleSetIds: [], isFinal: true },
+    { id: 'r-final', name: '兜底流量', ruleSetIds: [], outbound: { kind: 'group', id: 'grp-proxy' }, isFinal: true },
   ],
 };
 

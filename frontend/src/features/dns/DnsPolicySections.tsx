@@ -3,18 +3,19 @@ import { PlusOutlined } from '@ant-design/icons';
 import type {
   DNSMatch,
   DNSResolver,
+  Ref,
   RuleSet,
 } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
+import { OutboundSelect } from '../../shared/OutboundSelect';
+import { RuleSetSelect } from '../../shared/RuleSetSelect';
 import { OrderRow, SectionGroup } from '../../ui/patterns';
 import { Button, Field, Metadata, Notice, Switch } from '../../ui/primitives';
-import { dnsOutboundRequirementLabel } from './presentation/dnsViewModels';
 import {
   bootstrapOptions,
   protocolOptions,
   resolverName,
   resolverSelectOptions,
-  ruleSetSelectOptions,
 } from './dnsSelectors';
 
 /** Policy name, mode switch and the mode hint for the selected layer. */
@@ -137,6 +138,8 @@ export function DnsResolversSection({
   localResolvers,
   follow,
   activeResolverById,
+  outboundOptions,
+  outboundLabel,
   onAdd,
   onUpdate,
   onRemove,
@@ -148,6 +151,8 @@ export function DnsResolversSection({
   localResolvers: DNSResolver[];
   follow: boolean;
   activeResolverById: ReadonlyMap<string, DNSResolver>;
+  outboundOptions: { value: string; label: string }[];
+  outboundLabel: (ref?: Ref | null) => string;
   onAdd: () => void;
   onUpdate: (id: string, patch: Partial<DNSResolver>) => void;
   onRemove: (id: string) => void;
@@ -214,8 +219,16 @@ export function DnsResolversSection({
                   onChange={(id?: string) => onUpdate(resolver.id, { bootstrapId: id ?? '' })}
                 />
               </Field>
-              <Field label={t('pol.dns.outboundRequirement')}>
-                <span className="muted">{dnsOutboundRequirementLabel(resolver.outboundReq)}</span>
+              <Field label={t('pol.field.outbound')}>
+                <OutboundSelect
+                  allowClear
+                  value={resolver.outbound}
+                  options={outboundOptions}
+                  labelForRef={outboundLabel}
+                  disabled={locked}
+                  placeholder={t('cfg.config.binding.pick')}
+                  onChange={(outbound) => onUpdate(resolver.id, { outbound })}
+                />
               </Field>
             </div>
           </OrderRow>
@@ -228,6 +241,7 @@ export function DnsResolversSection({
             index={index}
             count={activeResolvers.length}
             resolverById={activeResolverById}
+            outboundLabel={outboundLabel}
           />
         ))
       )}
@@ -247,6 +261,7 @@ export function DnsResolversSection({
               index={index}
               count={localResolvers.length}
               resolverById={dormantById}
+              outboundLabel={outboundLabel}
             />
           ))}
         </>
@@ -320,12 +335,17 @@ export function DnsMatchesSection({
           >
             <div className="field-columns">
               <Field label={t('pol.dns.ruleSet')}>
-                <Select
+                <RuleSetSelect
+                  ruleSets={applicableRuleSets}
+                  missingOptionLabel={(id) => (ruleSetById.has(id)
+                    ? t('pol.dns.inapplicableRuleSet')
+                    : t('pol.dns.missingRuleSet'))}
                   value={match.ruleSetId || undefined}
                   disabled={locked}
                   placeholder={t('pol.dns.ruleSetPlaceholder')}
-                  options={ruleSetSelectOptions(match, applicableRuleSets, ruleSetById)}
-                  onChange={(ruleSetId: string) => onUpdate(index, { ruleSetId })}
+                  onChange={(ruleSetId) => onUpdate(index, {
+                    ruleSetId: Array.isArray(ruleSetId) ? (ruleSetId[0] ?? '') : ruleSetId,
+                  })}
                 />
               </Field>
               <Field label={t('pol.dns.targetResolver')}>
@@ -382,11 +402,13 @@ function ResolverSummary({
   index,
   count,
   resolverById,
+  outboundLabel,
 }: {
   resolver: DNSResolver;
   index: number;
   count: number;
   resolverById: ReadonlyMap<string, DNSResolver>;
+  outboundLabel: (ref?: Ref | null) => string;
 }) {
   const bootstrap = resolver.bootstrapId ? resolverById.get(resolver.bootstrapId) : undefined;
   return (
@@ -400,7 +422,7 @@ function ResolverSummary({
             bootstrap
               ? t('pol.dns.bootstrapRef', { name: resolverName(bootstrap) })
               : undefined,
-            dnsOutboundRequirementLabel(resolver.outboundReq),
+            outboundLabel(resolver.outbound),
           ]}
         />
       </div>

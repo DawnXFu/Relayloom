@@ -1,25 +1,31 @@
-@import './ui/foundation/tokens.css';
-@import './ui/ui.css';
-@import './styles/shell.css';
-@import './styles/features.css';
-@import './styles/unified.css';
+@layer tokens, base, ui, shell, features;
 
-* {
-  box-sizing: border-box;
-}
+@import './ui/foundation/tokens.css' layer(tokens);
+@import './ui/ui.css' layer(ui);
+@import './styles/shell.css' layer(shell);
+@import './styles/features.css' layer(features);
 
-/* The shell owns all scrolling; keep the document itself from ever spawning a scrollbar
-   (AntD Tooltip portals into body and would otherwise flicker the window scrollbar). */
-html,
-body,
-#root {
-  height: 100%;
-  overflow: hidden;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-body {
-  margin: 0;
-  background: var(--rl-surface-canvas);
-  color: var(--rl-text-primary);
-  font: 14px var(--rl-font-sans);
+  /* Clip off-screen AntD tooltip/select portals so the document never spawns viewport scrollbars. */
+  html,
+  body {
+    height: 100%;
+    overflow: clip;
+  }
+
+  #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    margin: 0;
+    background: var(--rl-surface-canvas);
+    color: var(--rl-text-primary);
+    font: 14px var(--rl-font-sans);
+  }
 }

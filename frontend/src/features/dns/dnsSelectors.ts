@@ -1,5 +1,6 @@
 import type { DNSMatch, DNSResolver, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
+import { buildRuleSetSelectOptions } from '../../shared/ruleSetOptions';
 import { bootstrapCandidates } from './presentation/dnsViewModels';
 
 export const protocolOptions = [
@@ -62,8 +63,5 @@ export function ruleSetSelectOptions(
           : t('pol.dns.missingRuleSet'),
       }]
     : [];
-  return [
-    ...applicable.map((set) => ({ value: set.id, label: set.name })),
-    ...missing,
-  ];
+  return buildRuleSetSelectOptions(applicable, missing);
 }

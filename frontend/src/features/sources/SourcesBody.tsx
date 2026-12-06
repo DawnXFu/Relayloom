@@ -9,6 +9,7 @@ import {
   SwapOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { ConfigService, SourceService } from '../../bindings/relayloom/internal/desktop';
 import type {
   ConfigurationTree,
@@ -22,10 +23,12 @@ import { read } from '../../shared/api';
 import { refKind } from '../../shared/catalog';
 import { t, tk } from '../../shared/i18nCore';
 import { canRestore, ManagementPills } from '../../shared/ownedResource';
+import { suppressedResourceOperation, suppressedSources } from '../../shared/referenceRepairModel';
 import type { ResourceOperation } from '../../shared/ownedResource';
-import type { useOwnedResourceAction } from '../configurations/ownedResourceAction';
+import type { useOwnedResourceAction } from '../../shared/ownedResourceAction';
+import { invalidateScopes, queryScope } from '../../shared/queryKeys';
 import { useWorkbench } from '../../shared/workbench';
-import { InsetRegion, ObjectCard, ResourceLink, SectionGroup } from '../../ui/patterns';
+import { DragHandle, InsetRegion, ObjectCard, ResourceLink, SectionGroup, useSortableOrder } from '../../ui/patterns';
 import { Button, IconButton, Metadata, Notice, Pill } from '../../ui/primitives';
 import { RawRecords, SourceNodes } from './SourceNodes';
 import { ConfigSourceNodes, StandaloneSourceMeta } from './SourceRows';
@@ -112,13 +115,25 @@ export function SourcesBody({
   onDeleteStandaloneNode: (definition: DefinitionSummary, sourceId: string) => void;
 }) {
   const wb = useWorkbench();
+  const client = useQueryClient();
   const blocked = action.busy || ownedAction.action.busy;
+  const searching = Boolean(search.trim());
+  const standaloneSortable = useSortableOrder({
+    items: filteredStandalone,
+    getId: (source) => source.id,
+    scope: 'sources:standalone',
+    disabled: blocked || searching,
+    onReorder: async (ids) => {
+      await read(SourceService.ReorderSources({ ids }));
+      await invalidateScopes(client, queryScope.sources);
+    },
+  });
   const visibleConfigSections = configSections.filter((sec) => (
     scope !== 'all'
     || sec.loading
     || Boolean(sec.error)
     || sec.filteredSources.length > 0
-    || (!search && Boolean(sec.tree?.suppressed?.length))
+    || (!search && suppressedSources(sec.tree).length > 0)
   ));
 
   function standaloneActionsFor(source: SourceSummary) {
@@ -159,7 +174,7 @@ export function SourcesBody({
 
   return (
     <>
-      {visibleConfigSections.map(({ cfg, tree, loading, error, filteredSources }) => (
+      {visibleConfigSections.map(({ cfg, tree, loading, error, allSources, filteredSources }) => (
         <SectionGroup
           key={cfg.id}
           className="rl-config-section"
@@ -201,146 +216,70 @@ export function SourcesBody({
                   description={search ? t('src.empty.filteredHint') : undefined}
                 />
               ) : (
-                <div className="card-list">
-                  {filteredSources.map((src) => {
-                    const nodes = src.nodes ?? [];
-                    const activeNodes = nodes.filter((node) => !node.missing).length;
-                    const sourceTask = activeTask('source', src.id);
-
-                    return (
-                      <ObjectCard
-                        key={`${cfg.id}:${src.id}`}
-                        title={src.name}
-                        count={activeNodes}
-                        expanded={opened === src.id}
-                        onToggle={() => onToggle(src.id)}
-                        status={
-                          <>
-                            <ManagementPills managed={src.managed} missing={src.missing} />
-                            {sourceTask && (
-                              <Pill tone="accent">
-                                {t('src.detect.progress', { done: sourceTask.progress, total: sourceTask.total })}
-                              </Pill>
-                            )}
-                          </>
-                        }
-                        meta={
-                          <Metadata
-                            items={[
-                              t(activeNodes === 1 ? 'src.node.count.one' : 'src.node.count.many', { count: activeNodes }),
-                            ]}
-                          />
-                        }
-                        actions={
-                          <>
-                            {src.remote && !src.missing && (
-                              <IconButton
-                                title={t('cfg.owned.refreshSource')}
-                                icon={<ReloadOutlined />}
-                                disabled={blocked}
-                                onClick={() => action.run(async () => {
-                                  await read(ConfigService.RefreshSource({ configId: cfg.id, sourceId: src.id }));
-                                })}
-                              />
-                            )}
-                            {!src.missing && (
-                              sourceTask
-                                ? (
-                                  <IconButton
-                                    title={t('src.action.cancelDetection')}
-                                    danger
-                                    icon={<StopOutlined />}
-                                    onClick={() => onCancelTask(sourceTask.id)}
-                                  />
-                                ) : (
-                                  <IconButton
-                                    title={t('src.detect.source')}
-                                    icon={<ThunderboltOutlined />}
-                                    onClick={() => { onToggle(src.id); onDetectScope('source', src.id); }}
-                                  />
-                                )
-                            )}
-                            {src.managed && !src.missing && (
-                              <IconButton
-                                title={t('cfg.owned.takeOver')}
-                                icon={<SwapOutlined />}
-                                disabled={blocked}
-                                onClick={() => ownedAction.triggerResourceAction(
-                                  cfg,
-                                  'take-over',
-                                  { kind: 'source', id: src.id },
-                                  src.name,
-                                )}
-                              />
-                            )}
-                            {tree && canRestore(tree, { kind: 'source', id: src.id }) && (
-                              <IconButton
-                                title={t('cfg.owned.restore')}
-                                icon={<ReloadOutlined />}
-                                disabled={blocked}
-                                onClick={() => ownedAction.triggerResourceAction(
-                                  cfg,
-                                  'restore-management',
-                                  { kind: 'source', id: src.id },
-                                  src.name,
-                                )}
-                              />
-                            )}
-                            {!src.missing && (
-                              <IconButton
-                                title={t('common.delete')}
-                                danger
-                                icon={<DeleteOutlined />}
-                                disabled={blocked}
-                                onClick={() => ownedAction.triggerResourceAction(
-                                  cfg,
-                                  'delete-resource',
-                                  { kind: 'source', id: src.id },
-                                  src.name,
-                                )}
-                              />
-                            )}
-                          </>
-                        }
-                      >
-                        {tree && (
-                          <ConfigSourceNodes
-                            source={src}
-                            tree={tree}
-                            tasks={tasks}
-                            pendingDefs={pendingDefs}
-                            scopePending={Boolean(pendingScope && (pendingScope.scope === 'all' || pendingScope.subjectId === src.id))}
-                            blocked={blocked}
-                            onDetect={onDetectDefinition}
-                            onCancel={onCancelTask}
-                            onResourceAction={(op, resource, name) => ownedAction.triggerResourceAction(cfg, op, resource, name)}
-                          />
-                        )}
-                      </ObjectCard>
-                    );
-                  })}
-                </div>
+                <SortableConfigSourceList
+                  cfg={cfg}
+                  sources={filteredSources}
+                  allCount={allSources.length}
+                  tree={tree}
+                  search={search}
+                  opened={opened}
+                  tasks={tasks}
+                  pendingDefs={pendingDefs}
+                  pendingScope={pendingScope}
+                  activeTask={activeTask}
+                  action={action}
+                  ownedAction={ownedAction}
+                  blocked={blocked}
+                  onToggle={onToggle}
+                  onDetectScope={onDetectScope}
+                  onCancelTask={onCancelTask}
+                  onDetectDefinition={onDetectDefinition}
+                  onReorderScope={async (sourceIds) => {
+                    const currentScope = cfg.scope ?? [];
+                    const sourceSet = new Set(sourceIds);
+                    const nextScope = [...currentScope];
+                    const slots: number[] = [];
+                    for (let i = 0; i < nextScope.length; i++) {
+                      if (nextScope[i].kind === 'source' && sourceSet.has(nextScope[i].id)) {
+                        slots.push(i);
+                      }
+                    }
+                    if (slots.length === sourceIds.length) {
+                      for (let i = 0; i < slots.length; i++) {
+                        nextScope[slots[i]] = { kind: 'source', id: sourceIds[i] };
+                      }
+                      await read(ConfigService.ApplyConfigurationChange({
+                        configId: cfg.id,
+                        expectedRevision: cfg.revision,
+                        kind: 'set-scope',
+                        resource: { kind: 'configuration', id: cfg.id },
+                        scope: nextScope,
+                      }));
+                    }
+                    await read(SourceService.ReorderSources({ ids: sourceIds }));
+                    await invalidateScopes(client, queryScope.sources, queryScope.configurations, queryScope.artifact);
+                  }}
+                />
               )}
 
-              {Boolean(tree?.suppressed?.length) && (
+              {tree && suppressedSources(tree).length > 0 && (
                 <InsetRegion title={t('cfg.owned.suppressed')}>
-                  {tree!.suppressed!.map((resource: Ref, index: number) => {
-                    const named = tree!.suppressedLabels?.[`${resource.kind}/${resource.id}`];
+                  {suppressedSources(tree).map((resource: Ref, index: number) => {
+                    const named = tree.suppressedLabels?.[`${resource.kind}/${resource.id}`];
+                    const operation = suppressedResourceOperation(tree, resource);
                     const label = named || `${refKind(resource.kind)} ${index + 1}`;
                     return (
                       <div className="rl-suppressed-row" key={`${resource.kind}/${resource.id}`}>
                         <span className="rl-suppressed-name">
                           {label} <Pill tone="muted">{refKind(resource.kind)}</Pill>
                         </span>
-                        {canRestore(tree!, resource) && (
                           <Button
                             size="sm"
                             disabled={blocked}
-                            onClick={() => ownedAction.triggerResourceAction(cfg, 'restore-management', resource, label)}
+                            onClick={() => ownedAction.triggerResourceAction(cfg, operation, resource, label)}
                           >
-                            {t('cfg.owned.restore')}
+                            {t(operation === 'restore-management' ? 'cfg.owned.restore' : 'cfg.owned.purge')}
                           </Button>
-                        )}
                       </div>
                     );
                   })}
@@ -365,11 +304,12 @@ export function SourcesBody({
           }
         >
           <div className="card-list">
-            {filteredStandalone.map((source) => {
+            {standaloneSortable.orderedItems.map((source) => {
               const sourceTask = activeTask('source', source.id);
               return (
+                <div key={source.id} {...standaloneSortable.getItemProps(source.id)}>
                 <ObjectCard
-                  key={source.id}
+                  leading={<DragHandle {...standaloneSortable.getHandleProps(source.id)} />}
                   count={source.nodeCount}
                   title={source.name}
                   status={
@@ -400,12 +340,186 @@ export function SourcesBody({
                     onDelete={(definition) => onDeleteStandaloneNode(definition, source.id)}
                   />
                 </ObjectCard>
+                </div>
               );
             })}
           </div>
         </SectionGroup>
       )}
     </>
+  );
+}
+
+function SortableConfigSourceList({
+  cfg,
+  sources,
+  allCount,
+  tree,
+  search,
+  opened,
+  tasks,
+  pendingDefs,
+  pendingScope,
+  activeTask,
+  action,
+  ownedAction,
+  blocked,
+  onToggle,
+  onDetectScope,
+  onCancelTask,
+  onDetectDefinition,
+  onReorderScope,
+}: {
+  cfg: Configuration;
+  sources: ConfigurationTreeSource[];
+  allCount: number;
+  tree?: ConfigurationTree;
+  search: string;
+  opened?: string;
+  tasks: DetectionTask[];
+  pendingDefs: Record<string, number>;
+  pendingScope: PendingScope;
+  activeTask: (scope: DetectionScope, subjectId?: string) => DetectionTask | undefined;
+  action: SourceAction;
+  ownedAction: OwnedAction;
+  blocked: boolean;
+  onToggle: (id: string) => void;
+  onDetectScope: (scope: 'all' | 'source', subjectId?: string) => void;
+  onCancelTask: (taskId: string) => void;
+  onDetectDefinition: (definitionId: string) => void;
+  onReorderScope: (sourceIds: string[]) => Promise<void>;
+}) {
+  const sortable = useSortableOrder({
+    items: sources,
+    getId: (src) => src.id,
+    scope: `sources:config:${cfg.id}`,
+    disabled: blocked || Boolean(search.trim()) || sources.length !== allCount,
+    onReorder: onReorderScope,
+  });
+
+  return (
+    <div className="card-list">
+      {sortable.orderedItems.map((src) => {
+        const nodes = src.nodes ?? [];
+        const activeNodes = nodes.filter((node) => !node.missing).length;
+        const sourceTask = activeTask('source', src.id);
+
+        return (
+          <div key={`${cfg.id}:${src.id}`} {...sortable.getItemProps(src.id)}>
+            <ObjectCard
+              leading={<DragHandle {...sortable.getHandleProps(src.id)} />}
+              title={src.name}
+              count={activeNodes}
+              expanded={opened === src.id}
+              onToggle={() => onToggle(src.id)}
+              status={
+                <>
+                  <ManagementPills managed={src.managed} missing={src.missing} />
+                  {sourceTask && (
+                    <Pill tone="accent">
+                      {t('src.detect.progress', { done: sourceTask.progress, total: sourceTask.total })}
+                    </Pill>
+                  )}
+                </>
+              }
+              meta={
+                <Metadata
+                  items={[
+                    t(activeNodes === 1 ? 'src.node.count.one' : 'src.node.count.many', { count: activeNodes }),
+                  ]}
+                />
+              }
+              actions={
+                <>
+                  {src.remote && !src.missing && (
+                    <IconButton
+                      title={t('cfg.owned.refreshSource')}
+                      icon={<ReloadOutlined />}
+                      disabled={blocked}
+                      onClick={() => action.run(async () => {
+                        await read(ConfigService.RefreshSource({ configId: cfg.id, sourceId: src.id }));
+                      })}
+                    />
+                  )}
+                  {!src.missing && (
+                    sourceTask
+                      ? (
+                        <IconButton
+                          title={t('src.action.cancelDetection')}
+                          danger
+                          icon={<StopOutlined />}
+                          onClick={() => onCancelTask(sourceTask.id)}
+                        />
+                      ) : (
+                        <IconButton
+                          title={t('src.detect.source')}
+                          icon={<ThunderboltOutlined />}
+                          onClick={() => { onToggle(src.id); onDetectScope('source', src.id); }}
+                        />
+                      )
+                  )}
+                  {src.managed && !src.missing && (
+                    <IconButton
+                      title={t('cfg.owned.takeOver')}
+                      icon={<SwapOutlined />}
+                      disabled={blocked}
+                      onClick={() => ownedAction.triggerResourceAction(
+                        cfg,
+                        'take-over',
+                        { kind: 'source', id: src.id },
+                        src.name,
+                      )}
+                    />
+                  )}
+                  {tree && canRestore(tree, { kind: 'source', id: src.id }) && (
+                    <IconButton
+                      title={t('cfg.owned.restore')}
+                      icon={<ReloadOutlined />}
+                      disabled={blocked}
+                      onClick={() => ownedAction.triggerResourceAction(
+                        cfg,
+                        'restore-management',
+                        { kind: 'source', id: src.id },
+                        src.name,
+                      )}
+                    />
+                  )}
+                  {!src.missing && (
+                    <IconButton
+                      title={t('common.delete')}
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={blocked}
+                      onClick={() => ownedAction.triggerResourceAction(
+                        cfg,
+                        'delete-resource',
+                        { kind: 'source', id: src.id },
+                        src.name,
+                      )}
+                    />
+                  )}
+                </>
+              }
+            >
+              {tree && (
+                <ConfigSourceNodes
+                  source={src}
+                  tree={tree}
+                  search={search}
+                  tasks={tasks}
+                  pendingDefs={pendingDefs}
+                  scopePending={Boolean(pendingScope && (pendingScope.scope === 'all' || pendingScope.subjectId === src.id))}
+                  blocked={blocked}
+                  onDetect={onDetectDefinition}
+                  onCancel={onCancelTask}
+                  onResourceAction={(op, resource, name) => ownedAction.triggerResourceAction(cfg, op, resource, name)}
+                />
+              )}
+            </ObjectCard>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

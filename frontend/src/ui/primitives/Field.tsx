@@ -16,7 +16,7 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className={['field', 'rl-field', className].filter(Boolean).join(' ')}>
+    <div className={['field', 'rl-field', className].filter(Boolean).join(' ')}>
       <span className="rl-field-label">
         {label}
         {required && <span className="rl-field-required" aria-hidden="true">*</span>}
@@ -24,6 +24,6 @@ export function Field({
       {children}
       {error != null && <span className="rl-field-error">{error}</span>}
       {hint != null && error == null && <span className="rl-field-hint">{hint}</span>}
-    </label>
+    </div>
   );
 }

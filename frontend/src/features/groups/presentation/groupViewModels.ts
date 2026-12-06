@@ -2,7 +2,8 @@ import type {
   ConfigGroupLike,
   ConfigRefLike,
   ConfigTreeMemberLike,
-} from '../../configurations/presentation/configurationViewModels.ts';
+} from '../../../shared/configurationTypes.ts';
+import { refToKey } from '../../../shared/refs.ts';
 
 export type GroupDiagnosticSummary = {
   id: string;
@@ -12,11 +13,6 @@ export type GroupDiagnosticSummary = {
   fixedMissing: boolean;
   hasWarning: boolean;
 };
-
-function refKey(ref?: ConfigRefLike | null): string {
-  if (!ref || !ref.kind || !ref.id) return '';
-  return `${ref.kind}/${ref.id}`;
-}
 
 function detectCycles(groups: readonly ConfigGroupLike[]): Set<string> {
   const byId = new Map(groups.map((group) => [group.id, group]));
@@ -67,7 +63,7 @@ export function analyzeConfigGroups(
   const invalidEdgeKeys = new Set(
     invalidatedEdges
       .filter((edge) => Boolean(edge.invalidatedAt))
-      .map((edge) => `${edge.groupId}:${refKey(edge.target)}`),
+      .map((edge) => `${edge.groupId}:${refToKey(edge.target)}`),
   );
 
   function isRefAvailable(ref: ConfigRefLike): boolean {
@@ -86,16 +82,16 @@ export function analyzeConfigGroups(
 
     let missingRefCount = 0;
     for (const member of members) {
-      const invalidated = invalidEdgeKeys.has(`${group.id}:${refKey(member)}`);
+      const invalidated = invalidEdgeKeys.has(`${group.id}:${refToKey(member)}`);
       if (invalidated || !isRefAvailable(member)) {
         missingRefCount += 1;
       }
     }
 
-    const selectedKey = refKey(group.selected);
+    const selectedKey = refToKey(group.selected);
     const fixedMissing = group.mode === 'fixed' && (
       !selectedKey
-      || !members.some((member) => refKey(member) === selectedKey)
+      || !members.some((member) => refToKey(member) === selectedKey)
       || !isRefAvailable(group.selected!)
       || invalidEdgeKeys.has(`${group.id}:${selectedKey}`)
     );

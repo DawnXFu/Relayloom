@@ -21,11 +21,12 @@ export function cloneDnsPolicy(policy: DnsPolicy): DnsPolicy {
   return JSON.parse(JSON.stringify(policy)) as DnsPolicy;
 }
 
-export function newDnsPolicy(): DnsPolicy {
+export function newDnsPolicy(configId = '', configName = ''): DnsPolicy {
   const resolverId = newResolverId();
   return {
     id: '',
-    name: '',
+    configId,
+    name: configName ? t('pol.dns.defaultPolicyName', { name: configName }) : '',
     revision: '',
     mode: 'local',
     localDns: {
@@ -36,6 +37,7 @@ export function newDnsPolicy(): DnsPolicy {
         protocol: 'udp',
         address: '',
         bootstrapId: '',
+        outbound: { kind: 'builtin', id: 'DIRECT' },
         outboundReq: '',
       }],
       matches: [],

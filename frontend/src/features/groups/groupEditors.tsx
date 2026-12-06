@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Input, Select } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { DownOutlined, ReloadOutlined, UpOutlined } from '@ant-design/icons';
 import type { Configuration, Group, Ref } from '../../bindings/relayloom/internal/domain/resources/models';
 import type { ConfigurationTree, ConfigurationTreeSource } from '../../bindings/relayloom/internal/desktop/models';
 import { refKind as refKindLabel } from '../../shared/catalog';
@@ -13,7 +14,7 @@ import { draftChanged, requireName } from '../../shared/presentation';
 import { ManagementPills } from '../../shared/ownedResource';
 import { CandidatePane, SplitEditorModal, SortableCardList, proxyCategories } from '../../shared/SplitEditor';
 import type { PaneOption } from '../../shared/SplitEditor';
-import { DIRECT_REF, REJECT_REF, refToKey } from '../configurations/configHelpers';
+import { DIRECT_REF, REJECT_REF, refToKey } from '../../shared/refs';
 
 type NamedNode = { id: string; name: string; missing?: boolean };
 
@@ -29,7 +30,7 @@ export function modeLabel(mode: string) {
   return modes().find((item) => item.value === mode)?.label ?? mode;
 }
 
-export function GroupMemberBranch({ target, ancestors, groups, tree, labelForRef, selected, stale, onReselect }: {
+export function GroupMemberBranch({ target, ancestors, groups, tree, labelForRef, selected, stale, onReselect, renderRepair }: {
   target: Ref;
   ancestors: string[];
   groups: Group[];
@@ -38,10 +39,12 @@ export function GroupMemberBranch({ target, ancestors, groups, tree, labelForRef
   selected?: boolean;
   stale?: boolean;
   onReselect?: () => void;
+  renderRepair?: (group: Group, member: Ref) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const source = target.kind === 'source' ? tree.sources?.find((item) => item.id === target.id) : undefined;
   const group = target.kind === 'group' && !ancestors.includes(target.id) ? groups.find((item) => item.id === target.id) : undefined;
+  const owner = groups.find((item) => item.id === ancestors.at(-1));
   const hasChildren = Boolean(source?.nodes?.length || group?.members?.length);
   return <div className="editor-grid">
     <CompactObjectCard title={labelForRef(target)} highlight={selected}
@@ -50,7 +53,19 @@ export function GroupMemberBranch({ target, ancestors, groups, tree, labelForRef
       right={selected ? <Pill tone="accent">{t('res.group.fixedPill')}</Pill> : undefined}
       actions={<>
         {onReselect && <IconButton title={t('cfg.owned.memberRechoose')} icon={<ReloadOutlined />} onClick={onReselect} />}
-        {hasChildren && <Button type="text" size="small" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? 'common.collapse' : 'common.expand')}</Button>}
+        {stale && owner && renderRepair?.(owner, target)}
+        {hasChildren && (
+          <Button
+            type="link"
+            size="small"
+            icon={open ? <UpOutlined /> : <DownOutlined />}
+            iconPlacement="end"
+            aria-expanded={open}
+            onClick={() => setOpen(!open)}
+          >
+            {t(open ? 'common.collapse' : 'common.expand')}
+          </Button>
+        )}
       </>} />
     {open && source && <div className="config-member-branch"><ObjectGrid>
       {(source.nodes ?? []).map((node) => <CompactObjectCard key={node.id} title={node.name} pills={<ManagementPills managed={node.managed} missing={node.missing} />} />)}
@@ -59,7 +74,8 @@ export function GroupMemberBranch({ target, ancestors, groups, tree, labelForRef
       {(group.members ?? []).map((member) => {
         const edge = tree.members?.find((item) => item.groupId === group.id && refToKey(item.target) === refToKey(member));
         return <GroupMemberBranch key={edge?.id ?? refToKey(member)} target={member} groups={groups} tree={tree}
-          labelForRef={labelForRef} ancestors={[...ancestors, group.id]} stale={Boolean(edge?.invalidatedAt)} />;
+          labelForRef={labelForRef} ancestors={[...ancestors, group.id]}
+          stale={Boolean(edge?.invalidatedAt)} renderRepair={renderRepair} />;
       })}
     </div>}
   </div>;

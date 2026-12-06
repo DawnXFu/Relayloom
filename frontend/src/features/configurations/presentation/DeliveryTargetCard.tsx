@@ -43,13 +43,11 @@ export function DeliveryTargetCard({
           />
           {view.subscriptionEnabled && view.subscriptionUrl ? (
             <AddressChip value={view.subscriptionUrl} />
-          ) : (
+          ) : view.subscriptionState !== 'unavailable' ? (
             <span className="rl-muted rl-delivery-address-hint">
-              {view.subscriptionState === 'unavailable'
-                ? t('cfg.detail.delivery.subUnavailable')
-                : t('cfg.detail.delivery.addressPending')}
+              {t('cfg.detail.delivery.addressPending')}
             </span>
-          )}
+          ) : null}
         </div>
 
         <div className="rl-delivery-actions">

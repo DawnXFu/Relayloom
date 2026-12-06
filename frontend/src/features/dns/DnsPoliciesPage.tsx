@@ -1,37 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Space } from 'antd';
-import { CopyOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Select, Space } from 'antd';
+import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { PolicyService } from '../../bindings/relayloom/internal/desktop';
-import type { DnsPolicy } from '../../bindings/relayloom/internal/domain/resources/models';
-import { read, ServiceError } from '../../shared/api';
+import type { Configuration, DnsPolicy } from '../../bindings/relayloom/internal/domain/resources/models';
+import { read } from '../../shared/api';
 import { useConfigurations, useDnsPolicies, useRuleSets } from '../../shared/catalog';
 import { t } from '../../shared/i18nCore';
 import { invalidateScopes, queryScope } from '../../shared/queryKeys';
 import { useAction, useWorkbench } from '../../shared/workbench';
-import { ConfirmImpactModal, ObjectRow } from '../../ui/patterns';
+import { useScopedPolicyPage } from '../../shared/useScopedPolicyPage';
+import { ConfirmImpactModal, ObjectRow, PageToolbar } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button, IconButton, Metadata, Notice, Pill } from '../../ui/primitives';
-import { CatalogPage } from '../../ui/templates';
-import {
-  PolicyCatalogShell,
-  PolicyCopyModal,
-  PolicyScopeNotice,
-  policyDeleteImpacts,
-} from '../policies/PolicyCatalog';
+import { Button, IconButton, Metadata, Notice, Pill, Search } from '../../ui/primitives';
+import { CatalogPage, CollectionPage } from '../../ui/templates';
 import { DnsPolicyDetailPage } from './DnsPolicyDetailPage';
-import {
-  buildDnsCatalogItem,
-  countDnsReferences,
-  filterDnsCatalogItems,
-  formatDnsIssues,
-  resolveDnsScope,
-  validateDnsCopyName,
-} from './presentation/dnsViewModels';
+import { buildDnsCatalogItem } from './presentation/dnsViewModels';
 
 /**
- * Workspace DNS policy catalog + detail. Editing happens on the detail page
- * with a guarded draft; the catalog only navigates, copies and deletes.
+ * Configuration-private DNS policy view: lists configurations with their owned
+ * DNS policies (filtered by config scope like GroupsPage and RoutingPoliciesPage)
+ * and opens the full-page editor bound to the owning configuration.
  */
 export function DnsPoliciesPage() {
   const wb = useWorkbench();
@@ -41,13 +30,13 @@ export function DnsPoliciesPage() {
   const configsQuery = useConfigurations();
   const ruleSetsQuery = useRuleSets();
 
+  const [scope, setScope] = useState<string>(() => wb.intent.configScopeId ?? 'all');
   const [search, setSearch] = useState('');
-  const [creating, setCreating] = useState(false);
-  const [copying, setCopying] = useState<DnsPolicy>();
+  const [creatingForConfigId, setCreatingForConfigId] = useState<string>();
   const [notice, setNotice] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<ConfirmCard>();
 
-  const { fallbackMissingObject, locate, navigate } = wb;
+  const { fallbackMissingObject } = wb;
   const returnTo = wb.intent.returnTo;
   const activeObjectId = wb.intent.page === 'dns' ? wb.intent.objectId : undefined;
   const configScopeId = wb.intent.page === 'dns' ? wb.intent.configScopeId : undefined;
@@ -55,67 +44,63 @@ export function DnsPoliciesPage() {
   const policies = useMemo(() => policiesQuery.data ?? [], [policiesQuery.data]);
   const configurations = useMemo(() => configsQuery.data ?? [], [configsQuery.data]);
 
-  const scopeConfig = configScopeId
-    ? configurations.find((config) => config.id === configScopeId)
-    : undefined;
-  const scopeResolution = useMemo(
-    () => resolveDnsScope(scopeConfig, policies),
-    [scopeConfig, policies],
-  );
-  const scopePolicyId = scopeResolution?.state === 'bound' ? scopeResolution.policy.id : undefined;
-  const detailId = creating ? undefined : (activeObjectId ?? scopePolicyId);
-  const detailPolicy = detailId ? policies.find((policy) => policy.id === detailId) : undefined;
+  useEffect(() => {
+    if (configScopeId) {
+      setScope(configScopeId);
+    } else if (wb.isReturnNavigation && wb.intent.page === 'dns') {
+      setScope('all');
+    }
+  }, [configScopeId, wb.isReturnNavigation, wb.intent.page]);
 
-  const items = useMemo(() => {
-    const knownRuleSetIds = ruleSetsQuery.isSuccess
-      ? new Set((ruleSetsQuery.data ?? []).map((set) => set.id))
-      : undefined;
-    return policies.map((policy) => buildDnsCatalogItem(
-      policy,
-      countDnsReferences(policy.id, configurations),
-      knownRuleSetIds,
-    ));
-  }, [policies, configurations, ruleSetsQuery.data, ruleSetsQuery.isSuccess]);
-  const filteredItems = useMemo(
-    () => filterDnsCatalogItems(items, search),
-    [items, search],
+  const policyById = useMemo(
+    () => new Map(policies.map((policy) => [policy.id, policy])),
+    [policies],
   );
+  const configById = useMemo(
+    () => new Map(configurations.map((cfg) => [cfg.id, cfg])),
+    [configurations],
+  );
+
+  const scopeConfig = configScopeId ? configById.get(configScopeId) : undefined;
+  const scopePolicy = scopeConfig?.dnsPolicyRef
+    ? policyById.get(scopeConfig.dnsPolicyRef)
+    : undefined;
+
+  const autoCreateConfig = (!creatingForConfigId && !activeObjectId && scopeConfig && !scopePolicy && policiesQuery.isSuccess)
+    ? scopeConfig
+    : undefined;
+
+  const detailId = (creatingForConfigId || autoCreateConfig) ? undefined : (activeObjectId ?? scopePolicy?.id);
+  const detailPolicy = detailId ? policyById.get(detailId) : undefined;
+  const detailOwner = detailPolicy
+    ? (configById.get(detailPolicy.configId)
+      ?? configurations.find((cfg) => cfg.dnsPolicyRef === detailPolicy.id)
+      ?? scopeConfig)
+    : undefined;
+
+  const activeCreateConfig = creatingForConfigId
+    ? configById.get(creatingForConfigId)
+    : autoCreateConfig;
 
   useEffect(() => {
-    if (!creating && activeObjectId && policiesQuery.isSuccess && !detailPolicy) {
+    if (!activeCreateConfig && activeObjectId && policiesQuery.isSuccess && !detailPolicy) {
       fallbackMissingObject('dns');
     }
-  }, [creating, activeObjectId, policiesQuery.isSuccess, detailPolicy, fallbackMissingObject]);
+  }, [activeCreateConfig, activeObjectId, policiesQuery.isSuccess, detailPolicy, fallbackMissingObject]);
 
-  const backTarget = returnTo
-    ?? (scopeConfig
-      ? { page: 'configurations' as const, objectId: scopeConfig.id }
-      : { page: 'dns' as const });
-  const backLabel = returnTo
-    ? (returnTo.page === 'configurations' ? t('nav.backToConfig') : t('nav.backToList'))
-    : (scopeConfig ? t('nav.backToConfig') : t('nav.backToList'));
+  const locateTitle = activeCreateConfig ? t('pol.dns.newTitle') : detailPolicy?.name;
+  const cancelCreate = useCallback(() => setCreatingForConfigId(undefined), []);
+  const scopedPage = useScopedPolicyPage({
+    page: 'dns',
+    configurations,
+    configScope: scopeConfig,
+    returnTo,
+    locateTitle,
+    isCreating: Boolean(creatingForConfigId),
+    cancelCreate,
+  });
+  const { backTarget, backLabel, goBack, navigate, navigateAfterCreate, deleteImpacts } = scopedPage;
 
-  function goBack() {
-    if (creating) {
-      wb.guard(() => setCreating(false));
-      return;
-    }
-    navigate(backTarget, { isReturn: true });
-  }
-
-  const locateTitle = creating ? t('pol.dns.newTitle') : detailPolicy?.name;
-  const backObjectId = returnTo?.objectId ?? scopeConfig?.id;
-
-  useEffect(() => {
-    if (locateTitle) {
-      locate({ title: locateTitle, close: goBack });
-      return () => locate(undefined);
-    }
-    locate(undefined);
-    return undefined;
-  }, [locateTitle, backTarget.page, backObjectId, locate, navigate]);
-
-  /** A guard-driven save updates the query cache synchronously; prefer it. */
   function freshPolicy(policy: DnsPolicy): DnsPolicy {
     const cached = client.getQueryData<DnsPolicy[]>(['dnsPolicies']);
     return cached?.find((item) => item.id === policy.id) ?? policy;
@@ -133,11 +118,7 @@ export function DnsPoliciesPage() {
         title: t('pol.page.deleteDns'),
         subject: policy.name,
         description: usage.length > 0 ? t('pol.page.deleteDescribe') : t('pol.page.noDirectRefs'),
-        impacts: policyDeleteImpacts({
-          usage,
-          targetIds: impact.targetIds,
-          configurations,
-        }),
+        impacts: deleteImpacts(usage, impact.targetIds),
         tone: 'danger',
         confirmText: t('pol.action.confirmDelete'),
         onConfirm: async () => {
@@ -159,50 +140,24 @@ export function DnsPoliciesPage() {
     });
   }
 
-  async function copyPolicy(name: string) {
-    if (!copying) return;
-    const issues = validateDnsCopyName(name);
-    if (issues.length > 0) {
-      throw new ServiceError({
-        code: 'INVALID_INPUT',
-        message: formatDnsIssues(issues)[0],
-        fieldIssues: null,
-        diagnosticIds: null,
-        retryable: false,
-      });
-    }
-    await read(PolicyService.CopyDnsPolicy({ id: copying.id, name: name.trim() }));
-    setCopying(undefined);
-    await invalidateScopes(
-      client,
-      queryScope.dnsPolicies,
-      queryScope.ruleSets,
-      queryScope.configurations,
-    );
-  }
-
-  const scopeNotice = (
-    <PolicyScopeNotice
-      page="dns"
-      creating={creating}
-      configScopeId={configScopeId}
-      configsReady={configsQuery.isSuccess}
-      scopeConfig={scopeConfig}
-      scopeState={scopeResolution?.state}
-    />
+  const knownRuleSetIds = useMemo(
+    () => (ruleSetsQuery.isSuccess ? new Set((ruleSetsQuery.data ?? []).map((set) => set.id)) : undefined),
+    [ruleSetsQuery.data, ruleSetsQuery.isSuccess],
   );
 
-  const copyModal = copying ? (
-    <PolicyCopyModal
-      title={t('pol.page.copyDns')}
-      sourceName={copying.name}
-      close={() => setCopying(undefined)}
-      save={copyPolicy}
-    />
-  ) : undefined;
+  const visibleConfigs = useMemo(() => {
+    const scoped = scope === 'all' ? configurations : configurations.filter((cfg) => cfg.id === scope);
+    const q = search.trim().toLocaleLowerCase();
+    if (!q) return scoped;
+    return scoped.filter((cfg) => {
+      const pol = cfg.dnsPolicyRef ? policyById.get(cfg.dnsPolicyRef) : undefined;
+      return cfg.name.toLocaleLowerCase().includes(q)
+        || (pol?.name.toLocaleLowerCase().includes(q) ?? false);
+    });
+  }, [configurations, scope, search, policyById]);
 
-  if (!creating && (detailPolicy || (activeObjectId && policiesQuery.isPending))) {
-    if (!detailPolicy) {
+  if (!activeCreateConfig && (detailPolicy || (activeObjectId && policiesQuery.isPending))) {
+    if (!detailPolicy || !detailOwner) {
       return (
         <CatalogPage
           title={t('pol.page.dnsTitle')}
@@ -215,11 +170,11 @@ export function DnsPoliciesPage() {
       <>
         <DnsPolicyDetailPage
           key={detailPolicy.id}
+          ownerConfig={detailOwner}
           policy={detailPolicy}
           creating={false}
           backLabel={backLabel}
           onBack={goBack}
-          onCopy={(selected) => setCopying(freshPolicy(selected))}
           onDelete={requestDelete}
           onCreated={() => undefined}
           ruleSets={ruleSetsQuery.data ?? []}
@@ -230,24 +185,24 @@ export function DnsPoliciesPage() {
           externalBusy={action.busy}
         />
         <ConfirmImpactModal card={deleteConfirm} close={() => setDeleteConfirm(undefined)} />
-        {copyModal}
       </>
     );
   }
 
-  if (creating) {
+  if (activeCreateConfig) {
     return (
       <>
         <DnsPolicyDetailPage
-          key="new"
+          key={`new-${activeCreateConfig.id}`}
+          ownerConfig={activeCreateConfig}
           creating
-          backLabel={t('nav.backToList')}
+          backLabel={backLabel}
           onBack={goBack}
-          onCopy={() => undefined}
           onDelete={() => undefined}
-          onCreated={() => {
-            setCreating(false);
+          onCreated={(saved) => {
+            setCreatingForConfigId(undefined);
             setNotice(t('pol.dns.notice.created'));
+            navigateAfterCreate(saved.id, activeCreateConfig.id);
           }}
           ruleSets={ruleSetsQuery.data ?? []}
           ruleSetsReady={ruleSetsQuery.isSuccess}
@@ -255,138 +210,142 @@ export function DnsPoliciesPage() {
           loading={ruleSetsQuery.isPending || configsQuery.isPending}
         />
         <ConfirmImpactModal card={deleteConfirm} close={() => setDeleteConfirm(undefined)} />
-        {copyModal}
       </>
     );
   }
 
   return (
     <>
-      <PolicyCatalogShell
+      <CollectionPage
         title={t('pol.page.dnsTitle')}
-        description={scopeConfig
-          ? `${t('pol.page.dnsDescription')} · ${t('pol.scope.context', { name: scopeConfig.name })}`
-          : t('pol.page.dnsDescription')}
+        description={t('pol.page.dnsDescription')}
         back={returnTo || scopeConfig ? { label: backLabel, onClick: goBack } : undefined}
-        newLabel={t('pol.page.newDns')}
-        newDisabled={action.busy}
-        onNew={() => {
-          setSearch('');
-          setCreating(true);
-        }}
-        search={items.length > 0 ? {
-          value: search,
-          placeholder: t('pol.page.searchDns'),
-          onChange: setSearch,
-        } : undefined}
+        toolbar={configurations.length > 0 ? (
+          <PageToolbar
+            search={(
+              <Search
+                value={search}
+                placeholder={t('pol.page.searchDns')}
+                onChange={setSearch}
+              />
+            )}
+            filters={(
+              <Select
+                size="small"
+                aria-label={t('pol.page.dnsTitle')}
+                value={scope}
+                style={{ minWidth: 160 }}
+                options={[
+                  { value: 'all', label: t('grp.scope.all') },
+                  ...configurations.map((cfg) => ({ value: cfg.id, label: cfg.name })),
+                ]}
+                onChange={setScope}
+              />
+            )}
+          />
+        ) : undefined}
         notice={
           <>
             {action.notice}
             {notice && <Notice tone="success" title={notice} closable onClose={() => setNotice('')} />}
-            {scopeNotice}
           </>
         }
-        loading={policiesQuery.isPending || (Boolean(configScopeId) && configsQuery.isPending)}
+        loading={policiesQuery.isPending || configsQuery.isPending}
         error={policiesQuery.error ?? configsQuery.error}
-        empty={!policiesQuery.isPending && filteredItems.length === 0}
-        emptyTitle={search ? t('pol.page.noMatchDns') : t('pol.page.emptyDns')}
-        emptyDescription={search ? t('pol.page.tryAnother') : t('pol.page.emptyHint')}
-        emptyAction={
-          !search ? (
-            <Button variant="primary" icon={<PlusOutlined />} onClick={() => setCreating(true)}>
-              {t('pol.page.newDns')}
-            </Button>
-          ) : undefined
-        }
+        empty={!configsQuery.isPending && visibleConfigs.length === 0}
+        emptyTitle={search ? t('pol.page.noMatchDns') : t('pol.page.emptyNoConfigs')}
+        emptyDescription={search ? t('pol.page.tryAnother') : t('pol.page.emptyNoConfigsHint')}
+        emptyAction={!search ? (
+          <Button variant="primary" onClick={() => navigate({ page: 'configurations' })}>
+            {t('pol.page.goConfigurations')}
+          </Button>
+        ) : undefined}
       >
-        {filteredItems.length > 0 && (
+        {visibleConfigs.length > 0 && (
           <div className="rl-ruleset-list">
-            {filteredItems.map((item) => (
-              <DnsCatalogRow
-                key={item.id}
-                item={item}
-                disabled={action.busy}
-                onOpen={() => navigate({
-                  page: 'dns',
-                  objectId: item.id,
-                  ...(configScopeId ? { configScopeId } : {}),
-                  ...(returnTo ? { returnTo } : {}),
-                })}
-                onCopy={() => {
-                  const policy = policies.find((entry) => entry.id === item.id);
-                  if (policy) setCopying(policy);
-                }}
-                onDelete={() => {
-                  const policy = policies.find((entry) => entry.id === item.id);
-                  if (policy) requestDelete(policy);
-                }}
-              />
-            ))}
+            {visibleConfigs.map((cfg) => {
+              const policy = cfg.dnsPolicyRef ? policyById.get(cfg.dnsPolicyRef) : undefined;
+              if (!policy) {
+                return (
+                  <UnboundDnsRow
+                    key={cfg.id}
+                    config={cfg}
+                    disabled={action.busy}
+                    onCreate={() => setCreatingForConfigId(cfg.id)}
+                  />
+                );
+              }
+              const item = buildDnsCatalogItem(policy, 1, knownRuleSetIds);
+              return (
+                <ObjectRow
+                  key={cfg.id}
+                  title={cfg.name}
+                  description={`${policy.name} · ${t('pol.page.defaultResolver', { name: item.defaultResolverName })}`}
+                  status={(
+                    <Space size={6} wrap>
+                      <Pill tone="accent">{item.modeLabel}</Pill>
+                      {item.upstreamMissing && <Pill tone="warn">{t('pol.dns.noUpstream')}</Pill>}
+                      {item.missingRuleSetCount > 0 && (
+                        <Pill tone="warn">
+                          {t('pol.routing.missingRuleSetCount', { count: item.missingRuleSetCount })}
+                        </Pill>
+                      )}
+                    </Space>
+                  )}
+                  meta={(
+                    <Metadata
+                      items={[
+                        t('pol.page.resolverCount', { count: item.resolverCount }),
+                        t('pol.page.matchCount', { count: item.matchCount }),
+                      ]}
+                    />
+                  )}
+                  onClick={() => navigate({
+                    page: 'dns',
+                    objectId: policy.id,
+                    configScopeId: cfg.id,
+                    returnTo: returnTo ?? { page: 'dns' },
+                  })}
+                  actions={(
+                    <IconButton
+                      title={t('pol.action.delete')}
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={action.busy}
+                      onClick={() => requestDelete(policy)}
+                    />
+                  )}
+                />
+              );
+            })}
           </div>
         )}
-      </PolicyCatalogShell>
+      </CollectionPage>
 
       <ConfirmImpactModal card={deleteConfirm} close={() => setDeleteConfirm(undefined)} />
-      {copyModal}
     </>
   );
 }
 
-function DnsCatalogRow({
-  item,
+function UnboundDnsRow({
+  config,
   disabled,
-  onOpen,
-  onCopy,
-  onDelete,
+  onCreate,
 }: {
-  item: ReturnType<typeof buildDnsCatalogItem>;
+  config: Configuration;
   disabled: boolean;
-  onOpen: () => void;
-  onCopy: () => void;
-  onDelete: () => void;
+  onCreate: () => void;
 }) {
   return (
     <ObjectRow
-      title={item.name}
-      description={t('pol.page.defaultResolver', { name: item.defaultResolverName })}
-      status={(
-        <Space size={6} wrap>
-          <Pill tone="accent">{item.modeLabel}</Pill>
-          {item.upstreamMissing && <Pill tone="warn">{t('pol.dns.noUpstream')}</Pill>}
-          {item.defaultResolverMissing && <Pill tone="warn">{t('pol.dns.defaultMissing')}</Pill>}
-          {item.missingRuleSetCount > 0 && (
-            <Pill tone="warn">
-              {t('pol.routing.missingRuleSetCount', { count: item.missingRuleSetCount })}
-            </Pill>
-          )}
-        </Space>
-      )}
-      meta={(
-        <Metadata
-          items={[
-            t('pol.page.referenceCount', { count: item.referenceCount }),
-            t('pol.page.resolverCount', { count: item.resolverCount }),
-            t('pol.page.matchCount', { count: item.matchCount }),
-          ]}
-        />
-      )}
-      onClick={onOpen}
+      title={config.name}
+      description={t('cfg.config.dns.nativeDefault')}
+      status={<Pill tone="muted">{t('cfg.detail.edit.policyUnbound')}</Pill>}
+      onClick={onCreate}
       actions={(
-        <>
-          <IconButton
-            title={t('pol.action.copy')}
-            icon={<CopyOutlined />}
-            disabled={disabled}
-            onClick={onCopy}
-          />
-          <IconButton
-            title={t('pol.action.delete')}
-            danger
-            icon={<DeleteOutlined />}
-            disabled={disabled}
-            onClick={onDelete}
-          />
-        </>
+        <Button size="sm" variant="primary" icon={<PlusOutlined />} disabled={disabled} onClick={onCreate}>
+          {t('pol.page.configureDns')}
+        </Button>
       )}
     />
   );

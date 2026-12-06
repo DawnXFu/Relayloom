@@ -5,63 +5,9 @@ import type { Configuration } from '../../bindings/relayloom/internal/domain/res
 import { t } from '../../shared/i18nCore';
 import { useWorkbench } from '../../shared/workbench';
 import { DetailModal, PageToolbar } from '../../ui/patterns';
-import type { ConfirmImpactGroup } from '../../ui/patterns';
 import { Button, Field, Notice, Search } from '../../ui/primitives';
 import { CatalogPage } from '../../ui/templates';
 import type { PageId } from '../../shared/navigation';
-import { bindingStateLabel } from '../routing/presentation/routingViewModels';
-
-/** The usage row shape both policy delete-impact previews return. */
-export interface PolicyUsageLike {
-  configName: string;
-  targetSummary?: readonly string[] | null;
-  bindingState: string;
-}
-
-/** "config · format" for a delivery target id, falling back to the raw id. */
-export function targetLabel(targetId: string, configurations: readonly Configuration[]): string {
-  for (const config of configurations) {
-    for (const target of config.targets ?? []) {
-      if (target.id === targetId) return `${config.name} · ${target.format}`;
-    }
-  }
-  return targetId;
-}
-
-/**
- * Groups a delete-impact preview into confirm-card sections: affected
- * configurations first, then the delivery targets that lose their policy.
- */
-export function policyDeleteImpacts({
-  usage,
-  targetIds,
-  configurations,
-}: {
-  usage?: readonly PolicyUsageLike[] | null;
-  targetIds?: readonly string[] | null;
-  configurations: readonly Configuration[];
-}): ConfirmImpactGroup[] {
-  const impacts: ConfirmImpactGroup[] = [];
-  const rows = usage ?? [];
-  if (rows.length > 0) {
-    impacts.push({
-      label: t('pol.page.affectedRefs'),
-      items: rows.map((item) => {
-        const targets = (item.targetSummary ?? []).filter(Boolean).join(t('common.listSeparator'));
-        const state = bindingStateLabel(item.bindingState);
-        return targets ? `${item.configName} · ${state} · ${targets}` : `${item.configName} · ${state}`;
-      }),
-    });
-  }
-  const ids = targetIds ?? [];
-  if (ids.length > 0) {
-    impacts.push({
-      label: t('pol.page.affectedTargets'),
-      items: ids.map((id) => targetLabel(id, configurations)),
-    });
-  }
-  return impacts;
-}
 
 /**
  * The policy catalog scaffold shared by DNS and routing: title, scope/back

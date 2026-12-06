@@ -5,6 +5,10 @@ export function draftChanged<T>(initial: T, current: T) {
   return JSON.stringify(initial) !== JSON.stringify(current);
 }
 
+export function draftEquals<T>(initial: T, current: T) {
+  return !draftChanged(initial, current);
+}
+
 /** Human wording for the automatic subscription refresh interval. */
 export function refreshSummary(minutes: number) {
   if (minutes <= 0) return t('presentation.refresh.off');

@@ -136,6 +136,10 @@
   flex-direction: column;
 }
 
+.workspace main > * {
+  flex-shrink: 0;
+}
+
 .topbar {
   justify-content: space-between;
   padding-inline: var(--rl-space-4) var(--rl-space-6);
@@ -162,8 +166,8 @@
 }
 
 .rl-breadcrumb-link {
-  padding-inline: var(--rl-space-1) !important;
-  height: auto !important;
+  padding-inline: var(--rl-space-1);
+  height: auto;
 }
 
 .rl-nav-notice {
@@ -178,6 +182,28 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sidebar::-webkit-scrollbar,
+.workspace main::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.sidebar::-webkit-scrollbar-track,
+.workspace main::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb,
+.workspace main::-webkit-scrollbar-thumb {
+  background: rgba(123, 135, 148, 0.28);
+  border-radius: var(--rl-radius-pill);
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover,
+.workspace main::-webkit-scrollbar-thumb:hover {
+  background: rgba(123, 135, 148, 0.48);
 }
 
 @media (max-width: 900px) {

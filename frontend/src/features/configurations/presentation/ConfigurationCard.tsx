@@ -69,7 +69,7 @@ export function ConfigurationCard({
             summary.targets.map((target) => (
               <Tooltip key={target.id} title={target.tooltip}>
                 <span className="rl-cfg-target-pill">
-                  <StatusPill tone={target.tone} text={target.shortLabel} />
+                  <StatusPill tone={target.tone} dot={false} text={target.shortLabel} />
                 </span>
               </Tooltip>
             ))

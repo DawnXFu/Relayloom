@@ -113,6 +113,18 @@ export function PreviewImportPackJSON(raw: string): $CancellablePromise<$models.
     return $Call.ByName("relayloom/internal/desktop.PolicyService.PreviewImportPackJSON", raw);
 }
 
+export function ReorderRuleSets(request: $models.ReorderRequest): $CancellablePromise<$models.Result<resources$0.RuleSet[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.ReorderRuleSets", request);
+}
+
+/**
+ * SetRuleSetCategory assigns a category to every listed rule set and returns
+ * the number of sets that changed.
+ */
+export function SetRuleSetCategory(request: $models.RuleSetCategoryRequest): $CancellablePromise<$models.Result<number>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.SetRuleSetCategory", request);
+}
+
 export function UpdateDnsPolicy(draft: $models.DnsPolicyDraft): $CancellablePromise<$models.Result<resources$0.DnsPolicy>> {
     return $Call.ByName("relayloom/internal/desktop.PolicyService.UpdateDnsPolicy", draft);
 }

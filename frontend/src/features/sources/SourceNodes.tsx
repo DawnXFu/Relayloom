@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Button, Table } from 'antd';
 import { DeleteOutlined, EditOutlined, StopOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DefinitionSummary, SourceNodeSummary, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
@@ -9,8 +9,8 @@ import type { Result as DetectionResult } from '../../bindings/relayloom/interna
 import { read } from '../../shared/api';
 import { t, tk } from '../../shared/i18nCore';
 import { detectionUrlHost, diagnosticLabel } from '../../shared/presentation';
-import { queryKeys } from '../../shared/queryKeys';
-import { DataState, ObjectGrid } from '../../ui/patterns';
+import { invalidateScopes, queryKeys, queryScope } from '../../shared/queryKeys';
+import { DataState, DragHandle, ObjectGrid, useSortableOrder } from '../../ui/patterns';
 import { IconButton } from '../../ui/primitives';
 import { NodeCard } from './presentation/NodeCard';
 import { isActiveDetection } from './useSourceDetection';
@@ -56,22 +56,34 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
     return definition.name && definition.name !== node.name ? `${node.name} / ${definition.name}` : node.name;
   }
 
+  const client = useQueryClient();
   const editable = source.manual || source.kind !== 'url';
   const activeTarget = settings.data?.detectionTargets?.find(
     (target) => target.id === settings.data?.activeDetectionTargetId,
   );
   const endpointName = activeTarget?.name ?? detectionUrlHost(settings.data?.detectionUrl);
+  const nodeList = nodes.data ?? [];
+  const sortable = useSortableOrder({
+    items: nodeList,
+    getId: (node) => node.id,
+    scope: `nodes:standalone:${source.id}`,
+    disabled: nodes.isPending,
+    onReorder: async (nodeIds) => {
+      await read(SourceService.ReorderSourceNodes({ sourceId: source.id, nodeIds }));
+      await invalidateScopes(client, queryScope.sources, queryScope.configurations, queryScope.artifact);
+    },
+  });
 
   return (
     <DataState
       loading={nodes.isPending}
       error={nodes.error}
-      empty={!nodes.data?.length}
+      empty={!nodeList.length}
       text={t('src.nodes.emptyTitle')}
       subtext={t('src.nodes.emptySubtext')}
     >
       <ObjectGrid>
-        {(nodes.data ?? []).flatMap((node) => (node.definitions ?? []).map((definition) => {
+        {sortable.orderedItems.flatMap((node) => (node.definitions ?? []).map((definition) => {
           const result = latest.get(definition.id);
           const text = label(node, definition);
           const task = tasks.find((item) => isActiveDetection(item) &&
@@ -84,8 +96,9 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
           const loading = Boolean(task || waitingInBatch || optimistic);
 
           return (
+            <div key={definition.id} {...sortable.getItemProps(node.id)}>
             <NodeCard
-              key={definition.id}
+              leading={<DragHandle {...sortable.getHandleProps(node.id)} />}
               title={text}
               fields={{
                 protocol: definition.protocol,
@@ -110,6 +123,7 @@ export function SourceNodes({ source, tasks, pendingDefs, scopePending, onDetect
                 </>
               }
             />
+            </div>
           );
         }))}
       </ObjectGrid>

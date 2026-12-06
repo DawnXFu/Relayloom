@@ -25,7 +25,7 @@ export function Switch({
       onChange={onChange}
       disabled={disabled}
       loading={loading}
-      size={size}
+      size={size === 'default' ? 'medium' : size}
       aria-label={ariaLabel ?? label}
       className={['rl-switch', className].filter(Boolean).join(' ')}
     />

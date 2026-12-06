@@ -39,6 +39,7 @@ const visualKinds = [
 type RemoteDraft = { url: string; format: string; matchKind: string };
 type SetDraftState = {
   name: string;
+  category: string;
   sourceKind: string;
   atoms: RuleAtom[];
   remote: RemoteDraft;
@@ -63,8 +64,9 @@ function atomCount(count: number): string {
   return t(count === 1 ? 'res.rule.atomCount.one' : 'res.rule.atomCount.many', { count });
 }
 
-export function RuleSetEditor({ existing, onSave, close }: {
+export function RuleSetEditor({ existing, categories = [], onSave, close }: {
   existing?: RuleSet;
+  categories?: string[];
   onSave: (ruleSet: RuleSet) => void | Promise<void>;
   close: () => void;
 }) {
@@ -72,6 +74,7 @@ export function RuleSetEditor({ existing, onSave, close }: {
   const variants = existing?.remoteVariants;
   const [initial] = useState<SetDraftState>(() => ({
     name: existing?.name ?? '',
+    category: existing?.category ?? '',
     sourceKind: existing?.sourceKind ?? 'manual',
     atoms: existing?.atoms ?? [],
     remote: shared ? { url: shared.url, format: shared.format, matchKind: shared.matchKind } : { ...defaultRemote },
@@ -129,6 +132,14 @@ export function RuleSetEditor({ existing, onSave, close }: {
     }
   }
   const nameField = <Field label={t('res.field.name')}><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>;
+  const categoryField = <Field label={t('res.field.category')}><AutoComplete
+    value={draft.category}
+    allowClear
+    placeholder={t('rs.category.pickOrInput')}
+    options={categories.map((cat) => ({ value: cat }))}
+    filterOption={(input, option) => String(option?.value ?? '').toLocaleLowerCase().includes(input.toLocaleLowerCase())}
+    onChange={(category) => setDraft({ ...draft, category: category ?? '' })}
+  /></Field>;
   const sourceField = <Field label={t('res.field.source')}><Select value={draft.sourceKind}
     onChange={changeSource} options={sourceOptions} /></Field>;
   const remoteFields = (value: RemoteDraft, update: (next: RemoteDraft) => void, formats: { value: string; label: string }[], placeholder: string) => <>
@@ -145,7 +156,7 @@ export function RuleSetEditor({ existing, onSave, close }: {
     title={existing ? t('res.sets.editTitle') : t('res.sets.newTitle')}
     dirty={draftChanged(initial, draft)}
     onClose={close}
-    headerBar={<>{nameField}{sourceField}</>}
+    headerBar={<>{nameField}{categoryField}{sourceField}</>}
     onSave={async (override) => {
       const current = override
         ? { ...draft, name: override.name || draft.name, atoms: override.atoms }
@@ -172,6 +183,7 @@ export function RuleSetEditor({ existing, onSave, close }: {
       const next: RuleSet = {
         id: existing?.id || `rs-${crypto.randomUUID()}`,
         name: current.name.trim(),
+        category: current.category.trim() || undefined,
         sourceKind: current.sourceKind,
       };
       if (current.sourceKind === 'remote') {

@@ -53,6 +53,10 @@ export function GetArtifactStatus(request: $models.GroupRequest): $CancellablePr
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetArtifactStatus", request);
 }
 
+export function GetBrokenReferences(request: $models.ConfigurationBrokenRefsRequest): $CancellablePromise<$models.Result<$models.ConfigurationBrokenRefs>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetBrokenReferences", request);
+}
+
 export function GetConfigurationTree(request: $models.ConfigurationTreeRequest): $CancellablePromise<$models.Result<$models.ConfigurationTree>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetConfigurationTree", request);
 }
@@ -139,6 +143,10 @@ export function RefreshConfiguration(request: $models.ConfigurationRefreshReques
 
 export function RefreshSource(request: $models.ConfigurationRefreshRequest): $CancellablePromise<$models.Result<resources$0.Configuration>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.RefreshSource", request);
+}
+
+export function RepairReferences(request: $models.RepairReferencesRequest): $CancellablePromise<$models.Result<$models.RepairReferencesResult>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.RepairReferences", request);
 }
 
 export function ResetSubscriptionCredential(request: $models.GroupRequest): $CancellablePromise<$models.Result<boolean>> {

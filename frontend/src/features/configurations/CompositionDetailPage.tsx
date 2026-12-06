@@ -1,18 +1,19 @@
 import { useMemo, useRef, useState } from 'react';
 import { Input, Space } from 'antd';
-import { ReloadOutlined } from '@ant-design/icons';
+import { EditOutlined, PlusOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Configuration, Ref } from '../../bindings/relayloom/internal/domain/resources/models';
 import { failureMessage, fieldIssueText, read, ServiceError } from '../../shared/api';
-import { useDnsPolicies, useResourceNames, useRoutingPolicies, useRuleSets } from '../../shared/catalog';
+import { refKey, useDnsPolicies, useRoutingPolicies, useRuleSets } from '../../shared/catalog';
 import { t } from '../../shared/i18nCore';
 import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
 import { draftChanged } from '../../shared/presentation';
-import { useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
-import { ConfirmImpactModal, ScopeTags, SectionGroup } from '../../ui/patterns';
+import { ResourcePicker, useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
+import type { PickOption } from '../../shared/workbench';
+import { ConfirmImpactModal, DetailModal, PickerModal, ScopeTags, SectionGroup } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button, Notice, Pill, StatusPill } from '../../ui/primitives';
+import { Button, Field, Notice, Pill, StatusPill } from '../../ui/primitives';
 import { ObjectDetailPage } from '../../ui/templates';
 import { useDiagnostics } from '../../shared/diagnostics';
 import { refToKey } from './configHelpers';
@@ -20,8 +21,8 @@ import type { CompositionPartId } from './presentation/CompositionSummaryCard';
 import { buildCompositionGroup } from './presentation/configurationViewModels';
 import type { DiagnosticLike } from './presentation/configurationViewModels';
 import { CompositionDeliverySection } from './CompositionDeliverySection';
-import { CompositionEditPanel } from './CompositionEditPanel';
 import { CompositionSummaryGrid } from './CompositionSummaryGrid';
+import { BrokenReferencesCard } from './BrokenReferencesCard';
 
 const initialExpandedParts: CompositionPartId[] = ['sources', 'groups', 'routing', 'dns'];
 
@@ -41,7 +42,6 @@ export function CompositionDetailPage({
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
   );
-  const names = useResourceNames();
   const routingPolicies = useRoutingPolicies();
   const dnsPolicies = useDnsPolicies();
   const ruleSets = useRuleSets();
@@ -51,6 +51,8 @@ export function CompositionDetailPage({
   const [error, setError] = useState<unknown>();
   const [expanded, setExpanded] = useState<Set<CompositionPartId>>(() => new Set(initialExpandedParts));
   const [confirmCard, setConfirmCard] = useState<ConfirmCard>();
+  const [renaming, setRenaming] = useState(false);
+  const [scopeModalOpen, setScopeModalOpen] = useState(false);
   const declineConfirm = useRef<(() => void) | undefined>(undefined);
 
   const tree = useQuery({
@@ -119,6 +121,29 @@ export function CompositionDetailPage({
     () => buildCompositionGroup(view, tree.data, scopeNodes, routingPolicy, dnsPolicy, ruleSetNames),
     [view, tree.data, scopeNodes, routingPolicy, dnsPolicy, ruleSetNames],
   );
+
+  const scopePickerOptions: PickOption<Ref>[] = useMemo(() => {
+    const sources = (tree.data?.sources ?? []).filter((src) => !src.missing);
+    const nodes = (tree.data?.sources ?? []).flatMap((item) => item.nodes ?? []).filter((node) => !node.missing);
+    return [
+      ...sources.map((src) => ({
+        key: refKey({ kind: 'source', id: src.id }),
+        value: { kind: 'source', id: src.id },
+        label: src.name,
+        kind: 'source',
+        description: t('catalog.refDescription.source'),
+      })),
+      ...nodes.map((node) => ({
+        key: refKey({ kind: 'node', id: node.id }),
+        value: { kind: 'node', id: node.id },
+        label: node.name,
+        kind: 'node',
+        description: t('catalog.refDescription.node'),
+      })),
+    ];
+  }, [tree.data?.sources]);
+
+  const selectedScopeKeys = (view.scope ?? []).map((ref) => refKey(ref));
 
   async function refresh() {
     await invalidateScopes(
@@ -210,14 +235,7 @@ export function CompositionDetailPage({
   return (
     <>
       <ObjectDetailPage
-        title={
-          <Input
-            className="rl-detail-name-input"
-            value={view.name}
-            aria-label={t('cfg.config.field.name')}
-            onChange={(event) => setDraft({ ...view, name: event.target.value })}
-          />
-        }
+        title={view.name}
         status={
           <Space size={6} wrap>
             <StatusPill
@@ -235,8 +253,17 @@ export function CompositionDetailPage({
         }}
         actions={
           <Space wrap>
-            {tree.data?.remote && (
+            <Button
+              size="sm"
+              icon={<EditOutlined />}
+              disabled={busy}
+              onClick={() => setRenaming(true)}
+            >
+              {t('cfg.config.action.rename')}
+            </Button>
+            {tree.data?.remote ? (
               <Button
+                variant="primary"
                 size="sm"
                 icon={<ReloadOutlined />}
                 loading={action.busy}
@@ -245,7 +272,18 @@ export function CompositionDetailPage({
                   await read(ConfigService.RefreshConfiguration({ configId: cfg.id }));
                 })}
               >
-                {t('cfg.owned.refreshConfig')}
+                {t('cfg.config.action.refreshGenerate')}
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                size="sm"
+                icon={<ThunderboltOutlined />}
+                loading={busy}
+                disabled={changed || busy}
+                onClick={() => void saveDefinition(cfg)}
+              >
+                {t('cfg.config.action.generate')}
               </Button>
             )}
             {changed && (
@@ -292,6 +330,7 @@ export function CompositionDetailPage({
       >
         {tree.data && (
           <>
+            <BrokenReferencesCard key={cfg.id} cfg={cfg} tree={tree.data} disabled={busy || changed} />
             <SectionGroup
               title={t('cfg.detail.composition.title')}
               description={t('cfg.detail.composition.desc')}
@@ -301,31 +340,74 @@ export function CompositionDetailPage({
                 composition={composition}
                 expanded={expanded}
                 onToggle={togglePart}
-              />
-              <CompositionEditPanel
-                cfg={cfg}
-                view={view}
-                composition={composition}
-                changed={changed}
-                busy={busy}
-                remote={Boolean(tree.data.remote)}
-                onDraft={setDraft}
-                onDiscard={() => setDraft(undefined)}
-                onSave={() => void save()}
+                sourcesFooterAction={
+                  <Button
+                    size="sm"
+                    icon={<PlusOutlined />}
+                    disabled={busy || scopePickerOptions.length === 0}
+                    onClick={() => setScopeModalOpen(true)}
+                  >
+                    {t('cfg.detail.edit.scopePick')}
+                  </Button>
+                }
               />
             </SectionGroup>
 
             <CompositionDeliverySection
               cfg={cfg}
+              view={view}
               remote={Boolean(tree.data.remote)}
               changed={changed}
               busy={busy}
               diagnostics={(diagnosticsQuery.data ?? []) as DiagnosticLike[]}
+              onTargetsChange={(selectedFormats) => {
+                const targets = selectedFormats.map((format) => (
+                  view.targets?.find((item) => item.format === format)
+                  ?? cfg.targets?.find((item) => item.format === format)
+                  ?? { id: '', format }
+                ));
+                setDraft({ ...view, targets });
+              }}
+              onDiscard={() => setDraft(undefined)}
+              onSave={() => void save()}
               onGenerate={() => void saveDefinition(cfg)}
             />
           </>
         )}
       </ObjectDetailPage>
+
+      {renaming && (
+        <DetailModal
+          title={t('cfg.config.rename.title')}
+          initial={view.name}
+          close={() => setRenaming(false)}
+          save={async (nextName) => {
+            const trimmed = nextName.trim();
+            if (!trimmed || trimmed === view.name) return;
+            await saveDefinition({ ...view, name: trimmed });
+          }}
+        >
+          {(name, set) => (
+            <Field label={t('cfg.config.field.displayName')}>
+              <Input value={name} onChange={(event) => set(event.target.value)} />
+            </Field>
+          )}
+        </DetailModal>
+      )}
+
+      {scopeModalOpen && (
+        <PickerModal title={t('cfg.detail.edit.scopeLabel')} close={() => setScopeModalOpen(false)}>
+          <ResourcePicker
+            options={scopePickerOptions}
+            selected={selectedScopeKeys}
+            onPick={(ref) => {
+              const exists = (view.scope ?? []).some((item) => item.kind === ref.kind && item.id === ref.id);
+              if (!exists) setDraft({ ...view, scope: [...(view.scope ?? []), ref] });
+            }}
+            onClose={() => setScopeModalOpen(false)}
+          />
+        </PickerModal>
+      )}
 
       <ConfirmImpactModal
         card={confirmCard}

@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { DeleteOutlined, ReloadOutlined, StopOutlined, SwapOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useQuery } from '@tanstack/react-query';
-import { TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { SourceService, TasksService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { ConfigurationTree, ConfigurationTreeSource, SourceSummary } from '../../bindings/relayloom/internal/desktop/models';
 import type { Ref } from '../../bindings/relayloom/internal/domain/resources/models';
 import type { Task as DetectionTask } from '../../bindings/relayloom/internal/application/detection/models';
@@ -9,10 +9,10 @@ import type { Result as DetectionResult } from '../../bindings/relayloom/interna
 import { read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
 import { detectionUrlHost, diagnosticLabel } from '../../shared/presentation';
-import { queryKeys } from '../../shared/queryKeys';
+import { invalidateScopes, queryKeys, queryScope } from '../../shared/queryKeys';
 import { canRestore } from '../../shared/ownedResource';
 import type { ResourceOperation } from '../../shared/ownedResource';
-import { ObjectGrid } from '../../ui/patterns';
+import { DragHandle, ObjectGrid, useSortableOrder } from '../../ui/patterns';
 import { IconButton, Metadata, Notice } from '../../ui/primitives';
 import { NodeCard } from './presentation/NodeCard';
 import { isActiveDetection } from './useSourceDetection';
@@ -21,6 +21,7 @@ import { isActiveDetection } from './useSourceDetection';
 export function ConfigSourceNodes({
   source,
   tree,
+  search = '',
   tasks,
   pendingDefs,
   scopePending,
@@ -31,6 +32,7 @@ export function ConfigSourceNodes({
 }: {
   source: ConfigurationTreeSource;
   tree: ConfigurationTree;
+  search?: string;
   tasks: DetectionTask[];
   pendingDefs: Record<string, number>;
   scopePending: boolean;
@@ -66,7 +68,22 @@ export function ConfigSourceNodes({
     (target) => target.id === settings.data?.activeDetectionTargetId,
   );
   const endpointName = activeTarget?.name ?? detectionUrlHost(settings.data?.detectionUrl);
-  const nodes = source.nodes ?? [];
+  const client = useQueryClient();
+  const allNodes = source.nodes ?? [];
+  const trimmedSearch = search.trim().toLocaleLowerCase();
+  const nodes = trimmedSearch && !source.name.toLocaleLowerCase().includes(trimmedSearch)
+    ? allNodes.filter((node) => node.name.toLocaleLowerCase().includes(trimmedSearch))
+    : allNodes;
+  const sortable = useSortableOrder({
+    items: nodes,
+    getId: (node) => node.id,
+    scope: `nodes:config:${source.id}`,
+    disabled: blocked || nodes.length !== allNodes.length,
+    onReorder: async (nodeIds) => {
+      await read(SourceService.ReorderSourceNodes({ sourceId: source.id, nodeIds }));
+      await invalidateScopes(client, queryScope.sources, queryScope.configurations, queryScope.artifact);
+    },
+  });
 
   if (nodes.length === 0) {
     return <Notice tone="info" title={t('src.nodes.emptyTitle')} description={t('src.nodes.emptySubtext')} />;
@@ -74,7 +91,7 @@ export function ConfigSourceNodes({
 
   return (
     <ObjectGrid>
-      {nodes.map((node) => {
+      {sortable.orderedItems.map((node) => {
         const result = node.definitionId ? latest.get(node.definitionId) : undefined;
         const task = node.definitionId
           ? tasks.find((item) => isActiveDetection(item) && item.scope === 'definition' && item.subjectId === node.definitionId)
@@ -88,8 +105,9 @@ export function ConfigSourceNodes({
         const resource: Ref = { kind: 'node', id: node.id };
 
         return (
+          <div key={node.id} {...sortable.getItemProps(node.id)}>
           <NodeCard
-            key={node.id}
+            leading={<DragHandle {...sortable.getHandleProps(node.id)} />}
             title={node.name}
             missing={node.missing}
             fields={{ managed: node.managed, missing: node.missing }}
@@ -134,6 +152,7 @@ export function ConfigSourceNodes({
               </>
             }
           />
+          </div>
         );
       })}
     </ObjectGrid>

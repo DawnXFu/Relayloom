@@ -10,6 +10,7 @@ import { CountPill } from '../primitives/Badge';
  * Mouse clicks never leave a stale focus ring on the header.
  */
 export function ObjectCard({
+  leading,
   title,
   status,
   meta,
@@ -25,6 +26,7 @@ export function ObjectCard({
   className,
   children,
 }: {
+  leading?: ReactNode;
   title: ReactNode;
   status?: ReactNode;
   meta?: ReactNode;
@@ -73,6 +75,7 @@ export function ObjectCard({
           }
         } : undefined}
       >
+        {leading}
         <div className="entity-card-main">
           <div className="entity-card-line1">
             <span className="entity-card-title">{title}</span>
@@ -141,7 +144,7 @@ export function CompactObjectCard({
       } : undefined}
     >
       <div className="mini-item-main">
-        <Tooltip title={title}><span className="mini-item-name">{title}</span></Tooltip>
+        <span className="mini-item-name" title={title}>{title}</span>
         {pills != null && <div className="mini-item-pills">{pills}</div>}
       </div>
       <div className="mini-item-side" onClick={(event) => event.stopPropagation()}>

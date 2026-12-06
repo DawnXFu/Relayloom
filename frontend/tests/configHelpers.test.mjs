@@ -13,7 +13,6 @@ test('createEmptyConfig builds valid blank and standard starter configurations',
   equal(blank.targets?.length, 1);
   equal(blank.routingPolicyRef, '');
   equal(blank.dnsPolicyRef, '');
-  deepEqual(blank.categoryBindings, {});
   deepEqual(blank.groups, []);
 
   const std = createEmptyConfig('标准', ['mihomo', 'singbox'], 'standard');
@@ -22,11 +21,12 @@ test('createEmptyConfig builds valid blank and standard starter configurations',
   equal(std.routingPolicyRef, '');
   equal(std.dnsPolicyRef, '');
 
-  const preset = standardPresetRoutingPolicy();
-  equal(preset.policy.mode, 'replace');
-  equal(preset.policy.localRules?.length, 1);
-  equal(preset.policy.localRules?.[0].isFinal, true);
-  deepEqual(preset.categoryBindings[preset.policy.localRules?.[0].id], {
+  const preset = standardPresetRoutingPolicy('cfg-1');
+  equal(preset.configId, 'cfg-1');
+  equal(preset.mode, 'replace');
+  equal(preset.localRules?.length, 1);
+  equal(preset.localRules?.[0].isFinal, true);
+  deepEqual(preset.localRules?.[0].outbound, {
     kind: 'group',
     id: std.groups?.[0].id,
   });

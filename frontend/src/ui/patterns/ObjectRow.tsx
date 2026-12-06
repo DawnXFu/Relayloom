@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 export function ObjectRow({
+  leading,
   title,
   description,
   status,
@@ -13,6 +14,7 @@ export function ObjectRow({
   compact,
   className,
 }: {
+  leading?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
   status?: ReactNode;
@@ -46,6 +48,7 @@ export function ObjectRow({
         }
       } : undefined}
     >
+      {leading}
       <div className="rl-object-row-main">
         <div className="rl-object-row-line">
           <span className="rl-object-row-title">{title}</span>

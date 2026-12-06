@@ -7,6 +7,7 @@ import { ruleSourceKind } from '../ruleLabels.ts';
 export type RuleSetLike = {
   id: string;
   name: string;
+  category?: string;
   sourceKind: string;
   revision?: string;
   atoms?: { kind: string; value: string }[] | null;
@@ -67,6 +68,7 @@ export type RuleSetCatalogItem<T extends RuleSetLike = RuleSetLike> = {
   ruleSet: T;
   id: string;
   name: string;
+  category: string;
   sourceKind: string;
   sourceKindLabel: string;
   summary: string;
@@ -194,6 +196,7 @@ export function buildRuleSetCatalogItem<T extends RuleSetLike>(
     ruleSet,
     id: ruleSet.id,
     name: ruleSet.name,
+    category: (ruleSet.category ?? '').trim(),
     sourceKind: ruleSet.sourceKind,
     sourceKindLabel: ruleSourceKind(ruleSet.sourceKind),
     summary: packSetSummary(ruleSet),
@@ -221,17 +224,82 @@ export function formatRuleSetUsageMeta(item: Pick<RuleSetCatalogItem, 'usedByRou
   return meta;
 }
 
+export const UNCATEGORIZED_FILTER = '__uncategorized__';
+
+export type RuleSetCategoryGroup<T extends RuleSetCatalogItem = RuleSetCatalogItem> = {
+  key: string;
+  category: string;
+  label: string;
+  items: T[];
+};
+
+export function collectRuleSetCategories(
+  items: readonly Pick<RuleSetCatalogItem, 'category'>[],
+  extraCategories: readonly string[] = [],
+): string[] {
+  const unique = new Set<string>();
+  for (const item of items) {
+    const trimmed = item.category.trim();
+    if (trimmed) unique.add(trimmed);
+  }
+  for (const raw of extraCategories) {
+    const trimmed = raw.trim();
+    if (trimmed) unique.add(trimmed);
+  }
+  return [...unique].sort((a, b) => a.localeCompare(b));
+}
+
+export function groupRuleSetCatalogItems<T extends RuleSetCatalogItem>(
+  items: readonly T[],
+): RuleSetCategoryGroup<T>[] {
+  const buckets = new Map<string, T[]>();
+  const uncategorized: T[] = [];
+  for (const item of items) {
+    const category = item.category.trim();
+    if (!category) {
+      uncategorized.push(item);
+      continue;
+    }
+    const list = buckets.get(category) ?? [];
+    list.push(item);
+    buckets.set(category, list);
+  }
+  const groups: RuleSetCategoryGroup<T>[] = [...buckets.keys()]
+    .sort((a, b) => a.localeCompare(b))
+    .map((category) => ({
+      key: category,
+      category,
+      label: category,
+      items: buckets.get(category) ?? [],
+    }));
+  if (uncategorized.length > 0) {
+    groups.push({
+      key: UNCATEGORIZED_FILTER,
+      category: '',
+      label: t('rs.category.uncategorized'),
+      items: uncategorized,
+    });
+  }
+  return groups;
+}
+
 export function filterRuleSetCatalogItems<T extends RuleSetCatalogItem>(
   items: readonly T[],
   query: string,
   sourceKindFilter = 'all',
+  categoryFilter = 'all',
 ): T[] {
   const q = query.trim().toLocaleLowerCase();
   return items.filter((item) => {
     if (sourceKindFilter !== 'all' && item.sourceKind !== sourceKindFilter) return false;
+    if (categoryFilter === UNCATEGORIZED_FILTER && item.category !== '') return false;
+    if (categoryFilter !== 'all' && categoryFilter !== UNCATEGORIZED_FILTER && item.category !== categoryFilter) {
+      return false;
+    }
     if (!q) return true;
     return (
       item.name.toLocaleLowerCase().includes(q)
+      || item.category.toLocaleLowerCase().includes(q)
       || item.summary.toLocaleLowerCase().includes(q)
       || item.sourceKindLabel.toLocaleLowerCase().includes(q)
       || item.referencedByPolicyNames.some((name) => name.toLocaleLowerCase().includes(q))

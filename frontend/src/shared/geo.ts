@@ -7,7 +7,7 @@ export const defaultGeoSettings: GeoSettings = {
   mihomoGeoIpUrl: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
   mihomoGeoSiteUrl: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
   mihomoMmdbUrl: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb',
-  mihomoAsnUrl: '',
+  mihomoAsnUrl: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb',
   singboxGeoSiteTemplate: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-{name}.srs',
   singboxGeoIpTemplate: 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-{name}.srs',
 };

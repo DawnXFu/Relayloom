@@ -92,22 +92,30 @@ test('composition view models resolve bindings and expose unbound and missing po
   setLocale('zh-CN');
   const routingPolicy = {
     id: 'rp-1',
+    configId: 'cfg-1',
     name: '工作区分流',
     mode: 'replace',
     localRules: [
-      { id: 'cat-1', name: '分类一', ruleSetIds: ['rs-a'], isFinal: false },
-      { id: 'cat-final', name: '兜底', ruleSetIds: [], isFinal: true },
+      { id: 'cat-1', name: '分类一', ruleSetIds: ['rs-a'], outbound: { kind: 'builtin', id: 'DIRECT' }, isFinal: false },
+      { id: 'cat-final', name: '兜底', ruleSetIds: [], outbound: { kind: 'group', id: 'grp-1' }, isFinal: true },
     ],
     subscriptionRules: [],
   };
   const dnsPolicy = {
     id: 'dp-1',
+    configId: 'cfg-1',
     name: '工作区 DNS',
     mode: 'local',
     localDns: {
       enabled: true,
       defaultResolverId: 'res-1',
-      resolvers: [{ id: 'res-1', name: '主力解析器', protocol: 'https', address: 'https://example.com/dns-query' }],
+      resolvers: [{
+        id: 'res-1',
+        name: '主力解析器',
+        protocol: 'https',
+        address: 'https://example.com/dns-query',
+        outbound: { kind: 'group', id: 'grp-1' },
+      }],
       matches: [],
     },
     subscriptionDns: { enabled: false, defaultResolverId: '', resolvers: [], matches: [] },

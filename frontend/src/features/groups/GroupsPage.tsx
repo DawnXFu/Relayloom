@@ -15,10 +15,11 @@ import { ConfirmImpactModal, PageToolbar, PickerModal, ScopeTags } from '../../u
 import type { ConfirmCard } from '../../ui/patterns';
 import { Button, Search } from '../../ui/primitives';
 import { CollectionPage } from '../../ui/templates';
-import { createGroupFromSource, refToKey } from '../configurations/configHelpers';
+import { createGroupFromSource } from '../../shared/groupHelpers';
+import { refToKey } from '../../shared/refs';
 import { ConfigGroupEditor, QuickGroupFromSourceModal } from './groupEditors';
 import { GroupConfigSection } from './GroupSections';
-import { useOwnedResourceAction } from '../configurations/ownedResourceAction';
+import { useOwnedResourceAction } from '../../shared/ownedResourceAction';
 import { filterConfigGroups } from './presentation/groupViewModels';
 
 export function GroupsPage() {
@@ -120,6 +121,17 @@ export function GroupsPage() {
       });
       if (!proceed) return;
     }
+    await invalidateScopes(client, queryScope.configurations, queryScope.sources, queryScope.ruleSets, queryScope.artifact);
+  }
+
+  async function reorderGroups(config: Configuration, groupIds: string[]) {
+    await read(ConfigService.ApplyConfigurationChange({
+      configId: config.id,
+      expectedRevision: config.revision,
+      kind: 'reorder-groups',
+      resource: { kind: 'configuration', id: config.id },
+      groupIds,
+    }));
     await invalidateScopes(client, queryScope.configurations, queryScope.sources, queryScope.ruleSets, queryScope.artifact);
   }
 
@@ -290,6 +302,7 @@ export function GroupsPage() {
                 scope: (cfg.scope ?? []).filter((item) => refToKey(item) !== refToKey(ref)),
               })),
               onReselectMember: (cfg, group, ref) => action.run(() => updateExistingGroup(cfg, group, [ref])),
+              onReorderGroups: (cfg, groupIds) => reorderGroups(cfg, groupIds),
               onResourceAction: (cfg, op, resource, name) => ownedAction.triggerResourceAction(cfg, op, resource, name),
               onViewConfig: (cfg) => wb.navigate({
                 page: 'configurations',

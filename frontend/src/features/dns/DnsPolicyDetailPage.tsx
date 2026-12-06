@@ -1,45 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Space } from 'antd';
-import { CopyOutlined, DeleteOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { PolicyService } from '../../bindings/relayloom/internal/desktop';
+import { DeleteOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import type {
   Configuration,
   DnsPolicy,
-  DNSDefinition,
-  DNSMatch,
-  DNSResolver,
+  Ref,
   RuleSet,
 } from '../../bindings/relayloom/internal/domain/resources/models';
-import { failureMessage, read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
-import { invalidateScopes, queryKeys, queryScope } from '../../shared/queryKeys';
+import { queryScope } from '../../shared/queryKeys';
 import { dnsRuleSetApplicable } from '../../shared/rulePack';
 import { useVersionedDraft } from '../../shared/useVersionedDraft';
 import { useWorkbench } from '../../shared/workbench';
-import { ConfirmImpactModal, SectionGroup, UsageList } from '../../ui/patterns';
-import type { ConfirmCard, UsageListItem } from '../../ui/patterns';
-import { Button, Metadata, Notice, Pill } from '../../ui/primitives';
+import { ConfirmImpactModal, ResourceLink } from '../../ui/patterns';
+import type { ConfirmCard } from '../../ui/patterns';
+import { Button, Notice, Pill } from '../../ui/primitives';
 import { ObjectDetailPage } from '../../ui/templates';
-import { bindingStateTone, mapPolicyUsage } from '../routing/presentation/routingViewModels';
-import {
-  DnsDefaultResolverSection,
-  DnsMatchesSection,
-  DnsModeSection,
-  DnsResolversSection,
-} from './DnsPolicySections';
-import { newResolverId, resolverSelectOptions } from './dnsSelectors';
-import {
-  asDnsDefinition,
-  cloneDnsPolicy,
-  dnsDraftIssues,
-  dnsLayerSwitch,
-  dnsModeHint,
-  dnsOriginText,
-  newDnsPolicy,
-  persistDnsPolicy,
-} from './dnsEditor';
+import { useConfigOutbounds } from '../../shared/outbound';
 import {
   dnsHasOrigin,
   dnsModeLabel,
@@ -59,17 +38,34 @@ import {
   updateDnsResolver,
 } from './presentation/dnsViewModels';
 import type { DnsDefinitionLike, DnsIssue } from './presentation/dnsViewModels';
+import {
+  asDnsDefinition,
+  cloneDnsPolicy,
+  dnsDraftIssues,
+  dnsLayerSwitch,
+  dnsModeHint,
+  dnsOriginText,
+  newDnsPolicy,
+  persistDnsPolicy,
+} from './dnsEditor';
+import { newResolverId, resolverSelectOptions } from './dnsSelectors';
+import {
+  DnsDefaultResolverSection,
+  DnsMatchesSection,
+  DnsModeSection,
+  DnsResolversSection,
+} from './DnsPolicySections';
 
 /**
- * Full-page DNS policy editor. Kept separate so the draft/query lifecycle
- * remounts cleanly when the selected policy changes.
+ * Full-page configuration-private DNS policy editor.
+ * Every resolver directly edits its Outbound within ownerConfig.
  */
 export function DnsPolicyDetailPage({
+  ownerConfig,
   policy,
   creating,
   backLabel,
   onBack,
-  onCopy,
   onDelete,
   onCreated,
   ruleSets,
@@ -79,11 +75,11 @@ export function DnsPolicyDetailPage({
   externalNotice,
   externalBusy = false,
 }: {
+  ownerConfig: Configuration;
   policy?: DnsPolicy;
   creating: boolean;
   backLabel: string;
   onBack: () => void;
-  onCopy: (policy: DnsPolicy) => void;
   onDelete: (policy: DnsPolicy) => void;
   onCreated: (policy: DnsPolicy) => void;
   ruleSets: RuleSet[];
@@ -95,8 +91,9 @@ export function DnsPolicyDetailPage({
 }) {
   const client = useQueryClient();
   const wb = useWorkbench();
+  const { refLabel, outboundOptions } = useConfigOutbounds(ownerConfig);
 
-  const [initial] = useState<DnsPolicy>(() => cloneDnsPolicy(policy ?? newDnsPolicy()));
+  const [initial] = useState<DnsPolicy>(() => cloneDnsPolicy(policy ?? newDnsPolicy(ownerConfig.id, ownerConfig.name)));
   const [showValidation, setShowValidation] = useState(false);
   const [savedNotice, setSavedNotice] = useState('');
   const [modeNotice, setModeNotice] = useState('');
@@ -114,7 +111,8 @@ export function DnsPolicyDetailPage({
     save: async (next, prior) => {
       const notify = explicitSave.current && !creating;
       explicitSave.current = false;
-      const saved = await persistDnsPolicy({ client, policy, creating, next, prior, onCreated });
+      const withOwner: DnsPolicy = { ...next, configId: ownerConfig.id };
+      const saved = await persistDnsPolicy({ client, policy, creating, next: withOwner, prior, onCreated });
       setShowValidation(false);
       setSavedNotice(notify ? t('pol.dns.notice.saved') : '');
       return saved;
@@ -162,13 +160,6 @@ export function DnsPolicyDetailPage({
     () => new Map(activeResolvers.map((resolver) => [resolver.id, resolver])),
     [activeResolvers],
   );
-
-  const usageQuery = useQuery({
-    queryKey: queryKeys.dnsUsage(policy?.id),
-    queryFn: () => read(PolicyService.GetPolicyUsage({ kind: 'dns_policy', id: policy?.id ?? '' })),
-    enabled: Boolean(policy?.id),
-  });
-
   function issuesFor(next: DnsPolicy, prior: DnsPolicy): DnsIssue[] {
     return dnsDraftIssues(next, creating ? undefined : prior, ruleSetsReady ? ruleSets : undefined);
   }
@@ -181,7 +172,6 @@ export function DnsPolicyDetailPage({
   const locked = saving || externalBusy;
 
   useEffect(() => {
-    // Adopt an externally refreshed revision only while the draft is untouched.
     if (policy) draftState.adopt(cloneDnsPolicy(policy));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [policy?.id, policy?.revision]);
@@ -191,11 +181,11 @@ export function DnsPolicyDetailPage({
     setSavedNotice('');
     setModeNotice('');
     setModeConfirm(undefined);
-  }, [policy?.id]);
+  }, [policy?.id, ownerConfig.id]);
 
   function saveExplicitly() {
     explicitSave.current = true;
-    void draftState.save();
+    void draftState.save(creating);
   }
 
   function setLocal(next: DnsDefinitionLike) {
@@ -226,7 +216,10 @@ export function DnsPolicyDetailPage({
   }
 
   function addResolver() {
-    const resolver = makeDnsResolver(newResolverId);
+    const resolver = {
+      ...makeDnsResolver(newResolverId),
+      outbound: { kind: 'builtin', id: 'DIRECT' } as Ref,
+    };
     let next = insertDnsResolver(localDef, resolver);
     if (!next.defaultResolverId) next = setDnsDefaultResolver(next, resolver.id);
     setLocal(next);
@@ -241,22 +234,11 @@ export function DnsPolicyDetailPage({
 
   const originText = dnsOriginText(draft, configurations);
   const modeHint = dnsModeHint(draft.mode);
-
-  const usageItems: UsageListItem[] = mapPolicyUsage(usageQuery.data).map((item) => ({
-    id: item.id,
-    title: item.configName,
-    subtitle: (
-      <Metadata
-        items={[
-          item.stateLabel,
-          item.targets.length > 0
-            ? t('pol.usage.targets', { targets: item.targets.join(t('common.listSeparator')) })
-            : undefined,
-        ]}
-      />
-    ),
-    status: <Pill tone={bindingStateTone(item.bindingState)}>{item.stateLabel}</Pill>,
-  }));
+  const returnToHere = {
+    page: 'dns' as const,
+    configScopeId: ownerConfig.id,
+    ...(policy?.id ? { objectId: policy.id } : {}),
+  };
 
   const validationNotice = issues.length > 0 && (dirty || showValidation || !creating)
     ? (
@@ -276,10 +258,14 @@ export function DnsPolicyDetailPage({
     <>
       <ObjectDetailPage
         title={creating ? t('pol.dns.newTitle') : (policy?.name ?? draft.name)}
-        description={t('pol.dns.detailDescription')}
+        description={t('pol.dns.ownerDescription', { name: ownerConfig.name })}
         status={(
           <Space size={6} wrap>
             <Pill tone="accent">{dnsModeLabel(draft.mode, hasOrigin)}</Pill>
+            <ResourceLink
+              label={ownerConfig.name}
+              onClick={() => wb.navigate({ page: 'configurations', objectId: ownerConfig.id, returnTo: returnToHere })}
+            />
             {upstreamMissing && <Pill tone="warn">{t('pol.dns.noUpstream')}</Pill>}
           </Space>
         )}
@@ -291,7 +277,7 @@ export function DnsPolicyDetailPage({
               variant="primary"
               icon={<SaveOutlined />}
               loading={saving}
-              disabled={!dirty || locked || issues.length > 0}
+              disabled={(!creating && !dirty) || locked || issues.length > 0}
               onClick={saveExplicitly}
             >
               {t('common.save')}
@@ -305,25 +291,15 @@ export function DnsPolicyDetailPage({
               {t('pol.routing.revert')}
             </Button>
             {!creating && policy && (
-              <>
-                <Button
-                  size="sm"
-                  icon={<CopyOutlined />}
-                  disabled={locked}
-                  onClick={() => wb.guard(() => onCopy(policy))}
-                >
-                  {t('pol.action.copy')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon={<DeleteOutlined />}
-                  disabled={locked}
-                  onClick={() => wb.guard(() => onDelete(policy))}
-                >
-                  {t('pol.action.delete')}
-                </Button>
-              </>
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<DeleteOutlined />}
+                disabled={locked}
+                onClick={() => wb.guard(() => onDelete(policy))}
+              >
+                {t('pol.action.delete')}
+              </Button>
             )}
           </Space>
         )}
@@ -381,7 +357,7 @@ export function DnsPolicyDetailPage({
           name={draft.name}
           mode={draft.mode}
           hasOrigin={hasOrigin}
-          localEnabled={Boolean(localDef.enabled)}
+          localEnabled={localDef.enabled}
           originText={originText}
           modeHint={modeHint}
           modeNotice={modeNotice}
@@ -398,7 +374,7 @@ export function DnsPolicyDetailPage({
           defaultResolverId={activeDefaultId}
           options={resolverSelectOptions(activeResolvers, activeDefaultId)}
           defaultMissing={defaultMissing}
-          onChange={(id) => editable && setLocal(setDnsDefaultResolver(localDef, id))}
+          onChange={(id) => setLocal(setDnsDefaultResolver(localDef, id))}
         />
 
         <DnsResolversSection
@@ -408,10 +384,10 @@ export function DnsPolicyDetailPage({
           localResolvers={localResolvers}
           follow={draft.mode === 'follow'}
           activeResolverById={activeResolverById}
+          outboundOptions={outboundOptions}
+          outboundLabel={refLabel}
           onAdd={addResolver}
-          onUpdate={(id: string, patch: Partial<DNSResolver>) => {
-            setLocal(updateDnsResolver(localDef, id, patch));
-          }}
+          onUpdate={(id, patch) => setLocal(updateDnsResolver(localDef, id, patch))}
           onRemove={(id) => setLocal(removeDnsResolver(localDef, id))}
           onMove={(from, to) => setLocal(moveDnsResolver(localDef, from, to))}
         />
@@ -428,35 +404,10 @@ export function DnsPolicyDetailPage({
           activeResolvers={activeResolvers}
           localResolvers={localResolvers}
           onAdd={addMatch}
-          onUpdate={(index: number, patch: Partial<DNSMatch>) => {
-            setLocal(updateDnsMatch(localDef, index, patch));
-          }}
+          onUpdate={(index, patch) => setLocal(updateDnsMatch(localDef, index, patch))}
           onRemove={(index) => setLocal(removeDnsMatch(localDef, index))}
           onMove={(from, to) => setLocal(moveDnsMatch(localDef, from, to))}
         />
-
-        {!creating && (
-          <SectionGroup title={t('pol.routing.usageSection')} surface="card">
-            {usageQuery.error != null ? (
-              <Notice tone="error" title={failureMessage(usageQuery.error)} />
-            ) : usageQuery.isPending ? (
-              <span className="muted">{t('app.loading')}</span>
-            ) : (
-              <UsageList
-                items={usageItems}
-                emptyText={t('pol.page.noDirectRefs')}
-                onOpen={(item) => {
-                  if (!policy) return;
-                  wb.navigate({
-                    page: 'configurations',
-                    objectId: item.id,
-                    returnTo: { page: 'dns', objectId: policy.id },
-                  });
-                }}
-              />
-            )}
-          </SectionGroup>
-        )}
       </ObjectDetailPage>
 
       <ConfirmImpactModal card={modeConfirm} close={() => setModeConfirm(undefined)} />

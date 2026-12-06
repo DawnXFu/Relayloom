@@ -14,6 +14,7 @@ export type DnsResolverLike = {
   protocol: string;
   address: string;
   bootstrapId?: string;
+  outbound?: { kind: string; id: string } | null;
   outboundReq?: string;
 };
 
@@ -31,6 +32,7 @@ export type DnsDefinitionLike = {
 
 export type DnsPolicyLike = {
   id: string;
+  configId?: string;
   name: string;
   revision?: string;
   mode: string;

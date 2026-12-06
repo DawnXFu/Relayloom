@@ -22,7 +22,7 @@
 .page-grid,
 .page {
   gap: var(--rl-space-4);
-  flex: 1;
+  flex: 1 0 auto;
 }
 
 .page h2,
@@ -55,6 +55,15 @@
   display: flex;
   flex-direction: column;
   gap: var(--rl-space-2);
+}
+
+.pack-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--rl-space-2);
+  margin: var(--rl-space-3) 0 var(--rl-space-1);
+  font-weight: 600;
+  color: var(--rl-text-primary);
 }
 
 .pack-row {
@@ -103,16 +112,14 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: var(--rl-space-3);
-}
-
-.field-columns {
   align-items: start;
 }
 
 .form-card {
-  background: var(--rl-surface-card);
-  border: 1px solid var(--rl-border-decorative);
-  border-radius: var(--rl-radius-lg);
+  background: var(--rl-card-bg);
+  border: var(--rl-card-border);
+  border-radius: var(--rl-card-radius);
+  box-shadow: var(--rl-card-shadow);
   padding: var(--rl-space-3);
 }
 
@@ -168,7 +175,7 @@
 
 .workspace .ant-table-content {
   overflow-x: auto;
-  overflow-y: hidden !important;
+  overflow-y: hidden;
 }
 
 .workspace .table-actions {

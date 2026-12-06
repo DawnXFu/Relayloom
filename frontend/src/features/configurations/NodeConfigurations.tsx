@@ -201,22 +201,18 @@ export function NodeConfigurations() {
       {create && (
         <DetailModal
           title={t('cfg.config.create')}
+          width={540}
           initial={{ name: '', preset: 'standard' as ConfigPreset, formats: ['mihomo', 'singbox'] as string[] }}
           close={() => setCreate(false)}
           save={async (value) => {
             const definition = createEmptyConfig(value.name.trim(), value.formats, value.preset);
+            const cfg = await read(ConfigService.Create({ definition }));
             if (value.preset === 'standard') {
-              // Workspace policies are workspace-level objects, so the preset
-              // policy is created first and only its id is stored on the config.
-              const preset = standardPresetRoutingPolicy();
-              const policy = await read(PolicyService.CreateRoutingPolicy({
-                definition: preset.policy,
+              await read(PolicyService.CreateRoutingPolicy({
+                definition: standardPresetRoutingPolicy(cfg.id),
                 expectedRevision: '',
               }));
-              definition.routingPolicyRef = policy.id;
-              definition.categoryBindings = preset.categoryBindings;
             }
-            const cfg = await read(ConfigService.Create({ definition }));
             await refresh();
             openConfig(cfg.id);
           }}
@@ -224,7 +220,12 @@ export function NodeConfigurations() {
           {(value, set) => (
             <>
               <Field label={t('cfg.config.field.displayName')}>
-                <Input value={value.name} onChange={(e) => set({ ...value, name: e.target.value })} />
+                <Input
+                  autoFocus
+                  placeholder={t('cfg.config.field.displayName')}
+                  value={value.name}
+                  onChange={(e) => set({ ...value, name: e.target.value })}
+                />
               </Field>
               <Field label={t('cfg.config.field.preset')}>
                 <Radio.Group value={value.preset} onChange={(e) => set({ ...value, preset: e.target.value as ConfigPreset })}>

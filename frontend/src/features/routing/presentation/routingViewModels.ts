@@ -1,4 +1,5 @@
-import { effectiveRoutingRules } from '../../configurations/presentation/configurationViewModels.ts';
+import { bindingStateLabel, effectiveRoutingRules } from '../../../shared/policyHelpers.ts';
+export { bindingStateLabel } from '../../../shared/policyHelpers.ts';
 import { t } from '../../../shared/i18nCore.ts';
 import type { MessageKey, Params } from '../../../shared/i18nCore.ts';
 
@@ -12,11 +13,13 @@ export type RoutingRuleLike = {
   id: string;
   name: string;
   ruleSetIds: string[] | null;
+  outbound?: { kind: string; id: string } | null;
   isFinal: boolean;
 };
 
 export type RoutingPolicyLike = {
   id: string;
+  configId?: string;
   name: string;
   revision?: string;
   mode: string;
@@ -158,6 +161,7 @@ export type RoutingIssueCode =
   | 'rule_name_required'
   | 'rule_name_too_long'
   | 'rule_set_required'
+  | 'outbound_required'
   | 'final_missing'
   | 'multiple_final'
   | 'final_not_last'
@@ -261,6 +265,13 @@ function validateLayer(
         params: { name: rule.name.trim() || t('pol.value.unnamedClassification') },
       });
     }
+    if (rule.outbound !== undefined && (!rule.outbound?.kind || !rule.outbound?.id)) {
+      issues.push({
+        code: 'outbound_required',
+        key: 'pol.validation.outboundRequired',
+        params: { name: rule.name.trim() || t('pol.value.unnamedClassification') },
+      });
+    }
   });
 
   if (finalPolicy === 'forbidden') {
@@ -344,12 +355,29 @@ export function localLayerEditable(mode: string): boolean {
   return mode === 'replace' || mode === 'overlay';
 }
 
-export function makeFinalRule(id: string, name: string): RoutingRuleLike {
-  return { id, name, ruleSetIds: [], isFinal: true };
+export function routingPrerequisites(
+  config: { scope?: readonly unknown[] | null; groups?: readonly unknown[] | null } | undefined,
+  ruleSetsCount: number,
+): { hasOutbounds: boolean; hasRuleSets: boolean; ready: boolean } {
+  const hasOutbounds = Boolean(config && ((config.scope?.length ?? 0) > 0 || (config.groups?.length ?? 0) > 0));
+  const hasRuleSets = ruleSetsCount > 0;
+  return { hasOutbounds, hasRuleSets, ready: hasOutbounds && hasRuleSets };
 }
 
-export function makeLocalRule(id: string, name: string): RoutingRuleLike {
-  return { id, name, ruleSetIds: [], isFinal: false };
+export function makeFinalRule(
+  id: string,
+  name: string,
+  outbound: { kind: string; id: string } = { kind: 'builtin', id: 'DIRECT' },
+): RoutingRuleLike {
+  return { id, name, ruleSetIds: [], outbound, isFinal: true };
+}
+
+export function makeLocalRule(
+  id: string,
+  name: string,
+  outbound: { kind: string; id: string } = { kind: 'builtin', id: 'DIRECT' },
+): RoutingRuleLike {
+  return { id, name, ruleSetIds: [], outbound, isFinal: false };
 }
 
 /** New rules land before the pinned fallback; a second fallback is refused. */
@@ -426,21 +454,6 @@ export type PolicyUsageView = {
   stateLabel: string;
   targets: string[];
 };
-
-export function bindingStateLabel(state: string): string {
-  switch (state) {
-    case 'ok':
-      return t('pol.usage.bindingOk');
-    case 'missing_binding':
-      return t('pol.usage.missingBinding');
-    case 'missing_policy':
-      return t('pol.usage.missingPolicy');
-    case 'incompatible':
-      return t('pol.usage.incompatible');
-    default:
-      return state;
-  }
-}
 
 export function bindingStateTone(state: string): 'success' | 'warn' | 'danger' | 'muted' {
   switch (state) {

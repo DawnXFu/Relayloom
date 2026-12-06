@@ -1,6 +1,6 @@
 import { equal, ok } from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +15,7 @@ function walkFiles(dir) {
 }
 
 const srcRoot = fileURLToPath(new URL('../src/', import.meta.url));
+const featuresRoot = fileURLToPath(new URL('../src/features/', import.meta.url));
 const sourceFiles = walkFiles(srcRoot);
 const codeFiles = sourceFiles.filter((file) => /\.(ts|tsx)$/.test(file));
 const styleFiles = sourceFiles.filter((file) => file.endsWith('.css'));
@@ -73,6 +74,31 @@ test('frontend/src has zero bare sessionStorage reads or writes', () => {
       false,
       `${file} reads or writes sessionStorage directly; route UI state through shared/navigation.ts`,
     );
+  }
+});
+
+test('frontend features do not import from sibling features', () => {
+  const importPattern = /\b(?:from\s*|import\s*(?:\(\s*)?)['"]([^'"]+)['"]/g;
+
+  for (const file of codeFiles) {
+    const sourceFeature = relative(featuresRoot, file).split(sep)[0];
+    if (!sourceFeature || sourceFeature.startsWith('..')) continue;
+
+    const text = readFileSync(file, 'utf8');
+    for (const match of text.matchAll(importPattern)) {
+      const specifier = match[1];
+      if (!specifier.startsWith('.')) continue;
+
+      const target = relative(featuresRoot, resolve(dirname(file), specifier));
+      if (target === '..' || target.startsWith(`..${sep}`) || isAbsolute(target)) continue;
+
+      const targetFeature = target.split(sep)[0];
+      equal(
+        targetFeature,
+        sourceFeature,
+        `${file} imports sibling feature "${targetFeature}" through "${specifier}"`,
+      );
+    }
   }
 });
 

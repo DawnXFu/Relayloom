@@ -32,8 +32,7 @@ function Root() {
   useEffect(() => {
     if (isLocale(effective)) setLocale(effective);
   }, [effective]);
-  return <ConfigProvider theme={relayloomTheme} locale={locale === 'zh-CN' ? zhCN : enUS}
-    getPopupContainer={(trigger) => (trigger?.closest('.ant-modal-content, .ant-drawer-body, .workspace main') as HTMLElement | null) ?? document.body}>
+  return <ConfigProvider theme={relayloomTheme} button={{ autoInsertSpace: false }} locale={locale === 'zh-CN' ? zhCN : enUS}>
     <App>
       <I18nProvider locale={locale} onChange={setLocale}>
         <WorkbenchProvider><AppShell /></WorkbenchProvider>

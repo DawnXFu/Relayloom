@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Checkbox, Space } from 'antd';
 import { ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService } from '../../bindings/relayloom/internal/desktop';
@@ -23,17 +24,25 @@ import { TargetBadgeFormats } from './targetFormats';
  */
 export function CompositionDeliverySection({
   cfg,
+  view,
   remote,
   changed,
   busy,
   diagnostics,
+  onTargetsChange,
+  onDiscard,
+  onSave,
   onGenerate,
 }: {
   cfg: Configuration;
+  view: Configuration;
   remote: boolean;
   changed: boolean;
   busy: boolean;
   diagnostics: DiagnosticLike[];
+  onTargetsChange: (formats: string[]) => void;
+  onDiscard: () => void;
+  onSave: () => void;
   onGenerate: () => void;
 }) {
   const wb = useWorkbench();
@@ -79,6 +88,25 @@ export function CompositionDeliverySection({
       }
     >
       {action.notice}
+      <div className="rl-delivery-formats-bar">
+        <span className="rl-delivery-formats-label">{t('cfg.config.field.formats')}</span>
+        <Checkbox.Group
+          value={(view.targets ?? []).map((item) => item.format)}
+          disabled={busy}
+          options={Object.entries(TargetBadgeFormats).map(([value, label]) => ({ value, label }))}
+          onChange={(selectedFormats) => onTargetsChange(selectedFormats.map(String))}
+        />
+        {changed && (
+          <Space size={6} className="rl-delivery-formats-actions">
+            <Button size="sm" disabled={busy} onClick={onDiscard}>
+              {t('cfg.detail.edit.discard')}
+            </Button>
+            <Button variant="primary" size="sm" loading={busy} onClick={onSave}>
+              {t('cfg.detail.edit.applyTargets')}
+            </Button>
+          </Space>
+        )}
+      </div>
       <DataState
         empty={(cfg.targets ?? []).length === 0}
         text={t('cfg.config.targets.none')}
@@ -133,6 +161,7 @@ function DeliveryTargetRow({
   );
   const [rotateConfirm, setRotateConfirm] = useState<ConfirmCard>();
   const [exportConfirm, setExportConfirm] = useState<ConfirmCard>();
+  const [overwriteConfirm, setOverwriteConfirm] = useState<ConfirmCard>();
 
   const request = { id: target.id };
   const artifact = useQuery({
@@ -189,7 +218,32 @@ function DeliveryTargetRow({
       tone: 'warning',
       confirmText: t('cfg.target.export.choosePath'),
       onConfirm: async () => {
-        await read(ConfigService.ExportArtifact({ targetId: target.id, expectedDigest: digest, confirmSecrets: true }));
+        const result = await read(ConfigService.ExportArtifact({
+          targetId: target.id,
+          expectedDigest: digest,
+          confirmSecrets: true,
+        }));
+        if (result.overwriteRequired && result.path) {
+          const targetPath = result.path;
+          setOverwriteConfirm({
+            title: t('cfg.target.export.overwriteTitle'),
+            subject: targetPath,
+            description: t('cfg.target.export.overwriteDesc'),
+            tone: 'danger',
+            confirmText: t('cfg.target.export.overwriteConfirm'),
+            onConfirm: async () => {
+              await read(ConfigService.ExportArtifact({
+                targetId: target.id,
+                expectedDigest: digest,
+                confirmSecrets: true,
+                path: targetPath,
+                overwrite: true,
+              }));
+              await invalidateScopes(client, queryScope.configurations, queryScope.artifact);
+            },
+          });
+          return;
+        }
         await invalidateScopes(client, queryScope.configurations, queryScope.artifact);
       },
     });
@@ -226,6 +280,7 @@ function DeliveryTargetRow({
       />
       <ConfirmImpactModal card={rotateConfirm} close={() => setRotateConfirm(undefined)} />
       <ConfirmImpactModal card={exportConfirm} close={() => setExportConfirm(undefined)} />
+      <ConfirmImpactModal card={overwriteConfirm} close={() => setOverwriteConfirm(undefined)} />
     </>
   );
 }

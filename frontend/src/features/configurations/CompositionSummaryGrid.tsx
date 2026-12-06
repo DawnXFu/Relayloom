@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import {
   BranchesOutlined,
   CloudOutlined,
@@ -5,7 +6,7 @@ import {
   GlobalOutlined,
 } from '@ant-design/icons';
 import type { Configuration } from '../../bindings/relayloom/internal/domain/resources/models';
-import { t } from '../../shared/i18nCore';
+import { t, tk } from '../../shared/i18nCore';
 import { useWorkbench } from '../../shared/workbench';
 import { Pill } from '../../ui/primitives';
 import { CompositionSummaryCard } from './presentation/CompositionSummaryCard';
@@ -23,11 +24,13 @@ export function CompositionSummaryGrid({
   composition,
   expanded,
   onToggle,
+  sourcesFooterAction,
 }: {
   cfg: Configuration;
   composition: CompositionView;
   expanded: Set<CompositionPartId>;
   onToggle: (part: CompositionPartId) => void;
+  sourcesFooterAction?: ReactNode;
 }) {
   const wb = useWorkbench();
   const returnToSelf = { page: 'configurations' as const, objectId: cfg.id };
@@ -44,6 +47,7 @@ export function CompositionSummaryGrid({
         icon={<CloudOutlined />}
         expanded={expanded.has('sources')}
         onToggle={() => onToggle('sources')}
+        footerActions={sourcesFooterAction}
         resourceLink={{
           label: t('cfg.detail.sources.manageLink'),
           onClick: () => wb.navigate({ page: 'sources', configScopeId: cfg.id, returnTo: returnToSelf }),
@@ -98,7 +102,7 @@ export function CompositionSummaryGrid({
               <div className="rl-comp-row" key={group.id}>
                 <div className="rl-comp-row-main">
                   <span className="rl-comp-row-title">{group.name}</span>
-                  <Pill tone="accent">{group.mode}</Pill>
+                  <Pill tone="accent">{tk(`res.group.mode.${group.mode}`, undefined, group.mode)}</Pill>
                   {group.invalidCount > 0 && (
                     <Pill tone="warn">
                       {t('cfg.detail.groups.invalidMembers', { count: group.invalidCount })}
@@ -156,12 +160,14 @@ export function CompositionSummaryGrid({
                 {t('cfg.detail.routing.moreRules', { count: composition.routing.remainingCount })}
               </span>
             )}
-            <div className="rl-comp-row">
-              <span className="rl-muted">{t('cfg.detail.routing.finalOutbound')}</span>
-              <Pill tone={composition.routing.finalOutboundMissing ? 'warn' : undefined}>
-                {composition.routing.finalOutboundLabel}
-              </Pill>
-            </div>
+            {!composition.routing.previewRules.some((rule) => rule.isFinal) && (
+              <div className="rl-comp-row">
+                <span className="rl-muted">{t('cfg.detail.routing.finalOutbound')}</span>
+                <Pill tone={composition.routing.finalOutboundMissing ? 'warn' : undefined}>
+                  {composition.routing.finalOutboundLabel}
+                </Pill>
+              </div>
+            )}
           </div>
         )}
       </CompositionSummaryCard>

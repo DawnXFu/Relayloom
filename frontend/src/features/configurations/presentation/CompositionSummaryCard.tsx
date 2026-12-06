@@ -17,6 +17,7 @@ export function CompositionSummaryCard({
   icon,
   expanded,
   onToggle,
+  footerActions,
   resourceLink,
   children,
 }: {
@@ -26,6 +27,7 @@ export function CompositionSummaryCard({
   icon: ReactNode;
   expanded: boolean;
   onToggle: () => void;
+  footerActions?: ReactNode;
   resourceLink: { label: string; onClick: () => void; disabled?: boolean };
   children: ReactNode;
 }) {
@@ -59,12 +61,15 @@ export function CompositionSummaryCard({
         <div id={bodyId} className="rl-comp-card-body">
           <div className="rl-comp-card-content">{children}</div>
           <div className="rl-comp-card-footer">
-            <ResourceLink
-              label={resourceLink.label}
-              disabled={resourceLink.disabled}
-              align="bottom-end"
-              onClick={resourceLink.onClick}
-            />
+            {footerActions}
+            <div className="rl-comp-card-footer-link">
+              <ResourceLink
+                label={resourceLink.label}
+                disabled={resourceLink.disabled}
+                align="bottom-end"
+                onClick={resourceLink.onClick}
+              />
+            </div>
           </div>
         </div>
       )}

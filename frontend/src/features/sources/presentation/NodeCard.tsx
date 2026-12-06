@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { Tooltip } from 'antd';
 import { t } from '../../../shared/i18nCore';
 import type { ProbeResultLike } from '../../../shared/presentation';
 import { StatusPill } from '../../../ui/primitives';
@@ -13,6 +12,7 @@ import { ProbeResultBadge } from './ProbeBadge';
  * Never mixes node metadata into a flat row of identical tags.
  */
 export function NodeCard({
+  leading,
   title,
   fields: fieldInput,
   missing,
@@ -22,6 +22,7 @@ export function NodeCard({
   actions,
   onClick,
 }: {
+  leading?: ReactNode;
   title: string;
   fields: NodeCardFieldInput;
   missing?: boolean;
@@ -52,9 +53,8 @@ export function NodeCard({
       } : undefined}
     >
       <div className="rl-node-card-head">
-        <Tooltip title={title}>
-          <span className="rl-node-card-title">{title}</span>
-        </Tooltip>
+        {leading}
+        <span className="rl-node-card-title" title={title}>{title}</span>
         <div className="rl-node-card-status" onClick={(event) => event.stopPropagation()}>
           {missing ? (
             <StatusPill tone="warning" text={t('cfg.owned.missing')} />
@@ -69,18 +69,24 @@ export function NodeCard({
       </div>
 
       <dl className="rl-node-facts">
-        <div className="rl-node-fact">
-          <dt>{t('src.node.field.protocol')}</dt>
-          <dd className="rl-node-fact-protocol">{fields.protocol}</dd>
-        </div>
-        <div className="rl-node-fact">
-          <dt>{t('src.node.field.transport')}</dt>
-          <dd>{fields.encryptionTransport}</dd>
-        </div>
-        <div className="rl-node-fact">
-          <dt>{t('src.node.field.params')}</dt>
-          <dd>{fields.parameters}</dd>
-        </div>
+        {fields.protocol !== '—' && (
+          <div className="rl-node-fact">
+            <dt>{t('src.node.field.protocol')}</dt>
+            <dd className="rl-node-fact-protocol">{fields.protocol}</dd>
+          </div>
+        )}
+        {fields.encryptionTransport !== '—' && (
+          <div className="rl-node-fact">
+            <dt>{t('src.node.field.transport')}</dt>
+            <dd>{fields.encryptionTransport}</dd>
+          </div>
+        )}
+        {fields.parameters !== '—' && (
+          <div className="rl-node-fact">
+            <dt>{t('src.node.field.params')}</dt>
+            <dd>{fields.parameters}</dd>
+          </div>
+        )}
       </dl>
 
       {actions != null && (

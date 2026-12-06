@@ -1,6 +1,6 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { PolicyService } from '../../bindings/relayloom/internal/desktop';
-import type { Configuration, RoutingPolicy } from '../../bindings/relayloom/internal/domain/resources/models';
+import type { Configuration, Ref, RoutingPolicy } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
 import { t } from '../../shared/i18nCore';
 import { invalidateScopes, queryScope } from '../../shared/queryKeys';
@@ -16,16 +16,22 @@ export function cloneRoutingPolicy(policy: RoutingPolicy): RoutingPolicy {
   return JSON.parse(JSON.stringify(policy)) as RoutingPolicy;
 }
 
-export function newRoutingPolicy(): RoutingPolicy {
+export function newRoutingPolicy(
+  configId = '',
+  configName = '',
+  defaultOutbound: Ref = { kind: 'builtin', id: 'DIRECT' },
+): RoutingPolicy {
   return {
     id: '',
-    name: '',
+    configId,
+    name: configName ? t('pol.routing.defaultPolicyName', { name: configName }) : '',
     revision: '',
     mode: 'replace',
     localRules: [{
       id: newRuleId(),
       name: t('pol.routing.defaultFinalName'),
       ruleSetIds: [],
+      outbound: { ...defaultOutbound },
       isFinal: true,
     }],
     subscriptionRules: [],

@@ -119,6 +119,7 @@ test('tokens.css and tokens.ts/theme.ts define and synchronize all required sema
   }
 
   ok(css.includes('@media (prefers-reduced-motion: reduce)'), 'tokens.css must degrade motion on prefers-reduced-motion');
+  equal(/animation-duration\s*:\s*0\.01ms/i.test(css), false, 'tokens.css must not override AntD CSSMotion with universal 0.01ms animation-duration');
   equal(/#[0-9a-fA-F]{3,8}\b/.test(themeTs), false, 'theme.ts must reference semanticTokens rather than hardcoded hex values');
 });
 
@@ -143,4 +144,10 @@ test('moved reorders items immutably and handles edge indices safely', () => {
   deepEqual(moved(source, -1, 1), ['a', 'b', 'c']);
   deepEqual(moved(source, 0, 99), ['a', 'b', 'c']);
   deepEqual(source, ['a', 'b', 'c']);
+});
+
+test('style.css clips html/body overflow so body-portaled tooltips cannot spawn viewport scrollbars', () => {
+  const styleCss = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  ok(/html,\s*body\s*\{[^}]*overflow:\s*(clip|hidden)\s*;/s.test(styleCss), 'html, body must clip overflow');
+  equal(/html,\s*body\s*\{[^}]*overflow:\s*visible\s*;/s.test(styleCss), false, 'html, body must not use overflow: visible');
 });

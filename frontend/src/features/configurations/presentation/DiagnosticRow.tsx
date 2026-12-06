@@ -16,6 +16,8 @@ export function DiagnosticRow({
   onNavigate?: (intent: NavigationIntent) => void;
 }) {
   const severityLabel = t(diagnostic.severity === 'error' ? 'diagPage.severity.error' : 'diagPage.severity.warning');
+  const locationLabel = diagnostic.location === 'rules' ? t('cfg.detail.routing.title') : diagnostic.location;
+  const detailText = [diagnostic.reason, diagnostic.impact].filter(Boolean).join(' ');
 
   return (
     <div className={['rl-diagnostic-row', `rl-severity-${diagnostic.severity}`].join(' ')}>
@@ -23,10 +25,9 @@ export function DiagnosticRow({
         <div className="rl-diagnostic-head">
           <StatusPill tone={diagnostic.severity === 'error' ? 'error' : 'warning'} text={severityLabel} />
           <strong className="rl-diagnostic-title">{diagnostic.title}</strong>
-          <span className="rl-diagnostic-loc">{diagnostic.location}</span>
+          {locationLabel && <span className="rl-diagnostic-loc">{locationLabel}</span>}
         </div>
-        {diagnostic.reason && <div className="rl-diagnostic-reason">{diagnostic.reason}</div>}
-        {diagnostic.impact && <div className="rl-diagnostic-impact">{diagnostic.impact}</div>}
+        {detailText && <div className="rl-diagnostic-reason">{detailText}</div>}
       </div>
       {diagnostic.repairIntent && onNavigate && (
         <div className="rl-diagnostic-action">

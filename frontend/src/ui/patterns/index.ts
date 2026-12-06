@@ -18,4 +18,6 @@ export { DetailModal } from './DetailModal';
 export { PickerModal } from './PickerModal';
 export { DataState } from './DataState';
 export { moved, OrderControls, OrderRow } from './OrderRow';
+export { DragHandle, useSortableOrder } from './sortable';
+export type { DragHandleProps, SortableItemProps, SortableOptions } from './sortable';
 export { ScopeTags } from './ScopeTags';

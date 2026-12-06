@@ -26,8 +26,9 @@ export function ClearLogs(): $CancellablePromise<$models.Result<boolean>> {
 }
 
 /**
- * CloseToTray reports whether closing the main window should hide it. The
- * default is to keep running in the tray; an explicit "quit" behavior exits.
+ * CloseToTray reports whether closing the main window should hide it. It reads
+ * the cached atomic preference without acquiring workspace.mu so the Win32 UI
+ * thread in WindowClosing can never stall behind background work.
  */
 export function CloseToTray(): $CancellablePromise<boolean> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.CloseToTray");

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { ServiceError, failureMessage } from './api';
-import { draftChanged } from './presentation';
+import { draftEquals } from './presentation';
 import { serviceFieldIssues, type ServiceFieldIssue } from './useServiceMutation';
 import { useDraftGuard } from './workbench';
 
@@ -43,7 +43,7 @@ export interface VersionedDraft<T> {
   /** Drops local edits and returns to the server revision. */
   reset: () => void;
   /** Persists the draft; resolves `true` when the baseline moved. */
-  save: () => Promise<boolean>;
+  save: (force?: boolean) => Promise<boolean>;
   clearConflict: () => void;
   /** Dismisses the inline error without touching the draft. */
   clearError: () => void;
@@ -66,10 +66,10 @@ export function useVersionedDraft<T>(initial: T, options: VersionedDraftOptions<
 
   // Refs keep the registered guard pointed at the newest callbacks without
   // re-registering mid-edit.
-  const current = useRef({ options, equals: options.equals ?? draftChanged, draft, baseline });
+  const current = useRef({ options, equals: options.equals ?? draftEquals, draft, baseline });
   current.current = {
     options,
-    equals: options.equals ?? draftChanged,
+    equals: options.equals ?? draftEquals,
     draft,
     baseline,
   };
@@ -116,10 +116,10 @@ export function useVersionedDraft<T>(initial: T, options: VersionedDraftOptions<
   }, []);
 
   // Latest values via refs so the guard is not re-registered mid-edit.
-  const save = useCallback(async (): Promise<boolean> => {
+  const save = useCallback(async (force = false): Promise<boolean> => {
     const { options: opts, equals: eq } = current.current;
     if (!opts.save) return false;
-    if (eq(current.current.baseline, current.current.draft)) return true;
+    if (!force && eq(current.current.baseline, current.current.draft)) return true;
     if (opts.beforeSave && !opts.beforeSave(current.current.draft, current.current.baseline)) {
       return false;
     }

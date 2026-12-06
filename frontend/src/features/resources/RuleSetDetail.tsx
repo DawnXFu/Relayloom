@@ -54,6 +54,7 @@ export function RuleSetDetail({
       status={
         <Space size={6} wrap>
           <Pill tone="accent">{item.sourceKindLabel}</Pill>
+          {item.category && <Pill tone="muted">{item.category}</Pill>}
         </Space>
       }
       back={{ label: backLabel, onClick: onBack }}
@@ -88,11 +89,12 @@ export function RuleSetDetail({
         <Metadata
           items={[
             `${t('rs.detail.sourceKind')}: ${item.sourceKindLabel}`,
+            `${t('rs.detail.category')}: ${item.category || t('rs.category.uncategorized')}`,
             item.summary,
             t('rs.usage.count', { count: item.referenceCount }),
           ]}
         />
-        <InsetRegion title={item.summary}>
+        <InsetRegion>
           {item.previewLines.length === 0 ? (
             <span className="muted">{t('res.rule.noPreview')}</span>
           ) : (

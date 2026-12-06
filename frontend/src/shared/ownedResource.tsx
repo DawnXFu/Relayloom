@@ -2,14 +2,15 @@ import type { ConfigurationTree } from '../bindings/relayloom/internal/desktop/m
 import type { Ref } from '../bindings/relayloom/internal/domain/resources/models';
 import { Pill } from '../ui/primitives';
 import { t } from './i18nCore';
+import { suppressedResourceOperation } from './referenceRepairModel';
 
 /** Operations offered on a resource that a configuration may own. */
-export type ResourceOperation = 'take-over' | 'restore-management' | 'delete-resource';
+export type ResourceOperation = 'take-over' | 'restore-management' | 'delete-resource' | 'purge-suppressed';
 export type ResourceAction = (kind: ResourceOperation, resource: Ref, name: string) => void;
 
 /** Whether the tree still records a user override for `resource`. */
 export function canRestore(tree: ConfigurationTree, resource: Ref) {
-  return (tree.restorable ?? []).some((item) => item.kind === resource.kind && item.id === resource.id);
+  return suppressedResourceOperation(tree, resource) === 'restore-management';
 }
 
 /** Management-state pills shared by source, group and member cards. */

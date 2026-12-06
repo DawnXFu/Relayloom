@@ -5,9 +5,12 @@ import { setLocale } from '../src/shared/i18nCore.ts';
 import { matchesSourceSearch, splitNodeCardFields } from '../src/features/sources/presentation/nodeCardModel.ts';
 import { analyzeConfigGroups, filterConfigGroups } from '../src/features/groups/presentation/groupViewModels.ts';
 import {
+  UNCATEGORIZED_FILTER,
   buildRuleSetCatalogItem,
+  collectRuleSetCategories,
   filterRuleSetCatalogItems,
   formatRuleSetUsageMeta,
+  groupRuleSetCatalogItems,
 } from '../src/features/resources/presentation/ruleSetViewModels.ts';
 
 test('splitNodeCardFields strictly separates protocol, encryption/transport, and other parameters', () => {
@@ -185,11 +188,25 @@ test('buildRuleSetCatalogItem and filterRuleSetCatalogItems aggregate references
   equal(filterRuleSetCatalogItems(items, '', 'remote').length, 1);
   equal(filterRuleSetCatalogItems(items, 'Dual', 'all').length, 1);
   equal(filterRuleSetCatalogItems(items, '办公主力', 'all').length, 1);
+
+  const catA = buildRuleSetCatalogItem({ id: 'rs-a', name: 'Netflix', category: '流媒体', sourceKind: 'geo' });
+  const catB = buildRuleSetCatalogItem({ id: 'rs-b', name: 'OpenAI', category: 'AI 服务', sourceKind: 'geo' });
+  const catNone = buildRuleSetCatalogItem({ id: 'rs-c', name: 'Custom', sourceKind: 'manual' });
+  const catItems = [catA, catB, catNone];
+
+  deepEqual(collectRuleSetCategories(catItems, ['自定义', '流媒体']), ['AI 服务', '流媒体', '自定义'].sort((a, b) => a.localeCompare(b)));
+  const groups = groupRuleSetCatalogItems(catItems);
+  equal(groups.length, 3);
+  equal(groups.at(-1)?.key, UNCATEGORIZED_FILTER);
+  equal(groups.at(-1)?.items.length, 1);
+  equal(filterRuleSetCatalogItems(catItems, '', 'all', '流媒体').length, 1);
+  equal(filterRuleSetCatalogItems(catItems, '', 'all', UNCATEGORIZED_FILTER).length, 1);
+  equal(filterRuleSetCatalogItems(catItems, 'AI 服务', 'all', 'all').length, 1);
 });
 
 test('Phase D feature files avoid hardcoded hex colors, gradients, and wire routes cleanly', () => {
   const phaseDFiles = [
-    '../src/features/configurations/ownedResourceAction.tsx',
+    '../src/shared/ownedResourceAction.tsx',
     '../src/features/sources/presentation/NodeCard.tsx',
     '../src/features/sources/SourceNodes.tsx',
     '../src/features/sources/SourcesPage.tsx',

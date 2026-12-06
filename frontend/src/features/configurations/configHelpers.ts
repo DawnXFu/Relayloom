@@ -3,43 +3,22 @@ import type {
 } from '../../bindings/relayloom/internal/domain/resources/models.ts';
 import { reorderItems } from '../../shared/editorJson.ts';
 import { t } from '../../shared/i18nCore.ts';
+import { DIRECT_REF, REJECT_REF, refToKey } from '../../shared/refs.ts';
+export { DIRECT_REF, REJECT_REF, keyToRef, refToKey } from '../../shared/refs.ts';
+export { createGroupFromSource } from '../../shared/groupHelpers.ts';
 
 export type ConfigPreset = 'blank' | 'standard';
-
-export const DIRECT_REF: Ref = { kind: 'builtin', id: 'DIRECT' };
-export const REJECT_REF: Ref = { kind: 'builtin', id: 'REJECT' };
 
 /** Deterministic ids used by the standard preset so bindings survive creation. */
 export const STANDARD_PRESET_GROUP_ID = 'grp-proxy';
 export const STANDARD_PRESET_FINAL_RULE_ID = 'rule-final';
 
-export type PresetRoutingPolicy = {
-  policy: RoutingPolicy;
-  categoryBindings: Record<string, Ref>;
-};
-
-export function refToKey(ref?: Ref | null): string {
-  if (!ref || !ref.kind || !ref.id) return '';
-  return `${ref.kind}/${ref.id}`;
-}
-
-export function keyToRef(key: string): Ref {
-  const slash = key.indexOf('/');
-  if (slash <= 0) return { kind: 'builtin', id: 'DIRECT' };
-  return { kind: key.slice(0, slash), id: key.slice(slash + 1) };
-}
-
-/**
- * RoutingRule no longer carries an outbound; the concrete outbound lives on
- * Configuration.CategoryBindings. This helper only guarantees the policy's
- * mandatory single trailing fallback.
- */
 export function ensureFinalRule(rules: RoutingRule[]): RoutingRule[] {
   const nonFinal = rules.filter((rule) => !rule.isFinal);
   const existingFinal = rules.find((rule) => rule.isFinal);
   const finalRule: RoutingRule = existingFinal
     ? { ...existingFinal, ruleSetIds: [], isFinal: true }
-    : { id: STANDARD_PRESET_FINAL_RULE_ID, name: t('cfg.routing.finalDefault'), ruleSetIds: [], isFinal: true };
+    : { id: STANDARD_PRESET_FINAL_RULE_ID, name: t('cfg.routing.finalDefault'), ruleSetIds: [], outbound: { ...DIRECT_REF }, isFinal: true };
   return [...nonFinal, finalRule];
 }
 
@@ -50,34 +29,30 @@ export function reorderRoutingRules(rules: RoutingRule[], from: number, to: numb
   return [...reorderItems(nonFinal, from, to), finalRule];
 }
 
-/** Standard preset needs one workspace routing policy bound to its private group. */
-export function standardPresetRoutingPolicy(): PresetRoutingPolicy {
+/** Standard preset builds one configuration-private routing policy bound to its private group. */
+export function standardPresetRoutingPolicy(configId = ''): RoutingPolicy {
   const finalRule: RoutingRule = {
     id: STANDARD_PRESET_FINAL_RULE_ID,
     name: t('cfg.routing.finalDefault'),
     ruleSetIds: [],
+    outbound: { kind: 'group', id: STANDARD_PRESET_GROUP_ID },
     isFinal: true,
   };
   return {
-    policy: {
-      id: '',
-      name: t('cfg.preset.routingPolicy'),
-      revision: '',
-      mode: 'replace',
-      localRules: [finalRule],
-      subscriptionRules: [],
-      updatedAt: '',
-    },
-    categoryBindings: {
-      [finalRule.id]: { kind: 'group', id: STANDARD_PRESET_GROUP_ID },
-    },
+    id: '',
+    configId,
+    name: t('cfg.preset.routingPolicy'),
+    revision: '',
+    mode: 'replace',
+    localRules: [finalRule],
+    subscriptionRules: [],
+    updatedAt: '',
   };
 }
 
 /**
- * A new manual configuration owns only private resources, policy references and
- * outbound bindings. Policy definitions are created separately through
- * PolicyService so nothing is fabricated in the frontend.
+ * A new manual configuration owns private resources, groups, and private
+ * routing/DNS policies (created via PolicyService with configId).
  */
 export function createEmptyConfig(name: string, formats: string[], preset: ConfigPreset = 'blank'): Configuration {
   const targets = formats.map((format) => ({ id: '', format }));
@@ -96,9 +71,7 @@ export function createEmptyConfig(name: string, formats: string[], preset: Confi
     scope: [],
     groups,
     routingPolicyRef: '',
-    categoryBindings: {},
     dnsPolicyRef: '',
-    resolverOutboundBindings: {},
     connectionPreferences: [],
     targets,
   };
@@ -123,30 +96,6 @@ export function buildOutboundOptions(
     out.push({ key: refToKey(ref), ref, label: node.name, kind: 'node' });
   }
   return out;
-}
-
-export function createGroupFromSource(
-  config: Configuration,
-  source: { id: string; name: string },
-  mode: 'select' | 'urltest' = 'select',
-): Configuration {
-  const scope = [...(config.scope ?? [])];
-  if (!scope.some((ref) => ref.kind === 'source' && ref.id === source.id)) {
-    scope.push({ kind: 'source', id: source.id });
-  }
-  const existingNames = new Set((config.groups ?? []).map((g) => g.name));
-  let name = source.name;
-  let suffix = 2;
-  while (existingNames.has(name)) {
-    name = `${source.name} (${suffix++})`;
-  }
-  const group: Group = {
-    id: `grp-${crypto.randomUUID()}`,
-    name,
-    mode,
-    members: [{ kind: 'source', id: source.id }],
-  };
-  return { ...config, scope, groups: [...(config.groups ?? []), group] };
 }
 
 export function createDefaultResolver(): DNSResolver {

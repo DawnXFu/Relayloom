@@ -9,6 +9,16 @@
   --rl-surface-hover: #F7FAFD;
   --rl-surface-subtle: #F0F3F7;
 
+  /* Shared card surfaces */
+  --rl-card-bg: var(--rl-surface-card);
+  --rl-card-border: 1px solid var(--rl-border-decorative);
+  --rl-card-radius: var(--rl-radius-card);
+  --rl-card-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --rl-card-shadow-hover: 0 2px 8px rgba(16, 24, 40, 0.08);
+  --rl-card-head-bg: var(--rl-surface-region);
+  --rl-card-gap: var(--rl-space-3);
+  --rl-card-pad: var(--rl-space-4);
+
   /* Borders */
   --rl-border-decorative: #E7EBF0;
   --rl-border-control: #768899;
@@ -32,9 +42,9 @@
   --rl-status-success: #24765D;
   --rl-status-success-bg: #F0FAF5;
   --rl-status-success-border: #C9E7DB;
-  --rl-status-warning: #905B19;
-  --rl-status-warning-bg: #FDF7EC;
-  --rl-status-warning-border: #F0DCB8;
+  --rl-status-warning: #B45309;
+  --rl-status-warning-bg: #FFFBEB;
+  --rl-status-warning-border: #FDE68A;
   --rl-status-error: #B44343;
   --rl-status-error-bg: #FDF2F2;
   --rl-status-error-border: #F2CCCC;
@@ -46,8 +56,8 @@
   --rl-latency-bad: #D93025;
 
   /* Focus ring */
-  --rl-focus-ring: 0 0 0 2px rgba(33, 111, 174, 0.28);
-  --rl-focus-outline: 2px solid var(--rl-brand-primary);
+  --rl-focus-ring: 0 0 0 2px rgba(33, 111, 174, 0.24);
+  --rl-focus-outline: 1.5px solid rgba(33, 111, 174, 0.45);
 
   /* Spacing scale: 4 / 8 / 12 / 16 / 24 / 32 */
   --rl-space-1: 4px;
@@ -88,10 +98,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  :root {
+    --rl-duration-fast: 0ms;
+    --rl-duration-normal: 0ms;
+    --rl-duration-slow: 0ms;
+  }
+
+  html {
+    scroll-behavior: auto;
   }
 }

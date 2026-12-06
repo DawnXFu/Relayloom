@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { getLocale, setLocale } from '../src/shared/i18nCore.ts';
 import {
-  defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged,
+  defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged, draftEquals,
   formatDiagnosticLocation, formatDuration, formatLogTime, latencyDisplay, leaveDecision, logMatches,
   logMatcher, missingKindLabel, missingReferenceLabel, refreshSummary, sameNameReplacement, subjectStatus,
   targetStatus, validDetectionTargetName, validDetectionTargetUrl,
@@ -15,6 +15,14 @@ test('a draft detects ordered changes and becomes clean when an edit is undone',
   equal(draftChanged(saved, { ...saved, members: ['second', 'first'] }), true);
   equal(draftChanged(saved, { ...saved, name: '个人' }), true);
   equal(draftChanged(saved, { ...saved, name: saved.name }), false);
+  equal(draftEquals(saved, structuredClone(saved)), true);
+  equal(draftEquals(saved, { ...saved, name: '个人' }), false);
+});
+
+test('useVersionedDraft defaults equals to draftEquals (not inverted draftChanged)', () => {
+  const source = readFileSync(new URL('../src/shared/useVersionedDraft.ts', import.meta.url), 'utf8');
+  ok(source.includes('options.equals ?? draftEquals'));
+  equal(source.includes('options.equals ?? draftChanged'), false);
 });
 
 test('a guarded transition needs discard or a successful save', () => {

@@ -6,7 +6,7 @@ import type { GeoSettings } from '../../bindings/relayloom/internal/application/
 import { defaultGeoSettings, geoURLIssue } from '../../shared/geo';
 import { resolveLanguage, t, useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n';
-import { InsetRegion, SectionGroup } from '../../ui/patterns';
+import { SectionGroup } from '../../ui/patterns';
 import { Button, Notice, StatusPill, Switch } from '../../ui/primitives';
 
 export const refreshPresets: { value: number; label: MessageKey }[] = [
@@ -69,7 +69,6 @@ export function GeneralSettingsSection({ value, update }: {
         <Select
           className="minw-180"
           value={value.language ?? 'auto'}
-          getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
             { value: 'auto', label: t('language.auto') },
             { value: 'zh-CN', label: t('language.zhCN') },
@@ -85,7 +84,6 @@ export function GeneralSettingsSection({ value, update }: {
         <Select
           className="minw-180"
           value={value.closeBehavior ?? 'tray'}
-          getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
             { value: 'tray', label: t('settings.closeBehavior.tray') },
             { value: 'quit', label: t('settings.closeBehavior.quit') },
@@ -120,7 +118,6 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
         <Select
           className="minw-140"
           value={refreshPreset}
-          getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={[
             ...refreshPresets.map((item) => ({ value: item.value, label: t(item.label) })),
             { value: 'custom', label: t('settings.detection.customTarget') },
@@ -170,16 +167,13 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
         )}
       </SettingRow>
       {delivery.data?.diagnostic && (
-        <InsetRegion>
-          <Notice tone="warning" title={delivery.data.diagnostic.reason} />
-        </InsetRegion>
+        <Notice tone="warning" title={delivery.data.diagnostic.reason} />
       )}
       <SettingRow label={t('settings.detection.label')} description={t('settings.detection.description')}>
         <Select
           className="setting-target-select"
           value={activeTargetId || undefined}
           aria-label={t('settings.detection.targetAria')}
-          getPopupContainer={(trigger) => trigger?.parentElement ?? document.body}
           options={targets.map((target) => ({ value: target.id, label: target.name }))}
           optionRender={(option) => {
             const target = targets.find((item) => item.id === option.value);

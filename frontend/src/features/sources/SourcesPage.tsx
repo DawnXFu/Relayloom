@@ -14,8 +14,8 @@ import { ConfirmImpactModal, DetailModal, PageToolbar, SectionGroup } from '../.
 import type { ConfirmCard } from '../../ui/patterns';
 import { Button, Notice, Search } from '../../ui/primitives';
 import { CollectionPage } from '../../ui/templates';
-import { OwnedResourceImportModal } from '../configurations/ConfigImports';
-import { useOwnedResourceAction } from '../configurations/ownedResourceAction';
+import { OwnedResourceImportModal } from '../../shared/OwnedResourceImportModal';
+import { useOwnedResourceAction } from '../../shared/ownedResourceAction';
 import { matchesSourceSearch } from './presentation/nodeCardModel';
 import { ManualEditor, SourceEditor } from './SourceEditor';
 import { DependencySummary, previewNodeRemoval } from './sourceImpact';

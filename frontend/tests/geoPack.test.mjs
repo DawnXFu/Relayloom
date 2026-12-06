@@ -4,7 +4,7 @@ import { setLocale } from '../src/shared/i18nCore.ts';
 import {
   defaultGeoSettings, geoKindOptions, geoRuleLabel, geoSettingsIssue, geoURLIssue, validGeoCode,
 } from '../src/shared/geo.ts';
-import { dnsRuleSetApplicable, packImportOutcome, packImportRequest, packName, packSetName, packSetSample, packSetSummary } from '../src/shared/rulePack.ts';
+import { dnsRuleSetApplicable, groupPackSets, packImportOutcome, packImportRequest, packName, packSetName, packSetSample, packSetSummary } from '../src/shared/rulePack.ts';
 import { routingTemplates, templateRuleSetIds } from '../src/shared/presets.ts';
 
 test('geo settings defaults point at public databases and stay valid', () => {
@@ -13,7 +13,7 @@ test('geo settings defaults point at public databases and stay valid', () => {
   ok(defaultGeoSettings.mihomoGeoIpUrl.endsWith('/geoip.dat'));
   ok(defaultGeoSettings.mihomoGeoSiteUrl.endsWith('/geosite.dat'));
   ok(defaultGeoSettings.mihomoMmdbUrl.endsWith('/country.mmdb'));
-  equal(defaultGeoSettings.mihomoAsnUrl, '');
+  ok(defaultGeoSettings.mihomoAsnUrl.endsWith('/GeoLite2-ASN.mmdb'));
   ok(defaultGeoSettings.singboxGeoSiteTemplate.includes('{name}'));
   ok(defaultGeoSettings.singboxGeoIpTemplate.includes('{name}'));
   equal(geoSettingsIssue(defaultGeoSettings), '');
@@ -105,11 +105,11 @@ const pack = {
 
 test('only built-ins use localized names and always send the whole pack ID', () => {
   setLocale('zh-CN');
-  equal(packSetName(pack.ruleSets[0], true), '中国大陆域名');
+  equal(packSetName(pack.ruleSets[0], true), 'CN 域名');
   equal(packSetName(pack.ruleSets[0], false), 'Custom China domains');
   equal(packName({ pack, builtin: false }), 'External');
   setLocale('en-US');
-  equal(packSetName(pack.ruleSets[0], true), 'Mainland China domains');
+  equal(packSetName(pack.ruleSets[0], true), 'CN Domains');
   equal(packName({ pack, builtin: true }), 'Standard Rule Pack · Local Offline Edition');
   deepEqual(packImportRequest({ pack, builtin: true }, ['lan'], 'copy'), { builtinPackId: 'builtin-offline', duplicateMode: 'copy' });
   deepEqual(packImportRequest({ pack, builtin: false }, ['lan'], 'skip'), { pack, selectedSetKeys: ['lan'], duplicateMode: 'skip' });
@@ -140,8 +140,22 @@ test('DNS options exclude CIDRs, GeoIP and remote sets with any non-domain paylo
   equal(dnsRuleSetApplicable({ sourceKind: 'remote', remoteVariants: { mihomo: { matchKind: 'domain' }, singbox: { matchKind: 'ip' } } }), false);
 });
 
+test('groupPackSets groups external .rlp packs by declared category with uncategorized trailing', () => {
+  setLocale('en-US');
+  const categorized = groupPackSets([
+    { key: 'a', name: 'OpenAI', category: 'AI' },
+    { key: 'b', name: 'YouTube', category: 'Streaming' },
+    { key: 'c', name: 'Misc' },
+  ], false);
+  deepEqual(categorized.map((g) => g.label), ['AI', 'Streaming', 'Uncategorized']);
+
+  const flat = groupPackSets([{ key: 'c', name: 'Misc' }], false);
+  deepEqual(flat.map((g) => g.label), ['']);
+  setLocale('zh-CN');
+});
+
 test('standard split matches both mainland rule sets across workspace languages', () => {
-  const sets = [{ id: 'domain', name: '中国大陆域名' }, { id: 'ip', name: 'Mainland China IP' }];
+  const sets = [{ id: 'domain', name: 'CN 域名' }, { id: 'ip', name: 'CN IP Ranges' }];
   for (const locale of ['zh-CN', 'en-US']) {
     setLocale(locale);
     const template = routingTemplates().find((item) => item.id === 'standard_split');

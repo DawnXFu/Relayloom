@@ -106,6 +106,14 @@ export function ReorderManualDefinitions(draft: $models.ManualReorderDraft): $Ca
     return $Call.ByName("relayloom/internal/desktop.SourceService.ReorderManualDefinitions", draft);
 }
 
+export function ReorderSourceNodes(request: $models.SourceNodeReorderRequest): $CancellablePromise<$models.Result<$models.SourceNodeSummary[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ReorderSourceNodes", request);
+}
+
+export function ReorderSources(request: $models.ReorderRequest): $CancellablePromise<$models.Result<string[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.SourceService.ReorderSources", request);
+}
+
 export function ReplaceManualDefinitions(draft: $models.ManualReplaceDraft): $CancellablePromise<$models.Result<$models.ManualImportResult>> {
     return $Call.ByName("relayloom/internal/desktop.SourceService.ReplaceManualDefinitions", draft);
 }

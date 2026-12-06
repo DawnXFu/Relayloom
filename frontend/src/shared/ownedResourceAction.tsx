@@ -1,26 +1,27 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { ConfigService } from '../../bindings/relayloom/internal/desktop';
-import type { Configuration, Ref } from '../../bindings/relayloom/internal/domain/resources/models';
-import { read } from '../../shared/api';
-import { refKind, useResourceNames } from '../../shared/catalog';
-import { t } from '../../shared/i18nCore';
-import { missingReferenceLabel } from '../../shared/presentation';
-import { queryScope, invalidateScopes } from '../../shared/queryKeys';
-import { useAction } from '../../shared/workbench';
-import type { ConfirmCard, ConfirmImpactGroup } from '../../ui/patterns';
-import type { ResourceOperation } from '../../shared/ownedResource';
+import { ConfigService } from '../bindings/relayloom/internal/desktop';
+import type { Configuration, Ref } from '../bindings/relayloom/internal/domain/resources/models';
+import { read, ServiceError } from './api';
+import { refKind, useResourceNames, useRuleSets } from './catalog';
+import { t } from './i18nCore';
+import { missingReferenceLabel } from './presentation';
+import { configurationRepairScopes, invalidateScopes } from './queryKeys';
+import { DeleteRepairOptions } from './referenceRepair';
+import { replacementOptions } from './referenceRepairModel';
+import type { DeleteRepairChoice } from './referenceRepair';
+import { useAction } from './workbench';
+import type { ConfirmCard, ConfirmImpactGroup } from '../ui/patterns';
+import type { ResourceOperation } from './ownedResource';
 
-/**
- * Shared confirmation and execution handler for configuration-owned resource operations
- * (`take-over`, `restore-management`, `delete-resource`).
- */
+/** Shared confirmation and execution handler for owned resource operations. */
 export function useOwnedResourceAction() {
   const client = useQueryClient();
-  const touched = [queryScope.configurations, queryScope.sources, queryScope.ruleSets, queryScope.artifact];
+  const touched = configurationRepairScopes;
   const refresh = () => invalidateScopes(client, ...touched);
   const action = useAction(...touched);
   const names = useResourceNames();
+  const ruleSets = useRuleSets();
   const [confirmCard, setConfirmCard] = useState<ConfirmCard>();
 
   function triggerResourceAction(
@@ -74,6 +75,27 @@ export function useOwnedResourceAction() {
       return;
     }
 
+    if (kind === 'purge-suppressed') {
+      setConfirmCard({
+        title: t('cfg.owned.purge'),
+        subject: name,
+        description: t('cfg.owned.purgeDescription'),
+        confirmText: t('cfg.owned.purge'),
+        onConfirm: async () => {
+          await read(ConfigService.ApplyConfigurationChange({
+            configId: config.id,
+            expectedRevision: config.revision,
+            kind,
+            resource,
+            confirmed: true,
+          }));
+          await refresh();
+          await onCompleted?.();
+        },
+      });
+      return;
+    }
+
     action.run(async () => {
       const impact = await read(ConfigService.GetDeleteImpact({
         configId: config.id,
@@ -81,6 +103,8 @@ export function useOwnedResourceAction() {
       }));
       const dependents = impact.dependents ?? [];
       const targetIds = impact.targetIds ?? [];
+      let choice: DeleteRepairChoice = { mode: 'mark-invalid' };
+      const tree = dependents.length ? await read(ConfigService.GetConfigurationTree({ configId: config.id })) : undefined;
       const impactGroups: ConfirmImpactGroup[] = [];
       if (dependents.length > 0) {
         impactGroups.push({
@@ -102,22 +126,37 @@ export function useOwnedResourceAction() {
         description: t('cfg.owned.deleteDescription'),
         impacts: impactGroups.length > 0 ? impactGroups : undefined,
         detail: (
-          <span className="muted">
-            {t('cfg.owned.deleteImpact', {
-              dependents: dependents.length,
-              targets: targetIds.length,
-            })}
-          </span>
+          <div className="editor-grid">
+            <span className="muted">
+              {t('cfg.owned.deleteImpact', {
+                dependents: dependents.length,
+                targets: targetIds.length,
+              })}
+            </span>
+            {dependents.length > 0 && <DeleteRepairOptions
+              target={resource}
+              options={replacementOptions(config, tree, resource, ruleSets.data ?? [])}
+              onChange={(next) => { choice = next; }}
+            />}
+          </div>
         ),
         tone: 'danger',
         confirmText: t('common.confirmDelete'),
         onConfirm: async () => {
+          if (choice.mode === 'replace' && !choice.replacement) {
+            throw new ServiceError({
+              code: 'INVALID_REFERENCE', message: t('cfg.repair.choose'),
+              fieldIssues: [], diagnosticIds: [], retryable: false,
+            });
+          }
           await read(ConfigService.ApplyConfigurationChange({
             configId: config.id,
             expectedRevision: impact.revision || config.revision,
             kind: 'delete-resource',
             resource,
             confirmed: true,
+            afterDeleteMode: choice.mode,
+            replacement: choice.replacement,
           }));
           await refresh();
           await onCompleted?.();

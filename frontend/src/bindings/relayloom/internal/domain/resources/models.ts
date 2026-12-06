@@ -8,9 +8,7 @@ export interface Configuration {
     "scope": Ref[] | null;
     "groups": Group[] | null;
     "routingPolicyRef"?: string;
-    "categoryBindings": { [_ in string]?: Ref } | null;
     "dnsPolicyRef"?: string;
-    "resolverOutboundBindings": { [_ in string]?: Ref } | null;
     "connectionPreferences": ConnectionPreference[] | null;
     "targets": Target[] | null;
 }
@@ -34,8 +32,8 @@ export interface DNSMatch {
 }
 
 /**
- * DNSResolver defines a logical DNS endpoint and its logical outbound
- * requirement; concrete outbound bindings live on Configuration.
+ * DNSResolver defines a DNS endpoint and its concrete Outbound within the
+ * owning Configuration.
  */
 export interface DNSResolver {
     "id": string;
@@ -43,14 +41,16 @@ export interface DNSResolver {
     "protocol": string;
     "address": string;
     "bootstrapId"?: string;
+    "outbound"?: Ref | null;
     "outboundReq"?: string;
 }
 
 /**
- * DnsPolicy is a workspace-level reusable DNS policy.
+ * DnsPolicy is a configuration-private DNS policy owned 1:1 by a Configuration.
  */
 export interface DnsPolicy {
     "id": string;
+    "configId": string;
     "name": string;
     "revision": string;
 
@@ -138,10 +138,11 @@ export interface RemoteVariants {
 }
 
 /**
- * RoutingPolicy is a workspace-level reusable routing policy.
+ * RoutingPolicy is a configuration-private routing policy owned 1:1 by a Configuration.
  */
 export interface RoutingPolicy {
     "id": string;
+    "configId": string;
     "name": string;
     "revision": string;
 
@@ -156,14 +157,14 @@ export interface RoutingPolicy {
 }
 
 /**
- * RoutingRule preserves a stable category identity ID and references workspace
- * public RuleSets. OutboundHint is advisory only; actual outbounds come from
- * Configuration.CategoryBindings.
+ * RoutingRule preserves a stable category identity ID, references workspace
+ * public RuleSets, and carries its concrete Outbound within the owning Configuration.
  */
 export interface RoutingRule {
     "id": string;
     "name": string;
     "ruleSetIds": string[] | null;
+    "outbound": Ref;
     "outboundHint"?: string;
     "isFinal": boolean;
 }
@@ -181,11 +182,15 @@ export interface RulePack {
 
 export interface RulePackMeta {
     "id": string;
-    "region": string;
+    "region"?: string;
     "name": string;
     "description": string;
+    "version"?: string;
     "author"?: string;
     "license"?: string;
+    "homepage"?: string;
+    "sourceUrl"?: string;
+    "updatedAt"?: string;
 }
 
 /**
@@ -194,6 +199,8 @@ export interface RulePackMeta {
 export interface RulePackSet {
     "key": string;
     "name": string;
+    "category"?: string;
+    "description"?: string;
     "atoms"?: RuleAtom[] | null;
     "remote"?: RemoteRule | null;
     "remoteVariants"?: RemoteVariants | null;
@@ -210,6 +217,11 @@ export interface RuleSet {
      * changes. Empty for user-authored sets.
      */
     "builtinKey"?: string;
+
+    /**
+     * Category is a user-visible grouping label. It never affects generation.
+     */
+    "category"?: string;
     "revision"?: string;
     "sourceKind": string;
     "atoms"?: RuleAtom[] | null;

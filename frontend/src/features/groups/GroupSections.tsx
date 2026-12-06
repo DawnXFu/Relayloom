@@ -6,9 +6,11 @@ import { refKind } from '../../shared/catalog';
 import { t } from '../../shared/i18nCore';
 import { canRestore, ManagementPills } from '../../shared/ownedResource';
 import type { ResourceOperation } from '../../shared/ownedResource';
-import { DataState, InsetRegion, ObjectCard, ResourceLink, SectionGroup } from '../../ui/patterns';
+import { DataState, DragHandle, InsetRegion, ObjectCard, ResourceLink, SectionGroup, useSortableOrder } from '../../ui/patterns';
 import { Button, IconButton, Metadata, Notice, Pill, StatusPill } from '../../ui/primitives';
-import { refToKey } from '../configurations/configHelpers';
+import { refToKey } from '../../shared/refs';
+import { ReferenceRepairActions } from '../../shared/referenceRepair';
+import { replacementOptions, suppressedResourceOperation } from '../../shared/referenceRepairModel';
 import { GroupMemberBranch, modeLabel } from './groupEditors';
 import { analyzeConfigGroups } from './presentation/groupViewModels';
 
@@ -39,6 +41,7 @@ export interface GroupSectionHandlers {
   onPickScope: (cfg: Configuration, tree: ConfigurationTree) => void;
   onRemoveScope: (cfg: Configuration, ref: Ref) => void;
   onReselectMember: (cfg: Configuration, group: Group, ref: Ref) => void;
+  onReorderGroups: (cfg: Configuration, groupIds: string[]) => Promise<void>;
   onResourceAction: (cfg: Configuration, op: ResourceOperation, resource: Ref, name: string) => void;
   onViewConfig: (cfg: Configuration) => void;
 }
@@ -59,9 +62,18 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
     onPickScope,
     onRemoveScope,
     onReselectMember,
+    onReorderGroups,
     onResourceAction,
     onViewConfig,
   } = handlers;
+
+  const sortable = useSortableOrder({
+    items: filteredGroups,
+    getId: (group) => group.id,
+    scope: `groups:${cfg.id}`,
+    disabled: blocked || searching || filteredGroups.length !== groups.length,
+    onReorder: (orderedIds) => onReorderGroups(cfg, orderedIds),
+  });
 
   const sources: ConfigurationTreeSource[] = tree?.sources ?? [];
   const allNodes: NamedNode[] = sources.flatMap((src) => src.nodes ?? []);
@@ -151,7 +163,7 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
             subtext={searching ? t('grp.empty.searchHint') : t('res.group.emptyHint')}
           >
             <div className="card-list">
-              {filteredGroups.map((group) => {
+              {sortable.orderedItems.map((group) => {
                 const members = group.members ?? [];
                 const cardKey = `${cfg.id}:${group.id}`;
                 const resource: Ref = { kind: 'group', id: group.id };
@@ -159,8 +171,9 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
                 const diag = diagnostics.get(group.id);
 
                 return (
+                  <div key={cardKey} {...sortable.getItemProps(group.id)}>
                   <ObjectCard
-                    key={cardKey}
+                    leading={<DragHandle {...sortable.getHandleProps(group.id)} />}
                     count={members.length}
                     title={group.name}
                     status={
@@ -259,6 +272,15 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
                               labelForRef={labelForRef}
                               selected={selected}
                               stale={Boolean(edge?.invalidatedAt) || !available}
+                              renderRepair={(owner, member) => <ReferenceRepairActions
+                                configId={cfg.id}
+                                revision={cfg.revision}
+                                target={member}
+                                options={replacementOptions(cfg, tree, member, [], owner.id)}
+                                removable={refToKey(owner.selected) !== refToKey(member) && (owner.members?.length ?? 0) > 1}
+                                locations={[{ kind: 'group_member', ownerId: owner.id, ownerName: owner.name, itemId: '', safeToRemove: false }]}
+                                disabled={blocked || Boolean(tree.managedGroups?.includes(owner.id))}
+                              />}
                               onReselect={edge?.invalidatedAt && available && !blocked && !managed
                                 ? () => onReselectMember(cfg, group, ref)
                                 : undefined}
@@ -268,6 +290,7 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
                       </div>
                     </DataState>
                   </ObjectCard>
+                  </div>
                 );
               })}
             </div>
@@ -277,21 +300,20 @@ export function GroupConfigSection({ section, handlers }: { section: GroupSectio
             <InsetRegion title={t('cfg.owned.suppressed')}>
               {suppressedGroups.map((resource, idx) => {
                 const named = tree.suppressedLabels?.[`${resource.kind}/${resource.id}`];
+                const operation = suppressedResourceOperation(tree, resource);
                 const label = named || `${refKind(resource.kind)} ${idx + 1}`;
                 return (
                   <div className="rl-suppressed-row" key={`${resource.kind}/${resource.id}`}>
                     <span className="rl-suppressed-name">
                       {label} <Pill tone="muted">{refKind(resource.kind)}</Pill>
                     </span>
-                    {canRestore(tree, resource) && (
                       <Button
                         size="sm"
                         disabled={blocked}
-                        onClick={() => onResourceAction(cfg, 'restore-management', resource, label)}
+                        onClick={() => onResourceAction(cfg, operation, resource, label)}
                       >
-                        {t('cfg.owned.restore')}
+                        {t(operation === 'restore-management' ? 'cfg.owned.restore' : 'cfg.owned.purge')}
                       </Button>
-                    )}
                   </div>
                 );
               })}

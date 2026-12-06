@@ -319,8 +319,8 @@ test('local rule insertion, movement, and deletion preserve the single pinned fi
   equal(overlay.mode, 'overlay');
   deepEqual(overlay.localRules.map((item) => item.id), ['a']);
 
-  deepEqual(makeFinalRule('f', '兜底'), { id: 'f', name: '兜底', ruleSetIds: [], isFinal: true });
-  deepEqual(makeLocalRule('l', '分类'), { id: 'l', name: '分类', ruleSetIds: [], isFinal: false });
+  deepEqual(makeFinalRule('f', '兜底'), { id: 'f', name: '兜底', ruleSetIds: [], outbound: { kind: 'builtin', id: 'DIRECT' }, isFinal: true });
+  deepEqual(makeLocalRule('l', '分类'), { id: 'l', name: '分类', ruleSetIds: [], outbound: { kind: 'builtin', id: 'DIRECT' }, isFinal: false });
 });
 
 test('policy usage maps binding states and target summaries', () => {

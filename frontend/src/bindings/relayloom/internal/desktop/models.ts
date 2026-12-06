@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as configurations$0 from "../application/configurations/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as generation$0 from "../application/generation/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -62,6 +65,8 @@ export interface ArtifactExport {
     "targetId": string;
     "expectedDigest": string;
     "confirmSecrets": boolean;
+    "path"?: string;
+    "overwrite"?: boolean;
 }
 
 export interface ArtifactStatus {
@@ -106,6 +111,15 @@ export interface ConfigImpact {
     "dependents"?: string[] | null;
 }
 
+export interface ConfigurationBrokenRefs {
+    "revision": string;
+    "groups": configurations$0.BrokenReferenceGroup[] | null;
+}
+
+export interface ConfigurationBrokenRefsRequest {
+    "configId": string;
+}
+
 export interface ConfigurationChange {
     "configId": string;
     "expectedRevision": string;
@@ -116,13 +130,14 @@ export interface ConfigurationChange {
     "fixed"?: resources$0.Ref | null;
     "groupName"?: string;
     "groupMode"?: string;
+    "groupIds"?: string[] | null;
     "routingPolicyRef"?: string;
-    "categoryBindings"?: { [_ in string]?: resources$0.Ref } | null;
     "dnsPolicyRef"?: string;
-    "resolverOutboundBindings"?: { [_ in string]?: resources$0.Ref } | null;
     "targets"?: resources$0.Target[] | null;
     "scope"?: resources$0.Ref[] | null;
     "confirmed"?: boolean;
+    "afterDeleteMode"?: string;
+    "replacement"?: resources$0.Ref | null;
 }
 
 export interface ConfigurationDeleteImpact {
@@ -321,6 +336,8 @@ export interface FieldIssue {
 
 export interface FileAction {
     "cancelled": boolean;
+    "overwriteRequired"?: boolean;
+    "path"?: string;
 }
 
 export interface GroupConfirmation {
@@ -537,6 +554,24 @@ export interface RefreshState {
     "metadataChanged": boolean;
 }
 
+export interface ReorderRequest {
+    "ids": string[] | null;
+}
+
+export interface RepairReferencesRequest {
+    "configId": string;
+    "expectedRevision": string;
+    "target": resources$0.Ref;
+    "mode": string;
+    "replacement"?: resources$0.Ref | null;
+    "locations"?: configurations$0.BrokenReferenceLocation[] | null;
+}
+
+export interface RepairReferencesResult {
+    "revision": string;
+    "skipped": configurations$0.BrokenReferenceLocation[] | null;
+}
+
 export interface RestoreConfirmation {
     "token": string;
 }
@@ -593,6 +628,16 @@ export interface RulePackExportRequest {
 export interface RulePackPreview {
     "cancelled": boolean;
     "pack"?: resources$0.RulePack | null;
+}
+
+/**
+ * RuleSetCategoryRequest moves rule sets into one category; an empty Category
+ * clears it. It is the only way to change a category, so editing a rule set
+ * never loses or rewrites its grouping.
+ */
+export interface RuleSetCategoryRequest {
+    "ruleSetIds": string[] | null;
+    "category": string;
 }
 
 export interface RuleSetDeleteImpact {
@@ -652,6 +697,11 @@ export interface SourceImpactRequest {
      * manual collection. Source deletion keeps using ID.
      */
     "sourceId"?: string;
+}
+
+export interface SourceNodeReorderRequest {
+    "sourceId": string;
+    "nodeIds": string[] | null;
 }
 
 export interface SourceNodeSummary {
