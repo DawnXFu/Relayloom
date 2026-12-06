@@ -12,17 +12,65 @@ import (
 	"relayloom/internal/domain/source"
 )
 
-// takePending transfers the reservation while workspace.mu is held.
-func (s *TasksService) takePending() func() {
+// takePending transfers the reservation and names the task it belonged to. It
+// takes only the leaf lifecycle mutex, so callers may hold workspace.mu but are
+// not required to: the restore path interrupts detection without the workspace
+// lock held.
+func (s *TasksService) takePending() (string, func()) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	id, release := s.pendingID, s.releasePending
+	s.pendingID, s.releasePending = "", nil
+	return id, release
+}
+
+// takePendingFor transfers the reservation only when it belongs to id, so a
+// cancel cannot release another task's kernel gate slot.
+func (s *TasksService) takePendingFor(id string) func() {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.pendingID != id {
+		return nil
+	}
 	release := s.releasePending
 	s.pendingID, s.releasePending = "", nil
 	return release
 }
 
+// reservePending records a new reservation. The caller holds workspace.mu.
+func (s *TasksService) reservePending(id string, release func()) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.pendingID, s.releasePending = id, release
+}
+
+// claimActive records the running task and its cancel handle. The caller holds
+// workspace.mu, which is always taken before the leaf lifecycle mutex.
+func (s *TasksService) claimActive(id string, cancel context.CancelFunc) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	s.activeID, s.cancelActive = id, cancel
+}
+
+// releaseActive clears the running task if it is still the one named by id.
+func (s *TasksService) releaseActive(id string) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.activeID == id {
+		s.activeID, s.cancelActive = "", nil
+	}
+}
+
+// activeTask reports the running task id and its cancel handle.
+func (s *TasksService) activeTask() (string, context.CancelFunc) {
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	return s.activeID, s.cancelActive
+}
+
 func (s *TasksService) runNext(hostCtx context.Context) bool {
 	s.workspace.mu.Lock()
-	id := s.pendingID
-	release := s.takePending()
+	id, release := s.takePending()
 	if release == nil {
 		s.workspace.mu.Unlock()
 		return false
@@ -44,7 +92,7 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 	timeout := s.batchTimeout(task.Total)
 	ctx, cancel := context.WithTimeout(hostCtx, timeout)
 	defer cancel()
-	s.activeID, s.cancelActive = task.ID, cancel
+	s.claimActive(task.ID, cancel)
 	scope := DetectionScope{Scope: inputs.Request.Scope, SubjectID: inputs.Request.SubjectID}
 	current, params, readErr := readDetectionDefinitions(ctx, s.workspace, scope, true)
 	runner := s.runner
@@ -70,9 +118,7 @@ func (s *TasksService) runNext(hostCtx context.Context) bool {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	defer release()
-	if s.activeID == task.ID {
-		s.activeID, s.cancelActive = "", nil
-	}
+	s.releaseActive(task.ID)
 	if s.workspace.generation != epoch {
 		return true
 	}

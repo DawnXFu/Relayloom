@@ -117,9 +117,15 @@ func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[
 	return success(status)
 }
 
+// RebindSubscriptionServer re-arms delivery from the saved settings. It takes
+// workspace.mu itself, so callers must not hold it, and it is a no-op after
+// shutdown has latched the service closed.
 func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[SubscriptionStatus] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
+	if s.shuttingDown.Load() {
+		return success(s.deliveryStatus())
+	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
 		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
@@ -143,8 +149,18 @@ func (s *ConfigService) deliveryStatus() SubscriptionStatus {
 	return status
 }
 
-// bindSubscriptions is called with the workspace lock held.
+// bindSubscriptions binds the loopback listener. The caller must hold
+// workspace.mu: it reads the workspace-owned subscription state, records
+// activity, and can reenter the workspace through the stop callback. Callers
+// are rebindDelivery, RebindSubscriptionServer and tests.
+//
+// It refuses to bind once prepareShutdown has latched the service closed, so a
+// settings change racing shutdown cannot reopen a port the process already
+// released.
 func (s *ConfigService) bindSubscriptions(port int, seq string) {
+	if s.shuttingDown.Load() {
+		return
+	}
 	if s.subscriptions.Listening() {
 		if s.subscriptionPort == port {
 			return
@@ -186,7 +202,10 @@ func subscriptionIssueFor(err error) string {
 }
 
 // subscriptionStopped records a delivery server that ended without Close. The
-// listener only calls it while this binding is still the current one.
+// listener only calls it while this binding is still the current one. It runs on
+// the delivery goroutine and takes workspace.mu itself: bindSubscriptions calls
+// it through the Bind stop callback while holding that lock, which is why the
+// callback is asynchronous rather than inline.
 func (s *ConfigService) subscriptionStopped(seq string) {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()

@@ -133,8 +133,8 @@ func (b *backgroundServices) Suspend(ctx context.Context) {
 }
 
 // RebindDelivery moves the delivery endpoint after a settings change. Callers
-// must not hold workspace.mu: the hook records activity and the stop callback
-// reacquires the workspace lock.
+// must not hold workspace.mu: the hook takes the workspace lock itself, and its
+// stop callback reacquires it from the delivery goroutine.
 func (b *backgroundServices) RebindDelivery(port int, seq string) {
 	if b.delivery != nil {
 		b.delivery(port, seq)
@@ -320,9 +320,9 @@ func settingsGeo(update *generation.GeoSettings) (*generation.GeoSettings, *Prob
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
 	result, previous, next, seq := s.saveSettings(ctx, update)
-	// Rebind outside the workspace lock. bindSubscriptions records activity and
-	// its stop callback reacquires workspace.mu, so rebinding while holding the
-	// mutex would re-enter it from the delivery goroutine.
+	// Rebind outside the workspace lock. The delivery hook takes workspace.mu
+	// itself and its stop callback reacquires it from the delivery goroutine, so
+	// rebinding while holding the mutex would re-enter it from that goroutine.
 	if result.Error == nil && next != previous {
 		s.background.RebindDelivery(next, seq)
 	}
@@ -614,7 +614,9 @@ func restoreProblem(code, key string) *Problem {
 // RestoreConfirm replaces the workspace database with the previewed backup and
 // then rebinds the services that cache workspace state. The three phases run in
 // a fixed order without the workspace lock held: stop background work, replace
-// the database, rebind delivery.
+// the database, rebind delivery. RebindDelivery takes workspace.mu itself, so
+// calling it here without the lock is what keeps the delivery stop callback
+// from deadlocking against this goroutine.
 func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation RestoreConfirmation) Result[WorkspaceStatus] {
 	plan, problem := s.claimRestore(ctx, confirmation)
 	if problem != nil {

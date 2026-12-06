@@ -5,6 +5,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
@@ -72,10 +73,113 @@ func TestPrepareShutdownCancelsTheActiveTask(t *testing.T) {
 	defer host.ServiceShutdown()
 	tasks := NewTasksService(host)
 	cancelled := false
-	tasks.activeID = "task-running"
-	tasks.cancelActive = func() { cancelled = true }
+	tasks.claimActive("task-running", func() { cancelled = true })
 	tasks.prepareShutdown()
 	if !cancelled {
 		t.Fatal("prepareShutdown did not cancel the active task")
 	}
+}
+
+// TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld covers the quit that
+// arrived during a settings save. The earlier shutdown reached the cancel
+// handle through workspace.mu.TryLock, so a concurrent holder made it skip the
+// cancel and left the probe running with the kernel gate until its timeout. The
+// cancel handle now lives behind a leaf mutex and is always reachable.
+func TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld(t *testing.T) {
+	ctx := context.Background()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	host := NewWorkspaceService(workspace)
+	defer host.ServiceShutdown()
+	tasks := NewTasksService(host)
+	cancelled := false
+	tasks.claimActive("task-running", func() { cancelled = true })
+
+	host.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tasks.prepareShutdown()
+	}()
+	// Wait for the cancel to land before releasing the workspace lock. A
+	// prepareShutdown that needs workspace.mu for the cancel blocks here and
+	// trips the timeout instead of passing on a race.
+	deadline := time.After(2 * time.Second)
+	for !cancelled {
+		select {
+		case <-deadline:
+			host.mu.Unlock()
+			<-done
+			t.Fatal("prepareShutdown did not cancel the active task while workspace.mu was held")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	host.mu.Unlock()
+	<-done
+}
+
+// TestPrepareShutdownRefusesToRebindAfterClose covers the rebind that raced the
+// quit. prepareShutdown cleared subscriptionActive under workspace.mu.TryLock,
+// so a settings change holding the lock made the clear a no-op and the rebind
+// that followed reopened the listener on a port the process had released.
+// The shuttingDown latch is independent of workspace.mu and every bind path
+// consults it.
+func TestPrepareShutdownRefusesToRebindAfterClose(t *testing.T) {
+	ctx := context.Background()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+	host := NewWorkspaceService(workspace)
+	defer host.ServiceShutdown()
+	service := NewConfigService(host)
+	service.subscriptionActive = true
+
+	port := freePort(t)
+	host.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.prepareShutdown()
+	}()
+	// Let prepareShutdown run to completion while the workspace lock is held, so
+	// the subscriptionActive clear cannot happen and the latch is the only thing
+	// standing between shutdown and a reopened port.
+	time.Sleep(50 * time.Millisecond)
+	host.mu.Unlock()
+	<-done
+	if !service.shuttingDown.Load() {
+		t.Fatal("prepareShutdown did not latch the service closed")
+	}
+	if !service.subscriptionActive {
+		t.Fatal("test setup expected subscriptionActive to survive the locked shutdown")
+	}
+
+	service.rebindDelivery(port, "0")
+	if service.subscriptions.Listening() {
+		t.Fatal("rebindDelivery reopened the subscription listener after shutdown")
+	}
+	if result := service.RebindSubscriptionServer(ctx); result.Error != nil {
+		t.Fatal(result.Error)
+	}
+	if service.subscriptions.Listening() {
+		t.Fatal("RebindSubscriptionServer reopened the subscription listener after shutdown")
+	}
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	probe, err := net.Listen("tcp4", delivery.Endpoint(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
 }

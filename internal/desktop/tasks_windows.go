@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -38,29 +39,40 @@ type TasksService struct {
 	gate           *kernel.Gate
 	runner         detectionapp.ProbeRunner
 	wakeup         chan struct{}
-	stop           context.CancelFunc
 	stopped        chan struct{}
 	pendingID      string
 	releasePending func()
-	activeID       string
-	cancelActive   context.CancelFunc
-	taskTimeout    time.Duration
+	// lifecycle guards the cancel handles and the running task id. It is a leaf
+	// mutex: nothing may take workspace.mu while holding it, so shutdown can
+	// stop the active probe even when a caller is holding workspace.mu.
+	lifecycle    sync.Mutex
+	stop         context.CancelFunc
+	activeID     string
+	cancelActive context.CancelFunc
+	taskTimeout  time.Duration
 }
 
 func NewTasksService(workspace *WorkspaceService) *TasksService {
 	s := &TasksService{workspace: workspace, gate: &workspace.gate, wakeup: make(chan struct{}, 1), taskTimeout: 30 * time.Second}
 	workspace.background.detection = s.enqueueAutomatic
 	workspace.background.interrupt = func(ctx context.Context) {
-		if release := s.takePending(); release != nil {
+		if _, release := s.takePending(); release != nil {
 			release()
 		}
-		if s.cancelActive != nil {
-			s.cancelActive()
+		if cancel := s.activeCancel(); cancel != nil {
+			cancel()
 		}
 		_ = s.recoverInterrupted(ctx)
 		s.wake()
 	}
 	return s
+}
+
+// activeCancel returns the running probe's cancel handle without needing the
+// workspace mutex.
+func (s *TasksService) activeCancel() context.CancelFunc {
+	_, cancel := s.activeTask()
+	return cancel
 }
 
 func (s *TasksService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
@@ -70,16 +82,19 @@ func (s *TasksService) ServiceStartup(ctx context.Context, _ application.Service
 	if err != nil {
 		return err
 	}
-	ctx, s.stop = context.WithCancel(ctx)
+	workerCtx, stop := context.WithCancel(ctx)
 	s.stopped = make(chan struct{})
+	s.lifecycle.Lock()
+	s.stop = stop
+	s.lifecycle.Unlock()
 	go func() {
 		defer close(s.stopped)
-		for ctx.Err() == nil {
-			if s.runNext(ctx) {
+		for workerCtx.Err() == nil {
+			if s.runNext(workerCtx) {
 				continue
 			}
 			select {
-			case <-ctx.Done():
+			case <-workerCtx.Done():
 				return
 			case <-s.wakeup:
 			}
@@ -98,16 +113,25 @@ func (s *TasksService) ServiceShutdown() error {
 // for the worker to notice. A probe started here can hold the kernel gate for
 // the whole task timeout, so quitting cancels it before Wails drains services
 // instead of leaving a kernel child process behind for the relaunch to find.
+//
+// Cancelling must not depend on the workspace mutex: quitting can happen while
+// another goroutine holds it, and a skipped cancel leaves the kernel child
+// running until its timeout. The cancel handles live behind the leaf lifecycle
+// mutex, so they are reachable whatever workspace.mu is doing; only the queued
+// reservation, which lives in workspace state, needs the workspace lock.
 func (s *TasksService) prepareShutdown() {
+	s.lifecycle.Lock()
 	if s.stop != nil {
 		s.stop()
 	}
+	cancel := s.cancelActive
+	s.lifecycle.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if s.workspace.mu.TryLock() {
-		if release := s.takePending(); release != nil {
+		if _, release := s.takePending(); release != nil {
 			release()
-		}
-		if s.cancelActive != nil {
-			s.cancelActive()
 		}
 		s.workspace.mu.Unlock()
 	}
@@ -184,12 +208,11 @@ func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[
 	if err := w.UpdateDetectionTask(ctx, task, previous); err != nil {
 		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed", nil)
 	}
-	if s.pendingID == task.ID {
-		release := s.takePending()
+	if release := s.takePendingFor(task.ID); release != nil {
 		release()
 	}
-	if s.activeID == task.ID && s.cancelActive != nil {
-		s.cancelActive()
+	if id, cancel := s.activeTask(); id == task.ID && cancel != nil {
+		cancel()
 	}
 	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
 	s.workspace.upsertActivity(ActivityLogEntry{
@@ -327,7 +350,7 @@ func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request
 	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
 		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.queueUnavailable", nil)
 	}
-	s.pendingID, s.releasePending = task.ID, release
+	s.reservePending(task.ID, release)
 	release = nil // the worker or queued cancellation now owns the reservation
 	params := map[string]string{"total": strconv.Itoa(total)}
 	s.workspace.upsertActivity(ActivityLogEntry{

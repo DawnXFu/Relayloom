@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,15 +45,22 @@ type ConfigService struct {
 	refreshingConfigs map[string]*configurationRefresh
 	// subscriptions owns the loopback delivery endpoint; subscriptionMu guards
 	// the credentials it serves independently of the workspace mutex.
-	subscriptions      *delivery.Server
-	subscriptionMu     sync.RWMutex
+	subscriptions  *delivery.Server
+	subscriptionMu sync.RWMutex
+	// subscriptionActive and subscriptionPort are guarded by workspace.mu: they
+	// are workspace state, read by the diagnostic collector under that lock.
 	subscriptionPort   int
 	subscriptionIssue  string
 	subscriptionActive bool
-	workspace          *WorkspaceService
-	pending            *pendingConfig
-	stopGeneration     context.CancelFunc
-	generationStopped  chan struct{}
+	// shuttingDown latches the service closed. It is deliberately independent of
+	// workspace.mu: shutdown can run while another goroutine holds that lock, and
+	// a skipped latch would let a settings change reopen the listener after the
+	// process had already released the port.
+	shuttingDown      atomic.Bool
+	workspace         *WorkspaceService
+	pending           *pendingConfig
+	stopGeneration    context.CancelFunc
+	generationStopped chan struct{}
 }
 
 func NewConfigService(workspace *WorkspaceService) *ConfigService {
@@ -76,10 +84,19 @@ func (s *ConfigService) cancelRefreshes() {
 }
 
 // rebindDelivery follows a settings change onto a new subscription port.
+//
+// It runs from WorkspaceService.UpdateSettings and RestoreConfirm, both of
+// which call it WITHOUT workspace.mu held, so it takes the lock itself before
+// touching the workspace-owned subscription state. bindSubscriptions requires
+// that lock, and taking it here keeps the contract uniform: every path that
+// binds or closes the listener owns workspace.mu for the duration.
 func (s *ConfigService) rebindDelivery(port int, seq string) {
-	if s.subscriptionActive {
-		s.bindSubscriptions(port, seq)
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	if !s.subscriptionActive {
+		return
 	}
+	s.bindSubscriptions(port, seq)
 }
 
 func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configuration] {

@@ -69,7 +69,15 @@ func (s *ConfigService) ServiceShutdown() error {
 // the subscription port is free immediately: the old order closed the listener
 // only after the two second shutdown wait, which made an immediate relaunch
 // lose the port race against its own previous process.
+//
+// The latch is set before the listener closes and does not wait for
+// workspace.mu. Shutdown can run while a settings change holds that lock, and
+// binding the port again after Close would hand a relaunch a listener it does
+// not own; every bind path checks shuttingDown first, so the latch is the real
+// guarantee and clearing subscriptionActive below is only best effort for the
+// diagnostic reader.
 func (s *ConfigService) prepareShutdown() {
+	s.shuttingDown.Store(true)
 	if s.workspace.mu.TryLock() {
 		s.subscriptionActive = false
 		s.workspace.mu.Unlock()
