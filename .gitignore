@@ -1,13 +1,10 @@
 # local & IDE caches
-backend/.venv/
-backend/tmp/
 node_modules/
 dist/
 /build/
 /release/
 .codegraph/
 .serena/
-backend/.pytest_cache/
 **/__pycache__/
 *.pyc
 
@@ -15,10 +12,6 @@ backend/.pytest_cache/
 *.exe
 *.msix
 *.tmp
-
-# legacy implementations (not built or released)
-/backend/
-/desktop/
 
 # local-only
 local-review/
