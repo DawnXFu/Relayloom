@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"reflect"
 	"slices"
 
 	"github.com/google/uuid"
@@ -431,23 +430,6 @@ func purgeSuppressedResource(snapshot *resources.ConfigurationSnapshot, ref reso
 		}
 	}
 	return false
-}
-
-func applyOwnedDraft(next *resources.Configuration, previous *resources.Configuration) string {
-	snapshot := *previous.Snapshot
-	next.Snapshot = &snapshot
-	for _, binding := range snapshot.Bindings {
-		if !binding.Managed || binding.Kind != "group" {
-			continue
-		}
-		before := slices.IndexFunc(previous.Groups, func(item resources.Group) bool { return item.ID == binding.LocalID })
-		after := slices.IndexFunc(next.Groups, func(item resources.Group) bool { return item.ID == binding.LocalID })
-		if before >= 0 && (after < 0 || !reflect.DeepEqual(previous.Groups[before], next.Groups[after])) {
-			return "MANAGEMENT_CHANGE_REQUIRED"
-		}
-	}
-	snapshot.SyncMemberEdges(next.Groups, "", uuid.NewString)
-	return ""
 }
 
 func (s *ConfigService) restoreConfigurationResource(ctx context.Context, request ConfigurationChange) Result[resources.Configuration] {

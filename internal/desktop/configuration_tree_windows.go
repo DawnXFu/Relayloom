@@ -353,15 +353,11 @@ func (s *ConfigService) DeleteConfiguration(ctx context.Context, request Configu
 }
 
 func (s *ConfigService) deleteConfiguration(ctx context.Context, id string) Result[string] {
-	settings, err := s.workspace.workspace.Settings(ctx)
-	if err != nil {
-		return problemKey[string]("WORKSPACE_UNAVAILABLE", "err.configurations.workspaceUnavailable", nil)
-	}
-	seq, err := s.workspace.workspace.DeleteConfiguration(ctx, id, settings.Revision)
-	if err != nil {
-		return problemKey[string]("CONFIG_SAVE_FAILED", "err.configurations.configSaveFailed", nil)
+	sequence, failed := s.drafts.Delete(ctx, id)
+	if failed != nil {
+		return configurationFailure[string](failed)
 	}
 	delete(s.workspace.routingRefreshFailures, id)
-	emitResourceDefinition("configuration", id, seq)
-	return success(seq)
+	emitResourceDefinition("configuration", id, sequence)
+	return success(sequence)
 }

@@ -58,3 +58,29 @@ func configurationNotFound(err error) error {
 	}
 	return err
 }
+
+// configurationDraftPort adapts the workspace definition lifecycle: stored
+// reads, the revision a delete confirms against, and the two writes.
+type configurationDraftPort struct{ configurationPort }
+
+func (p configurationDraftPort) Configuration(ctx context.Context, id string) (resources.Configuration, error) {
+	got, err := p.workspace.ConfigurationByID(ctx, id)
+	return got, configurationNotFound(err)
+}
+
+func (p configurationDraftPort) RoutingPolicies(ctx context.Context) ([]resources.RoutingPolicy, error) {
+	return p.workspace.RoutingPolicies(ctx)
+}
+
+func (p configurationDraftPort) Revision(ctx context.Context) (int64, error) {
+	settings, err := p.workspace.Settings(ctx)
+	return settings.Revision, err
+}
+
+func (p configurationDraftPort) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error) {
+	return p.workspace.SaveConfiguration(ctx, config, previous)
+}
+
+func (p configurationDraftPort) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
+	return p.workspace.DeleteConfiguration(ctx, id, expectedSeq)
+}

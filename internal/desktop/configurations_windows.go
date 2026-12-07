@@ -58,6 +58,7 @@ type ConfigService struct {
 	// process had already released the port.
 	shuttingDown      atomic.Bool
 	workspace         *WorkspaceService
+	drafts            *configurations.DraftService
 	pending           *pendingConfig
 	stopGeneration    context.CancelFunc
 	generationStopped chan struct{}
@@ -69,6 +70,11 @@ func NewConfigService(workspace *WorkspaceService) *ConfigService {
 
 func newConfigService(workspace *WorkspaceService) *ConfigService {
 	s := &ConfigService{workspace: workspace, importFiles: &workspace.files, refreshingConfigs: make(map[string]*configurationRefresh)}
+	s.drafts = configurations.NewDraftService(
+		configurationDraftPort{configurationPort{workspace: workspace.workspace}},
+		allocateConfigurationID,
+		func(id string) bool { return s.refreshingConfigs[id] != nil },
+	)
 	s.subscriptions = delivery.NewServer(s.subscriptionContent)
 	workspace.background.delivery = s.rebindDelivery
 	workspace.background.refresh = s.cancelRefreshes
@@ -139,20 +145,9 @@ func (s *ConfigService) configuration(ctx context.Context, id string) (*resource
 func (s *ConfigService) GetEffectiveScope(ctx context.Context, request GroupRequest) Result[resources.Scope] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	config, err := s.configuration(ctx, request.ID)
-	if err != nil {
-		return problemKey[resources.Scope]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
-	}
-	if config == nil {
-		return problemKey[resources.Scope]("NOT_FOUND", "err.configurations.notFound", nil)
-	}
-	catalog, err := s.configurationCatalog(ctx, *config)
-	if err != nil {
-		return problemKey[resources.Scope]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil)
-	}
-	scope := resources.ExpandScope(catalog, *config)
-	if scope.Limited {
-		return problemKey[resources.Scope](resources.ExpansionLimit, "err.configurations.expansionLimit", nil)
+	scope, failed := s.drafts.EffectiveScope(ctx, request.ID)
+	if failed != nil {
+		return configurationFailure[resources.Scope](failed)
 	}
 	return success(scope)
 }
@@ -162,7 +157,7 @@ func (s *ConfigService) ListBindingCandidates(ctx context.Context, request Group
 	if !scope.OK {
 		return problemKey[[]resources.Ref](scope.Error.Code, "err.configurations.outboundsReadFailed", nil)
 	}
-	return success(bindingCandidates(*scope.Data))
+	return success(configurations.BindingCandidates(*scope.Data))
 }
 
 type ScopePreviewRequest struct {
@@ -174,45 +169,11 @@ type ScopePreviewRequest struct {
 func (s *ConfigService) PreviewBindingCandidates(ctx context.Context, request ScopePreviewRequest) Result[[]resources.Ref] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	config, err := s.configuration(ctx, request.ConfigID)
-	if err != nil {
-		return problemKey[[]resources.Ref]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	candidates, failed := s.drafts.PreviewBindings(ctx, request.ConfigID, request.Scope, request.Groups)
+	if failed != nil {
+		return configurationFailure[[]resources.Ref](failed)
 	}
-	if config == nil {
-		return problemKey[[]resources.Ref]("NOT_FOUND", "err.configurations.notFound", nil)
-	}
-	catalog, err := s.configurationCatalog(ctx, *config)
-	if err != nil {
-		return problemKey[[]resources.Ref]("RESOURCE_READ_FAILED", "err.configurations.outboundsReadFailed", nil)
-	}
-	if result := resources.ValidateScope(catalog, request.Scope, resources.ScopeOptions{Previous: config.Scope}); !result.OK() {
-		return validationProblem[[]resources.Ref](result)
-	}
-	config.Scope = request.Scope
-	if request.Groups != nil {
-		if result := resources.ValidateEmbeddedGroups(catalog, request.Groups, resources.GroupOptions{Previous: config.Groups}); !result.OK() {
-			return validationProblem[[]resources.Ref](result)
-		}
-		config.Groups = request.Groups
-	}
-	scope := resources.ExpandScope(catalog, *config)
-	if scope.Limited {
-		return problemKey[[]resources.Ref](resources.ExpansionLimit, "err.configurations.expansionLimit", nil)
-	}
-	return success(bindingCandidates(scope))
-}
-
-func bindingCandidates(scope resources.Scope) []resources.Ref {
-	items := []resources.Ref{{Kind: "builtin", ID: "DIRECT"}, {Kind: "builtin", ID: "REJECT"}}
-	for _, id := range scope.Nodes {
-		items = append(items, resources.Ref{Kind: "node", ID: id})
-	}
-	for _, id := range scope.Groups {
-		if !slices.Contains(scope.Empty, resources.Ref{Kind: "group", ID: id}) {
-			items = append(items, resources.Ref{Kind: "group", ID: id})
-		}
-	}
-	return items
+	return success(candidates)
 }
 
 func (s *ConfigService) Create(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {
@@ -221,7 +182,12 @@ func (s *ConfigService) Create(ctx context.Context, draft ConfigDraft) Result[re
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	return s.save(ctx, draft, false)
+	saved, failed := s.drafts.Save(ctx, draft.Definition, draft.ExpectedRevision, false)
+	if failed != nil {
+		return configurationFailure[resources.Configuration](failed)
+	}
+	emitResourceDefinition("configuration", saved.ID, saved.Revision)
+	return success(saved)
 }
 
 func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[resources.Configuration] {
@@ -338,57 +304,33 @@ func (s *ConfigService) Update(ctx context.Context, draft ConfigDraft) Result[re
 	}
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	return s.save(ctx, draft, false)
+	saved, failed := s.drafts.Save(ctx, draft.Definition, draft.ExpectedRevision, false)
+	if failed != nil {
+		return configurationFailure[resources.Configuration](failed)
+	}
+	emitResourceDefinition("configuration", saved.ID, saved.Revision)
+	return success(saved)
 }
 
 func (s *ConfigService) PreviewImpact(ctx context.Context, draft ConfigDraft) Result[ConfigImpact] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	old, err := s.configuration(ctx, draft.Definition.ID)
-	if err != nil {
-		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	impact, failed := s.drafts.PreviewImpact(ctx, draft.Definition, draft.ExpectedRevision)
+	if failed != nil {
+		return configurationFailure[ConfigImpact](failed)
 	}
-	if old == nil {
-		return problemKey[ConfigImpact]("NOT_FOUND", "err.configurations.notFound", nil)
-	}
-	if old.Revision != draft.ExpectedRevision {
-		return problemKey[ConfigImpact]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
-	}
-	catalog, err := s.configurationCatalog(ctx, *old)
-	if err != nil {
-		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.impactComputeFailed", nil)
-	}
-	impact := s.configImpact(ctx, catalog, *old, draft.Definition)
-	return s.prepare(ctx, draft, impact, false)
+	return s.prepare(ctx, draft, ConfigImpact{RemovedTargets: impact.RemovedTargets, MissingBindings: impact.MissingBindings}, false)
 }
 
 func (s *ConfigService) PreviewDelete(ctx context.Context, request RuleImpactRequest) Result[ConfigImpact] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	old, err := s.configuration(ctx, request.ID)
-	if err != nil {
-		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	impact, failed := s.drafts.PreviewDelete(ctx, request.ID, request.ExpectedRevision)
+	if failed != nil {
+		return configurationFailure[ConfigImpact](failed)
 	}
-	if old == nil {
-		return problemKey[ConfigImpact]("NOT_FOUND", "err.configurations.notFound", nil)
-	}
-	if old.Revision != request.ExpectedRevision {
-		return problemKey[ConfigImpact]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
-	}
-	impact := ConfigImpact{Dependents: []string{}, RemovedTargets: []string{}, MissingBindings: []string{}}
-	policies, err := s.workspace.workspace.RoutingPolicies(ctx)
-	if err != nil {
-		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
-	}
-	for _, policy := range policies {
-		if policy.ConfigID != old.ID && policy.ExplicitUpstream && policy.Origin != nil && policy.Origin.SourceConfigID == old.ID {
-			impact.Dependents = append(impact.Dependents, policy.ConfigID)
-		}
-	}
-	for _, target := range old.Targets {
-		impact.RemovedTargets = append(impact.RemovedTargets, target.ID)
-	}
-	return s.prepare(ctx, ConfigDraft{Definition: *old, ExpectedRevision: old.Revision}, impact, true)
+	return s.prepare(ctx, ConfigDraft{Definition: impact.Definition, ExpectedRevision: impact.Definition.Revision},
+		ConfigImpact{Dependents: impact.Dependents, RemovedTargets: impact.RemovedTargets, MissingBindings: []string{}}, true)
 }
 
 func (s *ConfigService) prepare(ctx context.Context, draft ConfigDraft, impact ConfigImpact, remove bool) Result[ConfigImpact] {
@@ -419,7 +361,12 @@ func (s *ConfigService) ConfirmImpact(ctx context.Context, request GroupConfirma
 		}
 		return configurationConflict[resources.Configuration]("CONFIGURATION_UPDATING", revision)
 	}
-	return s.save(ctx, pending.draft, true)
+	saved, failed := s.drafts.Save(ctx, pending.draft.Definition, pending.draft.ExpectedRevision, true)
+	if failed != nil {
+		return configurationFailure[resources.Configuration](failed)
+	}
+	emitResourceDefinition("configuration", saved.ID, saved.Revision)
+	return success(saved)
 }
 
 func (s *ConfigService) Delete(ctx context.Context, request GroupConfirmation) Result[string] {
@@ -457,126 +404,6 @@ func (s *ConfigService) confirm(ctx context.Context, token string, remove bool) 
 	return pending, false
 }
 
-func (s *ConfigService) save(ctx context.Context, draft ConfigDraft, confirmed bool) Result[resources.Configuration] {
-	config, old, problem := s.editableDraft(ctx, draft)
-	if problem != nil {
-		return Result[resources.Configuration]{Error: problem}
-	}
-	if problem := s.bindDraftPolicies(ctx, config, old); problem != nil {
-		return Result[resources.Configuration]{Error: problem}
-	}
-	if problem := normalizeDraftTargets(config, old); problem != nil {
-		return Result[resources.Configuration]{Error: problem}
-	}
-	if old != nil && confirmed {
-		config.ConnectionPreferences = slices.DeleteFunc(config.ConnectionPreferences, func(preference resources.ConnectionPreference) bool {
-			return slices.Contains(old.ConnectionPreferences, preference) && !slices.ContainsFunc(config.Targets, func(target resources.Target) bool {
-				return target.ID == preference.TargetID
-			})
-		})
-	}
-	if problem := s.validateDraft(ctx, *config, old, confirmed); problem != nil {
-		return Result[resources.Configuration]{Error: problem}
-	}
-	return s.persist(ctx, *config, old)
-}
-
-// editableDraft resolves the configuration a draft saves and the stored
-// revision it replaces, minting the identity a new configuration needs.
-func (s *ConfigService) editableDraft(ctx context.Context, draft ConfigDraft) (*resources.Configuration, *resources.Configuration, *Problem) {
-	config := draft.Definition
-	if config.ID == "" {
-		id, err := uuid.NewRandom()
-		if err != nil {
-			return nil, nil, problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError", nil).Error
-		}
-		config.ID = id.String()
-		if len(config.Scope) == 0 {
-			config.Snapshot = &resources.ConfigurationSnapshot{}
-			config.Snapshot.SyncMemberEdges(config.Groups, "", uuid.NewString)
-		}
-		return &config, nil, nil
-	}
-	old, err := s.configuration(ctx, config.ID)
-	if err != nil {
-		return nil, nil, problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil).Error
-	}
-	if old == nil {
-		return nil, nil, problemKey[resources.Configuration]("NOT_FOUND", "err.configurations.notFound", nil).Error
-	}
-	if old.Revision != draft.ExpectedRevision {
-		return nil, nil, problemKey[resources.Configuration]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil).Error
-	}
-	if s.refreshingConfigs[old.ID] != nil {
-		return nil, nil, configurationConflict[resources.Configuration]("CONFIGURATION_UPDATING", old.Revision).Error
-	}
-	if old.Snapshot != nil {
-		if code := applyOwnedDraft(&config, old); code != "" {
-			return nil, nil, invalidConfigurationChange(code).Error
-		}
-	}
-	return &config, old, nil
-}
-
-// bindDraftPolicies verifies that a policy reference the draft introduces is
-// still stored.
-func (s *ConfigService) bindDraftPolicies(ctx context.Context, config, old *resources.Configuration) *Problem {
-	if config.RoutingPolicyRef != "" && (old == nil || old.RoutingPolicyRef != config.RoutingPolicyRef) {
-		if _, err := s.workspace.workspace.RoutingPolicy(ctx, config.RoutingPolicyRef); notFoundError(err) {
-			return validationFieldProblem[resources.Configuration]("INVALID_REFERENCE", "routingPolicyRef").Error
-		} else if err != nil {
-			return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil).Error
-		}
-	}
-	if config.DnsPolicyRef != "" && (old == nil || old.DnsPolicyRef != config.DnsPolicyRef) {
-		if _, err := s.workspace.workspace.DnsPolicy(ctx, config.DnsPolicyRef); notFoundError(err) {
-			return validationFieldProblem[resources.Configuration]("INVALID_REFERENCE", "dnsPolicyRef").Error
-		} else if err != nil {
-			return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil).Error
-		}
-	}
-	return nil
-}
-
-// normalizeDraftTargets refuses a target the stored configuration never had and
-// mints identities for the targets the draft adds.
-func normalizeDraftTargets(config, old *resources.Configuration) *Problem {
-	for index := range config.Targets {
-		target := &config.Targets[index]
-		if target.ID != "" {
-			if old == nil || !slices.Contains(old.Targets, *target) {
-				return problemKey[resources.Configuration]("INVALID_TARGET", "err.configurations.invalidTarget", nil).Error
-			}
-			continue
-		}
-		id, err := uuid.NewRandom()
-		if err != nil {
-			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.targetIDAllocateFailed", nil).Error
-		}
-		target.ID = id.String()
-	}
-	return nil
-}
-
-// validateDraft checks the configuration against the workspace catalog and asks
-// for confirmation when the save would drop members or bindings.
-func (s *ConfigService) validateDraft(ctx context.Context, config resources.Configuration, old *resources.Configuration, confirmed bool) *Problem {
-	catalog, err := s.configurationCatalog(ctx, config)
-	if err != nil {
-		return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil).Error
-	}
-	if old != nil && !confirmed {
-		impact := s.configImpact(ctx, catalog, *old, config)
-		if len(impact.RemovedTargets) != 0 || len(impact.MissingBindings) != 0 {
-			return problemKey[resources.Configuration]("CONFIRMATION_REQUIRED", "err.configurations.confirmationRequired", nil).Error
-		}
-	}
-	if result := resources.ValidateConfiguration(catalog, config, resources.ConfigurationOptions{Previous: old}); !result.OK() {
-		return validationProblem[resources.Configuration](result).Error
-	}
-	return nil
-}
-
 func (s *ConfigService) persist(ctx context.Context, config resources.Configuration, old *resources.Configuration) Result[resources.Configuration] {
 	saved, err := s.workspace.workspace.SaveConfiguration(ctx, config, old)
 	if err != nil {
@@ -591,23 +418,6 @@ func (s *ConfigService) configurationCatalog(ctx context.Context, config resourc
 		return config.Snapshot.Catalog(), nil
 	}
 	return s.workspace.workspace.WorkspaceCatalog(ctx)
-}
-
-func (s *ConfigService) configImpact(ctx context.Context, catalog resources.WorkspaceCatalog, old, next resources.Configuration) ConfigImpact {
-	var rp *resources.RoutingPolicy
-	if old.RoutingPolicyRef != "" {
-		if got, err := s.workspace.workspace.RoutingPolicy(ctx, old.RoutingPolicyRef); err == nil {
-			rp = &got
-		}
-	}
-	var dp *resources.DnsPolicy
-	if old.DnsPolicyRef != "" {
-		if got, err := s.workspace.workspace.DnsPolicy(ctx, old.DnsPolicyRef); err == nil {
-			dp = &got
-		}
-	}
-	impact := configurations.ComputeImpact(catalog, old, next, rp, dp)
-	return ConfigImpact{RemovedTargets: impact.RemovedTargets, MissingBindings: impact.MissingBindings}
 }
 
 func (s *ConfigService) ListDiagnostics(ctx context.Context, query DiagnosticQuery) Result[[]Diagnostic] {
