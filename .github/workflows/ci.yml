@@ -30,8 +30,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # ./internal/architecture already compiles the reusable backend for
+      # linux/amd64, darwin/arm64 and android/arm64 with CGO disabled (the
+      # SQLite repository included) and enforces the dependency-direction
+      # gates, so a separate cross-compile matrix would only repeat this job.
       - run: go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
       - run: go vet -mod=readonly -tags production ./cmd/... ./internal/...
+      - name: Run Windows desktop integration tests
+        shell: pwsh
+        run: ./scripts/test.ps1 -Desktop
   package:
     runs-on: windows-latest
     needs: [frontend, backend]
