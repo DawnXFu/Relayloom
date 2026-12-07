@@ -52,6 +52,13 @@ func (s *Service) Render(full FullSnapshot) ([]byte, []Diagnostic, error) {
 	return s.Compiler(full.Target.Format).Compile(full)
 }
 
+// DependencyHash hashes the resolved target inputs together with the registered
+// compiler's output version, so an adapter upgrade republishes only its own
+// previously stored artifacts.
+func (s *Service) DependencyHash(full FullSnapshot, config resources.Configuration, issues []Diagnostic) (string, error) {
+	return DependencyHash(full, config, issues, s.compilers.OutputVersion(full.Target.Format))
+}
+
 // Compile resolves and renders one target. An artifact is only produced when
 // resolution reported no blocking issue.
 func (s *Service) Compile(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (Snapshot, []byte, []Diagnostic, error) {

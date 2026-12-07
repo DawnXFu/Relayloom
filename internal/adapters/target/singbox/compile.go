@@ -99,10 +99,12 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := shared.ResolveOutbounds(s, false, report)
+	out := shared.ResolveOutbounds(s, false, outboundNameOptions, report)
 	dns := shared.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
 	formats := map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
 	providers := shared.ResolveProviders(s, out, dns, "singbox", formats, report)
+	providerTags := providerNames(providers)
+	resolverTags := resolverNames(s.Resolvers)
 	outbounds := []map[string]any{{"type": "direct", "tag": "DIRECT"}}
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -119,7 +121,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}
 		outbounds = append(outbounds, g)
 	}
-	route := compileRoutes(s, out, report)
+	route := compileRoutes(s, out, providerTags, report)
 	config := map[string]any{
 		"inbounds":  []map[string]any{{"type": "mixed", "tag": "local", "listen": "127.0.0.1", "listen_port": 7891}},
 		"outbounds": outbounds, "route": route,
@@ -137,7 +139,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			if s.DefaultResolverID != "" && !shared.IPLiteral(provider.Address.Hostname()) {
 				// Pin a transport so the download cannot enter the DNS
 				// matching rules that may depend on this very rule set.
-				client["domain_resolver"] = resolverTag(s.DefaultResolverID)
+				client["domain_resolver"] = resolverTags[s.DefaultResolverID]
 			}
 			format, rawURL := "binary", ""
 			if provider.Geo != nil {
@@ -146,7 +148,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 				format, rawURL = formats[provider.Rule.Format], provider.Rule.URL
 			}
 			sets = append(sets, map[string]any{
-				"type": "remote", "tag": generation.StableTag("rule", node.ID), "format": format,
+				"type": "remote", "tag": providerTags[node.ID], "format": format,
 				"url": rawURL, "http_client": client,
 			})
 		}
@@ -156,8 +158,8 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}}
 	}
 	if len(s.Resolvers) > 0 {
-		config["dns"] = compileDNS(s, dns, out, report)
-		route["default_domain_resolver"] = resolverTag(dns.NodeResolver)
+		config["dns"] = compileDNS(s, dns, out, providerTags, resolverTags, report)
+		route["default_domain_resolver"] = resolverTags[dns.NodeResolver]
 	}
 	return config, issues, nil
 }
@@ -220,7 +222,7 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	return data, issues, nil
 }
 
-func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report shared.Report) map[string]any {
+func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, providerTags map[string]string, report shared.Report) map[string]any {
 	rules := []map[string]any{{"action": "sniff"}}
 	if len(s.Resolvers) > 0 {
 		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
@@ -255,32 +257,34 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report share
 			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
 		}
 		for _, node := range row.Remote {
-			if node.RemoteFor("singbox") == nil {
+			tag, available := providerTags[node.ID]
+			if node.RemoteFor("singbox") == nil || !available {
 				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
 				continue
 			}
-			add("rule_set", generation.StableTag("rule", node.ID))
+			add("rule_set", tag)
 		}
 		for _, node := range row.Geo {
-			if node.Geo == nil {
+			tag, available := providerTags[node.ID]
+			if node.Geo == nil || !available {
 				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
 				continue
 			}
-			add("rule_set", generation.StableTag("rule", node.ID))
+			add("rule_set", tag)
 		}
 	}
 	route["rules"] = rules
 	return route
 }
 
-func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, report shared.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providerTags, resolverTags map[string]string, report shared.Report) map[string]any {
 	servers := make([]map[string]any, 0, len(s.Resolvers))
 	for _, r := range s.Resolvers {
 		address := d.Resolvers[r.ID].Address
 		if address == nil {
 			continue
 		}
-		server := map[string]any{"type": r.Protocol, "tag": resolverTag(r.ID), "server": address.Hostname()}
+		server := map[string]any{"type": r.Protocol, "tag": resolverTags[r.ID], "server": address.Hostname()}
 		if port := address.Port(); port != "" {
 			server["server_port"], _ = strconv.Atoi(port)
 		}
@@ -292,14 +296,14 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, r
 			server["detour"] = out.Tag(r.Outbound)
 		}
 		if r.BootstrapID != "" {
-			server["domain_resolver"] = resolverTag(r.BootstrapID)
+			server["domain_resolver"] = resolverTags[r.BootstrapID]
 		}
 		servers = append(servers, server)
 	}
 	rules := []map[string]any{}
 	for _, match := range s.DNSMatches {
 		add := func(field, value string) {
-			rules = append(rules, map[string]any{field: []string{value}, "action": "route", "server": resolverTag(match.ResolverID)})
+			rules = append(rules, map[string]any{field: []string{value}, "action": "route", "server": resolverTags[match.ResolverID]})
 		}
 		for _, atom := range match.Atoms {
 			if !shared.ValidDNSAtom(atom) {
@@ -309,24 +313,51 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, r
 			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
 		}
 		for _, node := range match.Remote {
-			if node.RemoteFor("singbox") == nil {
+			tag, available := providerTags[node.ID]
+			if node.RemoteFor("singbox") == nil || !available {
 				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "dnsPolicyId")
 				continue
 			}
-			add("rule_set", generation.StableTag("rule", node.ID))
+			add("rule_set", tag)
 		}
 		for _, node := range match.Geo {
-			if node.Geo == nil || node.Geo.Kind != "geosite" {
+			tag, available := providerTags[node.ID]
+			if node.Geo == nil || node.Geo.Kind != "geosite" || !available {
 				report("TARGET_DNS_INCOMPATIBLE", node.ID, "dnsPolicyId")
 				continue
 			}
-			add("rule_set", generation.StableTag("rule", node.ID))
+			add("rule_set", tag)
 		}
 	}
-	return map[string]any{"servers": servers, "rules": rules, "final": resolverTag(s.DefaultResolverID)}
+	return map[string]any{"servers": servers, "rules": rules, "final": resolverTags[s.DefaultResolverID]}
 }
 
-func resolverTag(id string) string { return generation.StableTag("dns", id) }
+// outboundNameOptions keeps every JSON-safe character, including Chinese,
+// spaces and punctuation. Only control runes are removed by the allocator.
+var outboundNameOptions = shared.NameOptions{MaxRunes: 120}
+
+// providerNames allocates readable tags for remote and Geo rule sets.
+func providerNames(providers []shared.Provider) map[string]string {
+	requests := make([]shared.NameRequest, 0, len(providers))
+	for _, provider := range providers {
+		requests = append(requests, shared.NameRequest{
+			Key: provider.Set.ID, Raw: provider.Set.Name, Fallback: generation.StableTag("rule", provider.Set.ID),
+		})
+	}
+	return shared.AllocateNames(requests, shared.NameOptions{MaxRunes: 120})
+}
+
+// resolverNames allocates readable DNS server tags. All references (final,
+// rules, bootstrap and remote download clients) use this one map.
+func resolverNames(resolvers []generation.Resolver) map[string]string {
+	requests := make([]shared.NameRequest, 0, len(resolvers))
+	for _, resolver := range resolvers {
+		requests = append(requests, shared.NameRequest{
+			Key: resolver.ID, Raw: resolver.Name, Fallback: generation.StableTag("dns", resolver.ID),
+		})
+	}
+	return shared.AllocateNames(requests, shared.NameOptions{MaxRunes: 120})
+}
 
 func ruleField(kind string) string {
 	return map[string]string{"domain": "domain", "suffix": "domain_suffix", "keyword": "domain_keyword", "cidr": "ip_cidr"}[kind]

@@ -120,10 +120,11 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := shared.ResolveOutbounds(s, true, report)
+	out := shared.ResolveOutbounds(s, true, outboundNameOptions, report)
 	dns := shared.ResolveDNS(s, out, defaultUDP, report)
 	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text", "mihomo_mrs": "mrs"}
 	providers := shared.ResolveProviders(s, out, dns, "mihomo", formats, report)
+	providerTags := remoteProviderTags(providers)
 	proxies := make([]map[string]any, 0, len(s.Nodes))
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -141,7 +142,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}
 		groups = append(groups, g)
 	}
-	rules, hasGeo := compileRoutes(s, out, report)
+	rules, hasGeo := compileRoutes(s, out, providerTags, report)
 	config := map[string]any{
 		"mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "mixed-port": 7890,
 		"proxies": proxies, "proxy-groups": groups, "rules": rules,
@@ -158,7 +159,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	if len(providers) > 0 {
 		for _, provider := range providers {
 			node := provider.Set
-			tag := generation.StableTag("rule", node.ID)
+			tag := providerTags[node.ID]
 			format := formats[provider.Rule.Format]
 			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[provider.Rule.MatchKind]
 			interval := 86400
@@ -173,7 +174,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}
 	}
 	if len(s.Resolvers) > 0 {
-		config["dns"] = compileDNS(s, dns, out, providers, ruleProviders, report)
+		config["dns"] = compileDNS(s, dns, out, providers, providerTags, ruleProviders, report)
 	}
 	if len(ruleProviders) > 0 {
 		config["rule-providers"] = ruleProviders
@@ -230,7 +231,44 @@ func defaultUDP(c source.Connection) bool {
 	return c.Protocol == "hysteria2" || c.Protocol == "anytls"
 }
 
-func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report shared.Report) ([]string, bool) {
+// outboundNameOptions removes the characters Mihomo's rule and DNS syntax
+// reserves: commas separate route fields and '#' separates a DNS endpoint from
+// its detour name.
+var outboundNameOptions = shared.NameOptions{Forbidden: ",#&\"", MaxRunes: 120}
+
+// remoteProviderTags allocates readable rule-provider names. Commas delimit
+// RULE-SET fields and colons delimit nameserver-policy rule-set keys. Inline
+// dns-keyword-<n> providers share the same namespace, so that exact shape stays
+// reserved.
+func remoteProviderTags(providers []shared.Provider) map[string]string {
+	requests := make([]shared.NameRequest, 0, len(providers))
+	for _, provider := range providers {
+		requests = append(requests, shared.NameRequest{
+			Key: provider.Set.ID, Raw: provider.Set.Name, Fallback: generation.StableTag("rule", provider.Set.ID),
+		})
+	}
+	return shared.AllocateNames(requests, shared.NameOptions{
+		Forbidden: ",:", MaxRunes: 120, ReservedFn: inlineProviderName,
+	})
+}
+
+// inlineProviderName matches the dns-keyword-<n> tags dnsPolicy creates for
+// keyword conditions inside the nameserver-policy trie.
+func inlineProviderName(name string) bool {
+	const prefix = "dns-keyword-"
+	lower := strings.ToLower(name)
+	if !strings.HasPrefix(lower, prefix) || len(lower) == len(prefix) {
+		return false
+	}
+	for _, r := range lower[len(prefix):] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, providerTags map[string]string, report shared.Report) ([]string, bool) {
 	rules := []string{}
 	hasGeo := false
 	for _, route := range s.Routes {
@@ -267,7 +305,8 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report share
 		}
 		for _, node := range route.Remote {
 			rule := node.RemoteFor("mihomo")
-			if rule == nil {
+			tag := providerTags[node.ID]
+			if rule == nil || tag == "" {
 				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
 				continue
 			}
@@ -275,7 +314,7 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report share
 			if rule.MatchKind != "domain" {
 				options = ",no-resolve"
 			}
-			add("RULE-SET,"+generation.StableTag("rule", node.ID), options)
+			add("RULE-SET,"+tag, options)
 		}
 		for _, node := range route.Geo {
 			if node.Geo == nil {

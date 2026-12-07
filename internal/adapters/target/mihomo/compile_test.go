@@ -302,7 +302,7 @@ func TestMihomoReadableSanitizedAndDeduplicatedNames(t *testing.T) {
 	if group["name"] != "自动选择" {
 		t.Fatalf("unexpected group name: %v", group["name"])
 	}
-	wantMembers := []any{"香港 01", "香港 01 (2)", "日本 02 test x line"}
+	wantMembers := []any{"香港 01 (n1)", "香港 01 (n2)", "日本 02 test x line"}
 	if !reflect.DeepEqual(group["proxies"], wantMembers) {
 		t.Fatalf("unexpected group members: got %v, want %v", group["proxies"], wantMembers)
 	}

@@ -97,27 +97,89 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		}
 	})
 
-	t.Run("dependency hash ignores rule set revision", func(t *testing.T) {
-		rsA := resources.RuleSet{ID: "rs-1", Name: "A", Revision: "rev-1", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "a.example"}}}
-		rsB := resources.RuleSet{ID: "rs-1", Name: "Renamed", Revision: "rev-2", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "a.example"}}}
-		snapA := FullSnapshot{
-			Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}},
-			Routes:   []Route{{ID: "r1", Remote: []resources.RuleSet{rsA}}},
+	t.Run("dependency hash keeps consumed names and ignores revision", func(t *testing.T) {
+		rsA := resources.RuleSet{ID: "rs-1", Name: "A", Revision: "rev-1", Category: "one", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "a.example"}}}
+		rsB := resources.RuleSet{ID: "rs-1", Name: "A", Revision: "rev-2", Category: "two", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "a.example"}}}
+		rsRenamed := resources.RuleSet{ID: "rs-1", Name: "Renamed", Revision: "rev-2", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "a.example"}}}
+		snap := func(set resources.RuleSet) FullSnapshot {
+			return FullSnapshot{
+				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}},
+				Routes:   []Route{{ID: "r1", Remote: []resources.RuleSet{set}}},
+			}
 		}
-		snapB := FullSnapshot{
-			Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}},
-			Routes:   []Route{{ID: "r1", Remote: []resources.RuleSet{rsB}}},
+		hash := func(snapshot FullSnapshot) string {
+			t.Helper()
+			got, err := DependencyHash(snapshot, resources.Configuration{}, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
 		}
-		hashA, err := DependencyHash(snapA, resources.Configuration{}, nil)
-		if err != nil {
-			t.Fatal(err)
+		if hash(snap(rsA)) != hash(snap(rsB)) {
+			t.Fatal("revision or category invalidated an artifact")
 		}
-		hashB, err := DependencyHash(snapB, resources.Configuration{}, nil)
-		if err != nil {
-			t.Fatal(err)
+		if hash(snap(rsA)) == hash(snap(rsRenamed)) {
+			t.Fatal("a rule set rename consumed by a provider tag must recompile")
 		}
-		if hashA != hashB {
-			t.Fatalf("expected identical DependencyHash across name/revision bumps, got %s vs %s", hashA, hashB)
+		snapshot := snap(rsA)
+		if hash(snapshot) == hashOutputVersion(t, snapshot, 2) {
+			t.Fatal("adapter output version did not invalidate stored artifacts")
 		}
 	})
+
+	t.Run("resolver names only invalidate targets that emit them", func(t *testing.T) {
+		resolver := Resolver{DNSResolver: resources.DNSResolver{ID: "r1", Name: "Primary", Protocol: "udp", Address: "1.1.1.1"}, Outbound: direct}
+		renamed := resolver
+		renamed.Name = "Renamed"
+		hash := func(format string, r Resolver) string {
+			t.Helper()
+			got, err := DependencyHash(FullSnapshot{
+				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
+				Resolvers: []Resolver{r},
+			}, resources.Configuration{}, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if hash("mihomo", resolver) != hash("mihomo", renamed) {
+			t.Fatal("Mihomo does not emit resolver names and must not recompile")
+		}
+		if hash("uri_base64", resolver) != hash("uri_base64", renamed) {
+			t.Fatal("URI output does not emit resolver names and must not recompile")
+		}
+		if hash("singbox", resolver) == hash("singbox", renamed) {
+			t.Fatal("sing-box resolver tag rename must recompile")
+		}
+	})
+
+	t.Run("node names invalidate every target that emits them", func(t *testing.T) {
+		node := Selection{NodeID: "n1", Definition: Definition{ID: "d1", Name: "Alpha"}}
+		renamed := node
+		renamed.Definition.Name = "Bravo"
+		hash := func(format string, selection Selection) string {
+			t.Helper()
+			got, err := DependencyHash(FullSnapshot{
+				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}, Nodes: []Selection{selection}},
+			}, resources.Configuration{}, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		for _, format := range []string{"mihomo", "singbox", "uri_base64"} {
+			if hash(format, node) == hash(format, renamed) {
+				t.Fatalf("%s dropped a node name it emits", format)
+			}
+		}
+	})
+}
+
+func hashOutputVersion(t *testing.T, snapshot FullSnapshot, version int) string {
+	t.Helper()
+	got, err := DependencyHash(snapshot, resources.Configuration{}, nil, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }

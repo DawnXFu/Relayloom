@@ -46,7 +46,7 @@ func TestMihomoMRSProviderUsesMRSFormatAndRejectsMixed(t *testing.T) {
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	config := decodeMihomo(t, s)
-	provider := config["rule-providers"].(map[string]any)["rule-mrs"].(map[string]any)
+	provider := config["rule-providers"].(map[string]any)["MRS"].(map[string]any)
 	if provider["format"] != "mrs" || provider["behavior"] != "domain" {
 		t.Fatalf("provider: %v", provider)
 	}
@@ -83,7 +83,7 @@ func TestMihomoUsesTargetSpecificRemoteVariant(t *testing.T) {
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	config := decodeMihomo(t, s)
-	provider := config["rule-providers"].(map[string]any)["rule-dual"].(map[string]any)
+	provider := config["rule-providers"].(map[string]any)["Dual"].(map[string]any)
 	if provider["url"] != node.RemoteVariants.Mihomo.URL || provider["format"] != "mrs" {
 		t.Fatalf("wrong variant: %v", provider)
 	}

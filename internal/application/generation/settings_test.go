@@ -44,12 +44,12 @@ func TestGeoSettingsNormalizeValidateAndExpandTemplates(t *testing.T) {
 func TestDependencyHashIncludesGeoSettings(t *testing.T) {
 	snapshot := FullSnapshot{Snapshot: Snapshot{Target: resources.Target{ID: "target", Format: "mihomo"}}, Geo: DefaultGeoSettings()}
 	config := resources.Configuration{}
-	first, err := DependencyHash(snapshot, config, nil)
+	first, err := DependencyHash(snapshot, config, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	snapshot.Geo.MihomoGeoIPURL = "https://geo.example/other.dat"
-	second, err := DependencyHash(snapshot, config, nil)
+	second, err := DependencyHash(snapshot, config, nil, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

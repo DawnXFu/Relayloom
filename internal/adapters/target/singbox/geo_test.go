@@ -35,8 +35,8 @@ func TestSingboxExpandsGeoRuleSets(t *testing.T) {
 			t.Fatalf("set: %v", set)
 		}
 	}
-	if urls["rule-site"] != "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" ||
-		urls["rule-ip"] != "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" {
+	if urls["国内域名"] != "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" ||
+		urls["国内地址"] != "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" {
 		t.Fatalf("urls: %v", urls)
 	}
 }

@@ -75,7 +75,7 @@ func TestSingboxProtocols(t *testing.T) {
 				t.Fatal("outbound endpoint changed")
 			}
 			tag := ob["tag"].(string)
-			if tag == "" || tag == "DIRECT" || strings.ContainsAny(tag, ",\n") || cfg["route"].(map[string]any)["final"] != tag {
+			if tag == "" || tag == "DIRECT" || strings.ContainsRune(tag, '\n') || cfg["route"].(map[string]any)["final"] != tag {
 				t.Fatal("unsafe or inconsistent outbound identity")
 			}
 			for field, want := range tc.fields {

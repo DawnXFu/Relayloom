@@ -13,9 +13,13 @@ import (
 
 const MaxArtifactBytes = domaingen.MaxArtifactBytes
 
-// DependencyHash covers the effective compilation inputs, omitting display and
-// lifecycle fields that do not influence emitted bytes or preflight.
-func DependencyHash(full FullSnapshot, config resources.Configuration, issues []Diagnostic) (string, error) {
+// DependencyHash covers the effective compilation inputs, omitting lifecycle
+// fields that do not influence emitted bytes or preflight. Display names that
+// the target actually consumes stay in the hash, so renaming a node, group,
+// rule set or (for sing-box) resolver republishes only the affected target.
+// outputVersion comes from the compiler registry and invalidates stored output
+// when an adapter's emitted structure changes.
+func DependencyHash(full FullSnapshot, config resources.Configuration, issues []Diagnostic, outputVersion int) (string, error) {
 	var preferences []resources.ConnectionPreference
 	for _, p := range config.ConnectionPreferences {
 		if p.TargetID == full.Target.ID {
@@ -30,12 +34,6 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 	full.DNSMatches = slices.Clone(full.DNSMatches)
 	for i := range full.Nodes {
 		full.Nodes[i].Reason = ""
-		if full.Target.Format != "uri_base64" {
-			full.Nodes[i].Definition.Name = ""
-		}
-	}
-	for i := range full.Groups {
-		full.Groups[i].Name = ""
 	}
 	for i := range full.Routes {
 		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote)
@@ -45,15 +43,20 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote)
 		full.DNSMatches[i].Geo = hashRuleSets(full.DNSMatches[i].Geo)
 	}
-	for i := range full.Resolvers {
-		full.Resolvers[i].Name = ""
+	if full.Target.Format != "singbox" {
+		// Only sing-box emits resolver names as DNS server tags. Mihomo and
+		// URI targets would otherwise recompile for a display-only change.
+		for i := range full.Resolvers {
+			full.Resolvers[i].Name = ""
+		}
 	}
 	bytes, err := json.Marshal(struct {
-		Version     int
-		Target      FullSnapshot
-		Preferences []resources.ConnectionPreference
-		Diagnostics []Diagnostic
-	}{2, full, preferences, issues})
+		Version       int
+		OutputVersion int
+		Target        FullSnapshot
+		Preferences   []resources.ConnectionPreference
+		Diagnostics   []Diagnostic
+	}{3, outputVersion, full, preferences, issues})
 	if err != nil {
 		return "", err
 	}
@@ -62,10 +65,11 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// hashRuleSets keeps the readable name that targets emit as a provider tag and
+// drops only display grouping and revision metadata.
 func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
-		nodes[i].Name = ""
 		nodes[i].Category = ""
 		nodes[i].Revision = ""
 	}

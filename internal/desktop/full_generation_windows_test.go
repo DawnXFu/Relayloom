@@ -203,7 +203,7 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 				!reflect.DeepEqual(groups["Fixed"][tc.memberKey], []any{"Manual"}) {
 				t.Fatal("dynamic expansion, deduplication or fixed group changed")
 			}
-			assertFullTargetPolicies(t, tc.format, artifact, "Fixed", remoteSet.ID, dns)
+			assertFullTargetPolicies(t, tc.format, artifact, "Fixed", remoteSet.Name, dns)
 		})
 	}
 }
@@ -216,9 +216,8 @@ func requireGenerationResult[T any](t *testing.T, result Result[T]) *T {
 	return result.Data
 }
 
-func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupTag, remoteID string, dns resources.DNSDefinition) {
+func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]any, groupTag, remoteTag string, dns resources.DNSDefinition) {
 	t.Helper()
-	remoteTag := "rule-" + remoteID
 	dnsConfig := artifact["dns"].(map[string]any)
 	if format == "mihomo" {
 		rules := artifact["rules"].([]any)
@@ -237,10 +236,18 @@ func assertFullTargetPolicies(t *testing.T, format string, artifact map[string]a
 	provider := route["rule_set"].([]any)[0].(map[string]any)
 	servers := dnsConfig["servers"].([]any)
 	https, proxied := servers[1].(map[string]any), servers[2].(map[string]any)
+	resolverName := func(id string) string {
+		for _, resolver := range dns.Resolvers {
+			if resolver.ID == id {
+				return resolver.Name
+			}
+		}
+		return id
+	}
 	if !reflect.DeepEqual(rules[2].(map[string]any)["rule_set"], []any{remoteTag}) ||
 		rules[3].(map[string]any)["outbound"] != groupTag || rules[len(rules)-1].(map[string]any)["action"] != "reject" ||
 		provider["http_client"] == nil || proxied["detour"] != groupTag ||
-		https["domain_resolver"] != "dns-"+dns.Resolvers[0].ID || dnsConfig["final"] != "dns-"+dns.DefaultResolverID {
+		https["domain_resolver"] != resolverName(dns.Resolvers[0].ID) || dnsConfig["final"] != resolverName(dns.DefaultResolverID) {
 		t.Fatal("sing-box provider, route order, or DNS bootstrap/detour changed")
 	}
 }

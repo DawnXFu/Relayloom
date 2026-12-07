@@ -204,7 +204,7 @@ func (s *ConfigService) planTarget(ctx context.Context, config resources.Configu
 		clear(previous.Artifact)
 		return job, err
 	}
-	hash, err := generation.DependencyHash(input, config, issues)
+	hash, err := s.generation().DependencyHash(input, config, issues)
 	if err != nil {
 		clear(previous.Artifact)
 		return job, err

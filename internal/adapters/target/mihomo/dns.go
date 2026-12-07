@@ -12,7 +12,7 @@ import (
 	"relayloom/internal/domain/source"
 )
 
-func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providers []shared.Provider, ruleProviders map[string]any, report shared.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providers []shared.Provider, providerTags map[string]string, ruleProviders map[string]any, report shared.Report) map[string]any {
 	endpoints := make(map[string]string, len(s.Resolvers))
 	bootstrap, firstIP := "", ""
 	for _, r := range s.Resolvers {
@@ -56,7 +56,7 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 		"proxy-server-nameserver": []string{endpoints[d.NodeResolver]},
 	}
 	if len(s.DNSMatches) > 0 {
-		resolvers["nameserver-policy"] = dnsPolicy(s.DNSMatches, endpoints, ruleProviders, report)
+		resolvers["nameserver-policy"] = dnsPolicy(s.DNSMatches, endpoints, providerTags, ruleProviders, report)
 	}
 	for _, provider := range providers {
 		host := provider.Address.Hostname()
@@ -68,7 +68,7 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 	return resolvers
 }
 
-func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, providers map[string]any, report shared.Report) *yaml.Node {
+func dnsPolicy(matches []generation.DNSMatch, endpoints, providerTags map[string]string, providers map[string]any, report shared.Report) *yaml.Node {
 	// Mihomo preserves policy key order, but groups adjacent literal keys into
 	// a specificity-ordered trie. A rule-set key starts a new trie segment.
 	policy := yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -130,10 +130,12 @@ func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, provi
 			suffix[domain] = endpoint
 		}
 		for _, remote := range match.Remote {
-			tag := generation.StableTag("rule", remote.ID)
-			if _, available := providers[tag]; available {
-				addMatcher(tag, endpoint)
+			tag := providerTags[remote.ID]
+			if tag == "" {
+				report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
+				continue
 			}
+			addMatcher(tag, endpoint)
 		}
 		for _, node := range match.Geo {
 			if node.Geo == nil || node.Geo.Kind != "geosite" {

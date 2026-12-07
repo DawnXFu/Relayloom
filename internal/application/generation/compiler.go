@@ -9,6 +9,10 @@ import (
 // switching over concrete adapter packages per call site.
 type TargetCompiler interface {
 	Format() string
+	// Version identifies the adapter's emitted structure. Generation hashes
+	// include it so upgrading an adapter republishes only that target's
+	// previously stored artifacts.
+	Version() int
 	Compatible(conn source.Connection) bool
 	Compile(full FullSnapshot) ([]byte, []Diagnostic, error)
 }
@@ -31,4 +35,17 @@ func NewCompilerRegistry(compilers ...TargetCompiler) *CompilerRegistry {
 func (r *CompilerRegistry) For(format string) (TargetCompiler, bool) {
 	compiler, ok := r.compilers[format]
 	return compiler, ok
+}
+
+// OutputVersion exposes the adapter's emitted-structure version to the
+// generation service without making adapters import application code.
+// Unknown formats render as Mihomo, so they use its version.
+func (r *CompilerRegistry) OutputVersion(format string) int {
+	if compiler, ok := r.compilers[format]; ok {
+		return compiler.Version()
+	}
+	if compiler, ok := r.compilers["mihomo"]; ok {
+		return compiler.Version()
+	}
+	return 0
 }
