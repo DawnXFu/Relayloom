@@ -7,6 +7,8 @@
     When unset, pins GOTMPDIR to build/go-tmp so temporary Go test binaries stay
     inside one predictable, gitignored directory (easy to exclude in local
     antivirus tools and consistent across sandboxed and unsandboxed shells).
+    cmd/relayloom embeds frontend/dist, so the backend stage builds the
+    frontend assets first when a clean checkout has none.
 #>
 [CmdletBinding()]
 param(
@@ -43,6 +45,16 @@ try {
             $goTmp = Join-Path $repoRoot 'build/go-tmp'
             New-Item -ItemType Directory -Path $goTmp -Force | Out-Null
             $env:GOTMPDIR = $goTmp
+        }
+
+        if ($Backend -and !(Test-Path (Join-Path $repoRoot 'frontend/dist'))) {
+            # cmd/relayloom embeds frontend/dist, so a clean checkout cannot
+            # compile the Go gate until the assets exist.
+            if (!(Test-Path (Join-Path $repoRoot 'frontend/node_modules'))) {
+                throw 'frontend/dist is missing and cmd/relayloom embeds it: run "npm ci --prefix frontend" first, or use -All.'
+            }
+            Write-Host '==> Building frontend assets embedded by cmd/relayloom' -ForegroundColor Cyan
+            npm run build --prefix frontend
         }
 
         if ($Backend) {
