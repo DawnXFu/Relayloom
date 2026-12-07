@@ -1,6 +1,6 @@
-# Relayloom · Windows x64 候选依赖与许可
+# Relayloom · Windows x64 第三方依赖与许可说明
 
-2026-12-01 · Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许可原文见仓库与分发包根目录 `LICENSE`。版本来自 [Go 模块锁](../../go.mod) 与 [npm 锁](../../frontend/package-lock.json)。候选目录的 `THIRD_PARTY_LICENSES.md` 在构建时附随相应版本的许可和通知原文。
+Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许可原文见仓库与分发包根目录 [LICENSE](../LICENSE)。版本来自 [go.mod](../go.mod) 与 [frontend/package-lock.json](../frontend/package-lock.json)。发布目录的 `THIRD_PARTY_LICENSES.md` 在构建时自动附随相应版本的许可和通知原文。
 
 ## Go 宿主
 
@@ -35,12 +35,11 @@
 
 ## 系统运行时与外部程序
 
-- Windows 11 x64 候选使用系统已安装的 Microsoft Edge WebView2 Runtime。候选未携带运行时或其安装程序。干净系统中的运行时发现、安装路径及显示行为由 G5 复核。
-- 按 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md) 确立的零内核二进制分发原则，Relayloom 仓库及便携分发包**不随包携带任何外部代理内核二进制**（如 `sing-box`、`Mihomo` 或 `Xray-core`）。来源导入、配置编排、三格式导出及本机订阅交付均不依赖外部内核即可运行；如需使用可选的主动连通性检测，用户可在设置页按需下载经清单校验的官方内核或显式信任本地导入的 `.exe`（存放于 `%LOCALAPPDATA%\Relayloom-v2\kernels\`）。 [0038](../decisions/0038-mpl2-kernel-adapters-and-workbench-consolidation.md) · [版本及许可边界](../technical-design/dependency-baseline.md)
-- 产品本身的分发条款、最终通知、包签名和分发由 G6 审核。
+- Windows 10 / 11 x64 分发包使用系统已安装的 Microsoft Edge WebView2 Runtime，不随包携带运行时或其安装程序。
+- Relayloom 仓库及便携分发包遵循零内核二进制分发原则，**不随包携带任何外部代理内核二进制**（如 `sing-box`、`Mihomo` 或 `Xray-core`）。来源导入、配置编排、三格式导出及本机订阅交付均不依赖外部内核即可运行；如需使用可选的主动连通性检测，用户可在设置页按需下载经清单校验的官方内核或显式信任本地导入的 `.exe`（存放于 `%LOCALAPPDATA%\Relayloom-v2\kernels\`）。
 
-## 0037 标准规则包
+## 内置标准规则包
 
-- **离线版**随程序分发 MIT 域名快照，来源为 [v2fly/domain-list-community 修订 929dd312c5623cffd099c09e3a9b771a8641cbbe](https://github.com/v2fly/domain-list-community/tree/929dd312c5623cffd099c09e3a9b771a8641cbbe/data)。保留 [上游 MIT 许可原文](../../internal/domain/resources/offline_domains.LICENSE)及 `Copyright (c) 2018-2019 V2Ray`，并写入便携包的 `THIRD_PARTY_LICENSES.md`。导出包含该快照条目的规则包时附带同一许可。
+- **离线版**随程序分发 MIT 域名快照，来源为 [v2fly/domain-list-community 修订 929dd312c5623cffd099c09e3a9b771a8641cbbe](https://github.com/v2fly/domain-list-community/tree/929dd312c5623cffd099c09e3a9b771a8641cbbe/data)。保留 [上游 MIT 许可原文](../internal/domain/resources/offline_domains.LICENSE) 及 `Copyright (c) 2018-2019 V2Ray`，并写入便携包的 `THIRD_PARTY_LICENSES.md`。导出包含该快照条目的规则包时附带同一许可。
 - 专项分类从同名数据入口展开无属性过滤的 `include:`，保留可表达的域名后缀、精确域名与关键词，规范为小写并去重，按 Relayloom 原子规则校验。广告、中国大陆域名及境外域名精选自同一修订。离线中国大陆 IP 仅含[阿里公共 DNS](https://alidns.com/)的四个公开地址。LAN 为项目整理的 11 条本地规则。
 - **远程版**提供 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 的 Mihomo `.mrs` 和 [SagerNet/sing-geosite](https://github.com/SagerNet/sing-geosite) / [SagerNet/sing-geoip](https://github.com/SagerNet/sing-geoip) 的 sing-box `.srs` 文件地址。MetaCubeX 仓库及 SagerNet 转换工具的许可为 GPL-3.0 系列，数据来源和通知见各上游。此候选仅交付 URL 定义，由目标客户端下载。Geo 版同样只交付分类引用。

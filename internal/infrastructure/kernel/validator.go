@@ -229,7 +229,7 @@ func parseVersion(output []byte) string {
 func run(ctx context.Context, home, executable string, stdout io.Writer, args ...string) error {
 	cmd := Command(ctx, home, executable, args...)
 	cmd.Stdout = stdout
-	return runIsolated(cmd)
+	return runIsolated(ctx, cmd)
 }
 
 func Command(ctx context.Context, home, executable string, args ...string) *exec.Cmd {

@@ -6,8 +6,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"relayloom/internal/adapters/targetmihomo"
-	"relayloom/internal/adapters/targetsingbox"
+	"relayloom/internal/adapters/target/mihomo"
+	"relayloom/internal/adapters/target/singbox"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/protocol"
 	"relayloom/internal/domain/resources"
@@ -52,7 +52,7 @@ type singboxAdapter struct{}
 func (singboxAdapter) ID() string { return "singbox" }
 
 func (singboxAdapter) Supports(conn source.Connection) (bool, string) {
-	if !targetsingbox.Compatible(conn) {
+	if !singbox.Compatible(conn) {
 		return false, "PROBE_CONNECTION_INCOMPATIBLE"
 	}
 	return true, ""
@@ -60,7 +60,7 @@ func (singboxAdapter) Supports(conn source.Connection) (bool, string) {
 
 func (singboxAdapter) BuildProbeConfig(conn source.Connection, socksPort int, user, password string) (string, []byte, []string, error) {
 	node := resources.Ref{Kind: "node", ID: "probe"}
-	config, issues, err := targetsingbox.BuildConfigMap(generation.FullSnapshot{
+	config, issues, err := singbox.BuildConfigMap(generation.FullSnapshot{
 		Snapshot: generation.Snapshot{
 			Target: resources.Target{ID: "probe", Format: "singbox"},
 			Nodes:  []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{Connection: conn}}},
@@ -90,7 +90,7 @@ type mihomoAdapter struct{}
 func (mihomoAdapter) ID() string { return "mihomo" }
 
 func (mihomoAdapter) Supports(conn source.Connection) (bool, string) {
-	if !targetmihomo.Compatible(conn) {
+	if !mihomo.Compatible(conn) {
 		return false, "PROBE_CONNECTION_INCOMPATIBLE"
 	}
 	return true, ""
@@ -98,7 +98,7 @@ func (mihomoAdapter) Supports(conn source.Connection) (bool, string) {
 
 func (mihomoAdapter) BuildProbeConfig(conn source.Connection, socksPort int, user, password string) (string, []byte, []string, error) {
 	node := resources.Ref{Kind: "node", ID: "probe"}
-	config, issues, err := targetmihomo.BuildConfigMap(generation.FullSnapshot{
+	config, issues, err := mihomo.BuildConfigMap(generation.FullSnapshot{
 		Snapshot: generation.Snapshot{
 			Target: resources.Target{ID: "probe", Format: "mihomo"},
 			Nodes:  []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{Connection: conn}}},

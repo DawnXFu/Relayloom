@@ -84,15 +84,15 @@ func TestCoreDependencyDirection(t *testing.T) {
 
 // adapterPeerImports is the explicit allow-list for adapter-to-adapter calls.
 // The probe adapter is the only one that compiles both target formats, and the
-// two compilers share the targetconfig primitives. Every other cross-adapter
+// two compilers share the target/shared primitives. Every other cross-adapter
 // import is a layering violation.
 var adapterPeerImports = map[string]map[string]bool{
 	"relayloom/internal/adapters/probe": {
-		"relayloom/internal/adapters/targetmihomo":  true,
-		"relayloom/internal/adapters/targetsingbox": true,
+		"relayloom/internal/adapters/target/mihomo":  true,
+		"relayloom/internal/adapters/target/singbox": true,
 	},
-	"relayloom/internal/adapters/targetmihomo":  {"relayloom/internal/adapters/targetconfig": true},
-	"relayloom/internal/adapters/targetsingbox": {"relayloom/internal/adapters/targetconfig": true},
+	"relayloom/internal/adapters/target/mihomo":  {"relayloom/internal/adapters/target/shared": true},
+	"relayloom/internal/adapters/target/singbox": {"relayloom/internal/adapters/target/shared": true},
 }
 
 // TestAdaptersUseInjectedPorts pins the adapter boundary: adapters receive

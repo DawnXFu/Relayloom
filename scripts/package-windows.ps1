@@ -1,12 +1,28 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
+    [string]$Version = '0.1.0',
+    [switch]$Zip,
     [switch]$Msix,
     [string]$OutDir = 'release'
 )
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+
+function Resolve-ReleaseVersions([string]$Raw) {
+    $clean = $Raw.Trim().TrimStart('v', 'V')
+    $parts = $clean -split '\.'
+    if ($parts.Count -lt 3 -or $parts.Count -gt 4) {
+        throw "Version must be semver (x.y.z or x.y.z.w), got: $Raw"
+    }
+    foreach ($p in $parts) {
+        if ($p -notmatch '^\d+$') { throw "Invalid numeric version segment '$p' in: $Raw" }
+    }
+    $winVersion = if ($parts.Count -eq 3) { "$clean.0" } else { $clean }
+    $displayVersion = ($parts[0..2] -join '.')
+    return @{ Display = $displayVersion; Windows = $winVersion }
+}
 
 function Remove-BuildScratch([string]$Path) {
     if (!(Test-Path -LiteralPath $Path)) { return }
@@ -84,7 +100,7 @@ function Write-ThirdPartyLicenses([string]$Destination) {
     Set-Content -LiteralPath $Destination -Value $licenses -Encoding utf8
 }
 
-function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Output) {
+function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Output, [string]$WinVersion) {
     $stage = Join-Path $buildRoot ('msix-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
@@ -111,15 +127,15 @@ function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Outpu
         } finally {
             $masterIcon.Dispose()
         }
-        @'
+        @"
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
          xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
          xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
          IgnorableNamespaces="uap rescap">
-  <Identity Name="Relayloom.G4.Candidate" Publisher="CN=Relayloom G4 Candidate" Version="0.1.0.0" ProcessorArchitecture="x64" />
+  <Identity Name="Relayloom.Desktop" Publisher="CN=Relayloom" Version="$WinVersion" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>Relayloom G4 Candidate</DisplayName>
+    <DisplayName>Relayloom</DisplayName>
     <PublisherDisplayName>Relayloom</PublisherDisplayName>
     <Logo>Logo50.png</Logo>
   </Properties>
@@ -129,13 +145,13 @@ function Write-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Outpu
   <Resources><Resource Language="zh-CN" /></Resources>
   <Applications>
     <Application Id="Relayloom" Executable="relayloom.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Relayloom" Description="Relayloom G4 development candidate"
+      <uap:VisualElements DisplayName="Relayloom" Description="Relayloom Desktop Workbench"
                           Square44x44Logo="Logo44.png" Square150x150Logo="Logo150.png" BackgroundColor="transparent" />
     </Application>
   </Applications>
   <Capabilities><rescap:Capability Name="runFullTrust" /></Capabilities>
 </Package>
-'@ | Set-Content -LiteralPath (Join-Path $stage 'AppxManifest.xml') -Encoding utf8
+"@ | Set-Content -LiteralPath (Join-Path $stage 'AppxManifest.xml') -Encoding utf8
         & $MakeAppx pack /d $stage /p $Output /o
     } finally {
         Remove-BuildScratch $stage
@@ -189,19 +205,25 @@ try {
         throw "The release parent directory cannot be a reparse point: $portableParent"
     }
 
+    $versions = Resolve-ReleaseVersions $Version
+    $displayVersion = $versions.Display
+    $winVersion = $versions.Windows
+    $zipName = "relayloom-v$displayVersion-windows-x64.zip"
+
     $nonce = [guid]::NewGuid().ToString('N')
     $stage = Join-Path $buildRoot "stage-$nonce"
     $prior = Join-Path $buildRoot "prior-$nonce"
-    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt', 'relayloom-windows-x64.msix')
+    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt', 'relayloom-windows-x64.msix', $zipName)
     if (!(Test-Path -LiteralPath 'LICENSE')) {
         throw 'Missing root LICENSE file.'
     }
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
+        go run scripts/gen-winres.go -version $winVersion
         go build -mod=readonly -tags production -ldflags "-H windowsgui" -o (Join-Path $stage 'relayloom.exe') ./cmd/relayloom
         Copy-Item -LiteralPath LICENSE -Destination (Join-Path $stage 'LICENSE')
-        @'
-Relayloom G5 acceptance candidate for Windows 11 x64
+        @"
+Relayloom v$displayVersion (Windows x64 Portable)
 
 Run relayloom.exe from this directory. Relayloom is licensed under the Mozilla
 Public License 2.0 (MPL-2.0; see LICENSE). The application uses the installed
@@ -217,12 +239,16 @@ For optional in-app active connectivity probing, open Settings to download an
 official pinned kernel (sing-box, Mihomo, or Xray-core) on demand or import and
 explicitly trust a local executable into %LOCALAPPDATA%\Relayloom-v2\kernels\.
 
-SHA256SUMS.txt lists the hashes of the portable files. Public release
-requires G6 approval.
-'@ | Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Encoding utf8
+SHA256SUMS.txt lists the SHA-256 checksums of the distributed files.
+"@ | Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Encoding utf8
         $licenseOut = Join-Path $stage 'THIRD_PARTY_LICENSES.md'
         Write-ThirdPartyLicenses $licenseOut
         $sumTargets = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md')
+        if ($Zip) {
+            $zipPath = Join-Path $stage $zipName
+            Compress-Archive -Path ($sumTargets | ForEach-Object { Join-Path $stage $_ }) -DestinationPath $zipPath -Force
+            $sumTargets += $zipName
+        }
         $sums = foreach ($name in $sumTargets) {
             $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stage $name)
             "$($hash.Hash.ToLowerInvariant())  $name"
@@ -263,7 +289,7 @@ requires G6 approval.
         if ($makeAppx) {
             if ((Get-AuthenticodeSignature -LiteralPath $makeAppx).Status -ne 'Valid') { throw 'MakeAppx signature is not valid.' }
             $msixPath = Join-Path $portable 'relayloom-windows-x64.msix'
-            Write-UnsignedMsix $makeAppx $portable $msixPath
+            Write-UnsignedMsix $makeAppx $portable $msixPath $winVersion
             Write-Output "Unsigned MSIX release: $msixPath"
         } else {
             Write-Warning 'MakeAppx.exe unavailable. The portable release is ready.'

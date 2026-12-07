@@ -1,4 +1,4 @@
-package targetmihomo
+package mihomo
 
 import (
 	"net/url"
@@ -6,13 +6,13 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
-	"relayloom/internal/adapters/targetconfig"
+	"relayloom/internal/adapters/target/shared"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
-func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.Outbounds, providers []targetconfig.Provider, ruleProviders map[string]any, report targetconfig.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providers []shared.Provider, ruleProviders map[string]any, report shared.Report) map[string]any {
 	endpoints := make(map[string]string, len(s.Resolvers))
 	bootstrap, firstIP := "", ""
 	for _, r := range s.Resolvers {
@@ -25,7 +25,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 			report("TARGET_DNS_INCOMPATIBLE", r.ID, "dnsPolicyId")
 		}
 		endpoints[r.ID] = addr.String() + "#" + out.Tag(r.Outbound)
-		if targetconfig.IPLiteral(addr.Hostname()) {
+		if shared.IPLiteral(addr.Hostname()) {
 			if firstIP == "" || r.ID == s.DefaultResolverID {
 				firstIP = r.ID
 			}
@@ -39,7 +39,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 		}
 		// Mihomo has one IP-literal bootstrap pool, shared by all host-based
 		// servers. Using multiple servers here would race the configured edges.
-		if root := d.Resolvers[r.BootstrapID]; root.Address == nil || !targetconfig.IPLiteral(root.Address.Hostname()) ||
+		if root := d.Resolvers[r.BootstrapID]; root.Address == nil || !shared.IPLiteral(root.Address.Hostname()) ||
 			bootstrap != "" && bootstrap != r.BootstrapID {
 			report("TARGET_DNS_BOOTSTRAP_INCOMPATIBLE", r.ID, "dnsPolicyId")
 		}
@@ -60,15 +60,15 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 	}
 	for _, provider := range providers {
 		host := provider.Address.Hostname()
-		mayUseDirect := out.Any(provider.Outbound, func(ref resources.Ref, _ source.Connection) bool { return ref == targetconfig.Direct })
-		if mayUseDirect && !targetconfig.IPLiteral(host) && usesRemoteDNSMatch(host, s.DNSMatches) {
+		mayUseDirect := out.Any(provider.Outbound, func(ref resources.Ref, _ source.Connection) bool { return ref == shared.Direct })
+		if mayUseDirect && !shared.IPLiteral(host) && usesRemoteDNSMatch(host, s.DNSMatches) {
 			report("REMOTE_RULE_BOOTSTRAP_CYCLE", provider.Set.ID, "rules")
 		}
 	}
 	return resolvers
 }
 
-func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, providers map[string]any, report targetconfig.Report) *yaml.Node {
+func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, providers map[string]any, report shared.Report) *yaml.Node {
 	// Mihomo preserves policy key order, but groups adjacent literal keys into
 	// a specificity-ordered trie. A rule-set key starts a new trie segment.
 	policy := yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -92,7 +92,7 @@ func dnsPolicy(matches []generation.DNSMatch, endpoints map[string]string, provi
 	for _, match := range matches {
 		endpoint := endpoints[match.ResolverID]
 		for _, atom := range match.Atoms {
-			if !targetconfig.ValidDNSAtom(atom) {
+			if !shared.ValidDNSAtom(atom) {
 				report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
 				continue
 			}

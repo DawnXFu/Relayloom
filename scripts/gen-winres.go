@@ -5,15 +5,23 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"flag"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"unicode/utf16"
 )
 
 func main() {
+	versionFlag := flag.String("version", "0.1.0.0", "4-part Windows file/product version (major.minor.patch.build)")
+	flag.Parse()
+
 	src := loadMasterIcon(filepath.Join("assets", "icon.png"))
 
 	sizes := []int{16, 24, 32, 48, 64, 256}
@@ -27,7 +35,9 @@ func main() {
 		}
 	}
 	groupBlob := encodeGroupIcon(sizes, iconBlobs)
-	syso := buildRsrcSyso(iconBlobs, groupBlob)
+	versionBlob := encodeVersionInfo(*versionFlag)
+	manifestBlob := encodeManifest(*versionFlag)
+	syso := buildRsrcSyso(iconBlobs, groupBlob, versionBlob, manifestBlob)
 	out := filepath.Join("cmd", "relayloom", "rsrc_windows_amd64.syso")
 	if err := os.WriteFile(out, syso, 0644); err != nil {
 		panic(err)
@@ -212,31 +222,159 @@ func encodeGroupIcon(sizes []int, blobs [][]byte) []byte {
 	return buf.Bytes()
 }
 
+func parseVersion4(v string) [4]uint16 {
+	parts := strings.Split(strings.TrimSpace(v), ".")
+	var out [4]uint16
+	for i := 0; i < 4 && i < len(parts); i++ {
+		n, err := strconv.ParseUint(parts[i], 10, 16)
+		if err != nil {
+			panic(fmt.Errorf("invalid version %q: %w", v, err))
+		}
+		out[i] = uint16(n)
+	}
+	return out
+}
+
+func encodeManifest(version string) []byte {
+	v := parseVersion4(version)
+	verStr := fmt.Sprintf("%d.%d.%d.%d", v[0], v[1], v[2], v[3])
+	xml := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="%s" processorArchitecture="amd64" name="Relayloom" type="win32"/>
+  <description>Relayloom Desktop Workbench</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+`, verStr)
+	return []byte(xml)
+}
+
+func pad4(buf *bytes.Buffer) {
+	for buf.Len()%4 != 0 {
+		buf.WriteByte(0)
+	}
+}
+
+func writeUTF16Z(buf *bytes.Buffer, s string) {
+	for _, r := range utf16.Encode([]rune(s)) {
+		_ = binary.Write(buf, binary.LittleEndian, r)
+	}
+	_ = binary.Write(buf, binary.LittleEndian, uint16(0))
+}
+
+func encodeVersionBlock(key string, wType uint16, value []byte, valueWords uint16, children ...[]byte) []byte {
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))          // wLength placeholder
+	_ = binary.Write(&buf, binary.LittleEndian, valueWords)         // wValueLength
+	_ = binary.Write(&buf, binary.LittleEndian, wType)              // wType (0=binary, 1=text)
+	writeUTF16Z(&buf, key)
+	if len(value) > 0 {
+		pad4(&buf)
+		buf.Write(value)
+	}
+	for _, child := range children {
+		pad4(&buf)
+		buf.Write(child)
+	}
+	out := buf.Bytes()
+	binary.LittleEndian.PutUint16(out[0:2], uint16(len(out)))
+	return out
+}
+
+func encodeVersionString(key, value string) []byte {
+	var vbuf bytes.Buffer
+	writeUTF16Z(&vbuf, value)
+	words := uint16(vbuf.Len() / 2)
+	return encodeVersionBlock(key, 1, vbuf.Bytes(), words)
+}
+
+func encodeVersionInfo(version string) []byte {
+	v := parseVersion4(version)
+	verStr := fmt.Sprintf("%d.%d.%d.%d", v[0], v[1], v[2], v[3])
+
+	var fixed bytes.Buffer
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0xFEEF04BD))                      // dwSignature
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00010000))                      // dwStrucVersion
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1]))           // dwFileVersionMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3]))           // dwFileVersionLS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1]))           // dwProductVersionMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3]))           // dwProductVersionLS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x0000003F))                      // dwFileFlagsMask
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileFlags
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00040004))                      // dwFileOS = VOS_NT_WINDOWS32
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000001))                      // dwFileType = VFT_APP
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileSubtype
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileDateMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileDateLS
+
+	entries := [][]byte{
+		encodeVersionString("CompanyName", "Relayloom"),
+		encodeVersionString("FileDescription", "Relayloom Desktop Workbench"),
+		encodeVersionString("FileVersion", verStr),
+		encodeVersionString("InternalName", "relayloom"),
+		encodeVersionString("LegalCopyright", "Copyright (c) Relayloom Contributors (MPL-2.0)"),
+		encodeVersionString("OriginalFilename", "relayloom.exe"),
+		encodeVersionString("ProductName", "Relayloom"),
+		encodeVersionString("ProductVersion", verStr),
+	}
+	stringTable := encodeVersionBlock("040904B0", 1, nil, 0, entries...)
+	stringFileInfo := encodeVersionBlock("StringFileInfo", 1, nil, 0, stringTable)
+
+	var trans bytes.Buffer
+	_ = binary.Write(&trans, binary.LittleEndian, uint16(0x0409))
+	_ = binary.Write(&trans, binary.LittleEndian, uint16(0x04B0))
+	varEntry := encodeVersionBlock("Translation", 0, trans.Bytes(), uint16(trans.Len()))
+	varFileInfo := encodeVersionBlock("VarFileInfo", 1, nil, 0, varEntry)
+
+	return encodeVersionBlock("VS_VERSION_INFO", 0, fixed.Bytes(), uint16(fixed.Len()), stringFileInfo, varFileInfo)
+}
+
 type coffReloc struct {
 	virtualAddress uint32
 	symbolIndex    uint32
 	relocType      uint16
 }
 
-func buildRsrcSyso(icons [][]byte, group []byte) []byte {
+func buildRsrcSyso(icons [][]byte, group, versionInfo, manifest []byte) []byte {
 	n := len(icons)
-	// Resource directory layout:
-	// 1. Root dir: 16 + 2*8 = 32 bytes (Type 3 = RT_ICON, Type 14 = RT_GROUP_ICON)
+	totalLeaves := n + 3
+	// Resource directory layout (root type IDs MUST be ascending):
+	// 1. Root dir: 16 + 4*8 = 48 bytes (Type 3=RT_ICON, 14=RT_GROUP_ICON, 16=RT_VERSION, 24=RT_MANIFEST)
 	// 2. Type 3 dir: 16 + n*8 bytes (IDs 1..n)
-	// 3. Type 14 dir: 16 + 1*8 = 24 bytes (ID 1)
-	// 4. n+1 Language dirs (each 16 + 1*8 = 24 bytes, lang 0x0409)
-	// 5. n+1 IMAGE_RESOURCE_DATA_ENTRY (each 16 bytes)
-	// 6. Blobs (4-byte aligned)
+	// 3. Type 14 dir: 16 + 1*8 = 24 bytes (ID 3)
+	// 4. Type 16 dir: 16 + 1*8 = 24 bytes (ID 1)
+	// 5. Type 24 dir: 16 + 1*8 = 24 bytes (ID 1)
+	// 6. totalLeaves Language dirs (each 16 + 1*8 = 24 bytes, lang 0x0409)
+	// 7. totalLeaves IMAGE_RESOURCE_DATA_ENTRY (each 16 bytes)
+	// 8. Blobs (4-byte aligned)
 
 	rootOff := uint32(0)
-	type3Off := rootOff + 32
+	type3Off := rootOff + 48
 	type14Off := type3Off + uint32(16+n*8)
-	langOff := type14Off + 24
-	dataEntryBase := langOff + uint32((n+1)*24)
-	blobBase := dataEntryBase + uint32((n+1)*16)
+	type16Off := type14Off + 24
+	type24Off := type16Off + 24
+	langOff := type24Off + 24
+	dataEntryBase := langOff + uint32(totalLeaves*24)
+	blobBase := dataEntryBase + uint32(totalLeaves*16)
 
 	blobs := append([][]byte{}, icons...)
-	blobs = append(blobs, group)
+	blobs = append(blobs, group, versionInfo, manifest)
 
 	blobOffsets := make([]uint32, len(blobs))
 	cur := blobBase
@@ -259,9 +397,11 @@ func buildRsrcSyso(icons [][]byte, group []byte) []byte {
 	}
 
 	// Root
-	writeDirHeader(rootOff, 2)
-	writeDirEntry(rootOff+16, 3, type3Off, true)  // RT_ICON
+	writeDirHeader(rootOff, 4)
+	writeDirEntry(rootOff+16, 3, type3Off, true)   // RT_ICON
 	writeDirEntry(rootOff+24, 14, type14Off, true) // RT_GROUP_ICON
+	writeDirEntry(rootOff+32, 16, type16Off, true) // RT_VERSION
+	writeDirEntry(rootOff+40, 24, type24Off, true) // RT_MANIFEST
 
 	// Type 3 (RT_ICON)
 	writeDirHeader(type3Off, uint16(n))
@@ -269,13 +409,21 @@ func buildRsrcSyso(icons [][]byte, group []byte) []byte {
 		writeDirEntry(type3Off+16+uint32(i*8), uint32(i+1), langOff+uint32(i*24), true)
 	}
 
-	// Type 14 (RT_GROUP_ICON)
+	// Type 14 (RT_GROUP_ICON, ID 3)
 	writeDirHeader(type14Off, 1)
 	writeDirEntry(type14Off+16, 3, langOff+uint32(n*24), true)
 
+	// Type 16 (RT_VERSION, ID 1)
+	writeDirHeader(type16Off, 1)
+	writeDirEntry(type16Off+16, 1, langOff+uint32((n+1)*24), true)
+
+	// Type 24 (RT_MANIFEST, ID 1)
+	writeDirHeader(type24Off, 1)
+	writeDirEntry(type24Off+16, 1, langOff+uint32((n+2)*24), true)
+
 	// Lang dirs & data entries + relocations
 	var relocs []coffReloc
-	for i := 0; i < n+1; i++ {
+	for i := 0; i < totalLeaves; i++ {
 		lOff := langOff + uint32(i*24)
 		dOff := dataEntryBase + uint32(i*16)
 		writeDirHeader(lOff, 1)

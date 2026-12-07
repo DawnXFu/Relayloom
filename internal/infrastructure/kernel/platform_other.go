@@ -3,6 +3,7 @@
 package kernel
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -24,6 +25,6 @@ func privateTempDir(root string) (string, error) {
 	return os.MkdirTemp(root, "relayloom-kernel-")
 }
 
-func runIsolated(cmd *exec.Cmd) error {
+func runIsolated(_ context.Context, cmd *exec.Cmd) error {
 	return cmd.Run()
 }

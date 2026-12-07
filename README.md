@@ -1,5 +1,7 @@
 # Relayloom
 
+简体中文 | [English](README_EN.md)
+
 开源、本地优先的代理配置管理工作台。
 
 如果你同时持有多个订阅、自建节点和多个代理客户端，Relayloom 帮你把代理来源、规则、分流策略和 DNS 策略解耦维护，再按配置自动生成并校验各客户端可直接使用的产物。
@@ -36,15 +38,18 @@ Relayloom 只管理配置，不接管系统代理、TUN、DNS 或实时转发。
 npm ci --prefix frontend
 npm test --prefix frontend
 
-# 构建便携包，输出到 release/
-./scripts/package-windows.ps1
+# 构建便携包，输出到 release/（支持 -Version 与 -Zip）
+./scripts/package-windows.ps1 -Version 0.1.0 -Zip
 
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
-./scripts/package-windows.ps1 -Msix
+./scripts/package-windows.ps1 -Version 0.1.0 -Msix
 
-# Go 测试与静态检查
-go test -mod=readonly -tags production ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
-go vet -mod=readonly -tags production ./internal/...
+# 一键运行后端测试与静态检查（自动固定 GOTMPDIR 到 build/go-tmp）
+./scripts/test.ps1 -Backend
+
+# 或直接运行 Go 命令
+go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
 
 前端的类型检查与构建：`npm run build --prefix frontend`。
@@ -66,17 +71,25 @@ npm run test:e2e --prefix frontend
 | `cmd/relayloom/` | Wails 桌面宿主、托盘与单实例 |
 | `internal/domain/` | 领域模型与规则 |
 | `internal/application/` | 应用服务 |
-| `internal/adapters/` | 各目标格式与内核适配器 |
-| `internal/infrastructure/` | 存储、网络、内核管理 |
-| `internal/desktop/` | 前端绑定的服务层 |
+| `internal/adapters/` | 来源解析、连通性检测与目标格式编译器（`target/{shared,mihomo,singbox,uri}`） |
+| `internal/infrastructure/` | 存储、网络、内核管理与 Windows 平台封装 |
+| `internal/desktop/` | 前端绑定的 Wails 服务层 |
+| `internal/architecture/` | Go 分层依赖边界门禁测试 |
 | `frontend/` | React 19 + Vite + Ant Design 前端 |
 | `locales/` | 前后端共用的中英文词典，见 [locales/README.md](locales/README.md) |
-| `scripts/` | 打包脚本 |
+| `scripts/` | 测试、Windows PE 资源生成与打包脚本 |
 | `licenses/` | 第三方许可声明 |
 
 ## 国际化
 
 文案统一维护在 `locales/parts/*.json`，运行 `node locales/merge.mjs` 生成 `zh-CN.json` 和 `en-US.json`，请勿手改生成文件。
+
+## 文档与社区
+
+- [变更日志 (CHANGELOG)](CHANGELOG.md)
+- [贡献指南 (CONTRIBUTING)](CONTRIBUTING.md)
+- [安全策略 (SECURITY)](SECURITY.md)
+- [行为准则 (CODE OF CONDUCT)](CODE_OF_CONDUCT.md)
 
 ## 许可
 

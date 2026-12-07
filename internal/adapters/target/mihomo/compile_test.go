@@ -1,4 +1,4 @@
-package targetmihomo
+package mihomo
 
 import (
 	"reflect"

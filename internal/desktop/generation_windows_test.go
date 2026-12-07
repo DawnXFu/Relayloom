@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"relayloom/internal/adapters/sourceinput"
-	"relayloom/internal/adapters/targeturi"
+	"relayloom/internal/adapters/target/uri"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
@@ -51,7 +51,7 @@ func TestURITargetResolvesEffectiveNodesAndHonorsManualChoice(t *testing.T) {
 	if err != nil || len(issues) != 0 || len(snapshot.Nodes) != 1 || snapshot.Nodes[0].Reason != "previous" {
 		t.Fatal("previous compatible selection was lost")
 	}
-	artifact, _, err := targeturi.Compile(generation.FullSnapshot{Snapshot: snapshot})
+	artifact, _, err := uri.Compile(generation.FullSnapshot{Snapshot: snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}

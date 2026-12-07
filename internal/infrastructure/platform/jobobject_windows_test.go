@@ -44,7 +44,7 @@ func TestJobRecoversChildAndGrandchild(t *testing.T) {
 			}
 			ready := filepath.Join(t.TempDir(), "ready")
 			cmd := exec.CommandContext(ctx, exe, "--job-child", ready)
-			job, err := StartJob(cmd, 4)
+			job, err := StartJob(ctx, cmd, 4)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +66,7 @@ func TestJobRecoversChildAndGrandchild(t *testing.T) {
 			if grandchild == 0 {
 				t.Fatal("grandchild never ran")
 			}
-			for _, pid := range []uint32{uint32(cmd.Process.Pid), grandchild} {
+			for _, pid := range []uint32{job.Pid(), grandchild} {
 				handle, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
 				if err != nil {
 					t.Fatal(err)

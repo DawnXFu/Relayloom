@@ -1,4 +1,4 @@
-package targetsingbox
+package singbox
 
 import (
 	"encoding/json"
@@ -7,14 +7,14 @@ import (
 	"strconv"
 	"strings"
 
-	"relayloom/internal/adapters/targetconfig"
+	"relayloom/internal/adapters/target/shared"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
 func Compatible(c source.Connection) bool {
-	if !targetconfig.ValidConnection(c) {
+	if !shared.ValidConnection(c) {
 		return false
 	}
 	if c.Protocol == "vless" && c.Transport.Kind == "grpc" && c.TLS.ALPN != nil {
@@ -78,11 +78,11 @@ func proxy(node generation.Selection, tag string) map[string]any {
 	if c.TLS.ALPN != nil {
 		tls["alpn"] = c.TLS.ALPN
 	}
-	if fp := targetconfig.TLSFingerprint(*c.TLS); fp != "" {
+	if fp := shared.TLSFingerprint(*c.TLS); fp != "" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 	}
 	if r := c.TLS.Reality; r != nil {
-		tls["reality"] = map[string]any{"enabled": true, "public_key": targetconfig.RealityKey(r.PublicKey), "short_id": r.ShortID}
+		tls["reality"] = map[string]any{"enabled": true, "public_key": shared.RealityKey(r.PublicKey), "short_id": r.ShortID}
 	}
 	p["tls"] = tls
 	return p
@@ -92,17 +92,17 @@ func proxy(node generation.Selection, tag string) map[string]any {
 // Compile serializes it; probe uses the map directly to avoid a redundant
 // marshal/unmarshal round trip.
 func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Diagnostic, error) {
-	if !targetconfig.ValidRoutes(s, "singbox") {
+	if !shared.ValidRoutes(s, "singbox") {
 		return nil, nil, errors.New("invalid sing-box snapshot")
 	}
 	issues := []generation.Diagnostic{}
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := targetconfig.ResolveOutbounds(s, false, report)
-	dns := targetconfig.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
+	out := shared.ResolveOutbounds(s, false, report)
+	dns := shared.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
 	formats := map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
-	providers := targetconfig.ResolveProviders(s, out, dns, "singbox", formats, report)
+	providers := shared.ResolveProviders(s, out, dns, "singbox", formats, report)
 	outbounds := []map[string]any{{"type": "direct", "tag": "DIRECT"}}
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -114,8 +114,8 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	for _, group := range s.Groups {
 		g := map[string]any{"type": "selector", "tag": out.Tag(resources.Ref{Kind: "group", ID: group.ID}), "outbounds": out.Tags(group.ID)}
 		if group.Mode == "urltest" {
-			g["type"], g["url"] = "urltest", targetconfig.ProbeURL
-			g["interval"], g["tolerance"] = strconv.Itoa(targetconfig.ProbeIntervalSeconds)+"s", targetconfig.ProbeToleranceMS
+			g["type"], g["url"] = "urltest", shared.ProbeURL
+			g["interval"], g["tolerance"] = strconv.Itoa(shared.ProbeIntervalSeconds)+"s", shared.ProbeToleranceMS
 		}
 		outbounds = append(outbounds, g)
 	}
@@ -131,10 +131,10 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			// An explicitly instantiated HTTP client uses its own dialer.
 			// Empty direct outbounds are rejected as detours by sing-box.
 			client := map[string]any{"version": 2}
-			if provider.Outbound != targetconfig.Direct {
+			if provider.Outbound != shared.Direct {
 				client["detour"] = out.Tag(provider.Outbound)
 			}
-			if s.DefaultResolverID != "" && !targetconfig.IPLiteral(provider.Address.Hostname()) {
+			if s.DefaultResolverID != "" && !shared.IPLiteral(provider.Address.Hostname()) {
 				// Pin a transport so the download cannot enter the DNS
 				// matching rules that may depend on this very rule set.
 				client["domain_resolver"] = resolverTag(s.DefaultResolverID)
@@ -220,14 +220,14 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	return data, issues, nil
 }
 
-func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) map[string]any {
+func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report shared.Report) map[string]any {
 	rules := []map[string]any{{"action": "sniff"}}
 	if len(s.Resolvers) > 0 {
 		rules = append(rules, map[string]any{"protocol": "dns", "action": "hijack-dns"})
 	}
 	route := map[string]any{}
 	for _, row := range s.Routes {
-		reject := row.Outbound == targetconfig.Reject
+		reject := row.Outbound == shared.Reject
 		tag := out.Tag(row.Outbound)
 		add := func(field, value string) {
 			rule := map[string]any{"action": "reject"}
@@ -273,7 +273,7 @@ func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report
 	return route
 }
 
-func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.Outbounds, report targetconfig.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, report shared.Report) map[string]any {
 	servers := make([]map[string]any, 0, len(s.Resolvers))
 	for _, r := range s.Resolvers {
 		address := d.Resolvers[r.ID].Address
@@ -288,7 +288,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 			server["path"] = address.EscapedPath()
 		}
 		// A typed server without a detour uses its own direct dialer.
-		if r.Outbound != targetconfig.Direct {
+		if r.Outbound != shared.Direct {
 			server["detour"] = out.Tag(r.Outbound)
 		}
 		if r.BootstrapID != "" {
@@ -302,7 +302,7 @@ func compileDNS(s generation.FullSnapshot, d targetconfig.DNS, out targetconfig.
 			rules = append(rules, map[string]any{field: []string{value}, "action": "route", "server": resolverTag(match.ResolverID)})
 		}
 		for _, atom := range match.Atoms {
-			if !targetconfig.ValidDNSAtom(atom) {
+			if !shared.ValidDNSAtom(atom) {
 				report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
 				continue
 			}

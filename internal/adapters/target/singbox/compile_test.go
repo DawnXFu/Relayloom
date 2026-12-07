@@ -1,4 +1,4 @@
-package targetsingbox
+package singbox
 
 import (
 	"encoding/json"

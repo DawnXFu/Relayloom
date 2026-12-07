@@ -1,4 +1,4 @@
-package targetsingbox
+package singbox
 
 import (
 	"relayloom/internal/application/generation"

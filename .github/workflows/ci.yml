@@ -1,6 +1,9 @@
 name: CI (Windows)
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,8 +30,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -mod=readonly -tags production ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
-      - run: go vet -mod=readonly -tags production ./internal/...
+      - run: go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+      - run: go vet -mod=readonly -tags production ./cmd/... ./internal/...
   package:
     runs-on: windows-latest
     needs: [frontend, backend]

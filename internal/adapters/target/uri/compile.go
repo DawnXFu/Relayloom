@@ -1,4 +1,4 @@
-package targeturi
+package uri
 
 import (
 	"bytes"

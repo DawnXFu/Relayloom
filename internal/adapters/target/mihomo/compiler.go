@@ -1,14 +1,14 @@
-package targeturi
+package mihomo
 
 import (
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/source"
 )
 
-// Compiler adapts the URI functions to generation.TargetCompiler.
+// Compiler adapts the Mihomo functions to generation.TargetCompiler.
 type Compiler struct{}
 
-func (Compiler) Format() string { return "uri_base64" }
+func (Compiler) Format() string { return "mihomo" }
 
 func (Compiler) Compatible(conn source.Connection) bool { return Compatible(conn) }
 

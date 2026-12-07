@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -66,8 +67,8 @@ func privateTempDir(root string) (string, error) {
 	return path, nil
 }
 
-func runIsolated(cmd *exec.Cmd) error {
-	job, err := StartIsolated(cmd, 1)
+func runIsolated(ctx context.Context, cmd *exec.Cmd) error {
+	job, err := StartIsolated(ctx, cmd, 1)
 	if err != nil {
 		return err
 	}
@@ -75,11 +76,11 @@ func runIsolated(cmd *exec.Cmd) error {
 	return job.Wait()
 }
 
-func StartIsolated(cmd *exec.Cmd, processLimit uint32) (*platform.Job, error) {
+func StartIsolated(ctx context.Context, cmd *exec.Cmd, processLimit uint32) (*platform.Job, error) {
 	systemRoot, err := windows.GetWindowsDirectory()
 	if err != nil {
 		return nil, err
 	}
 	cmd.Env = append(cmd.Env, "SYSTEMROOT="+systemRoot, "WINDIR="+systemRoot, "PATH="+filepath.Join(systemRoot, "System32"))
-	return platform.StartJob(cmd, processLimit)
+	return platform.StartJob(ctx, cmd, processLimit)
 }

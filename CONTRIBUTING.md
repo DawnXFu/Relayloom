@@ -27,11 +27,11 @@ npm run build --prefix frontend
 npm run test:e2e --prefix frontend
 ```
 
-The backend test suite runs without Node.js, a browser, or the desktop application.
+The backend test suite runs without Node.js, a browser, or the desktop application. Use `./scripts/test.ps1 -Backend` (which pins `GOTMPDIR` to `build/go-tmp`) or run directly:
 
 ```powershell
-go test -mod=readonly -tags production ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
-go vet -mod=readonly -tags production ./internal/...
+go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
 
 See the [browser E2E guide](frontend/e2e/README.md) for browser selection and interactive mock workspace usage. Run `npm run dev:mock --prefix frontend` to open the mock workspace during frontend development.

@@ -26,7 +26,7 @@ func (k kernelStager) WithApprovedBinaryTimeout(ctx context.Context, timeout tim
 }
 
 func (k kernelStager) StartIsolated(ctx context.Context, home, executable string, args ...string) (probe.Process, error) {
-	job, err := kernel.StartIsolated(kernel.Command(ctx, home, executable, args...), 1)
+	job, err := kernel.StartIsolated(ctx, kernel.Command(ctx, home, executable, args...), 1)
 	if err != nil {
 		return nil, err
 	}

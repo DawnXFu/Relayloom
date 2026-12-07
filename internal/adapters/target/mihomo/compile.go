@@ -1,4 +1,4 @@
-package targetmihomo
+package mihomo
 
 import (
 	"errors"
@@ -7,14 +7,14 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
-	"relayloom/internal/adapters/targetconfig"
+	"relayloom/internal/adapters/target/shared"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
 func Compatible(c source.Connection) bool {
-	if !targetconfig.ValidConnection(c) {
+	if !shared.ValidConnection(c) {
 		return false
 	}
 	if c.Protocol == "hysteria2" && c.UDP != nil && !*c.UDP {
@@ -63,7 +63,7 @@ func proxy(node generation.Selection, name string) map[string]any {
 		if tls.ServerName != "" {
 			p["sni"] = tls.ServerName
 		}
-		if fp := targetconfig.TLSFingerprint(*tls); fp != "" {
+		if fp := shared.TLSFingerprint(*tls); fp != "" {
 			p["client-fingerprint"] = fp
 		}
 		if c.Obfs != "" {
@@ -90,11 +90,11 @@ func proxy(node generation.Selection, name string) map[string]any {
 	if c.Flow != "" {
 		p["flow"] = c.Flow
 	}
-	if fp := targetconfig.TLSFingerprint(*tls); fp != "" {
+	if fp := shared.TLSFingerprint(*tls); fp != "" {
 		p["client-fingerprint"] = fp
 	}
 	if r := tls.Reality; r != nil {
-		p["reality-opts"] = map[string]string{"public-key": targetconfig.RealityKey(r.PublicKey), "short-id": r.ShortID}
+		p["reality-opts"] = map[string]string{"public-key": shared.RealityKey(r.PublicKey), "short-id": r.ShortID}
 	}
 	switch c.Transport.Kind {
 	case "ws":
@@ -113,17 +113,17 @@ func proxy(node generation.Selection, name string) map[string]any {
 // Compile serializes it; probe uses the map directly to avoid a redundant
 // marshal/unmarshal round trip.
 func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Diagnostic, error) {
-	if !targetconfig.ValidRoutes(s, "mihomo") {
+	if !shared.ValidRoutes(s, "mihomo") {
 		return nil, nil, errors.New("invalid Mihomo snapshot")
 	}
 	issues := []generation.Diagnostic{}
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := targetconfig.ResolveOutbounds(s, true, report)
-	dns := targetconfig.ResolveDNS(s, out, defaultUDP, report)
+	out := shared.ResolveOutbounds(s, true, report)
+	dns := shared.ResolveDNS(s, out, defaultUDP, report)
 	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text", "mihomo_mrs": "mrs"}
-	providers := targetconfig.ResolveProviders(s, out, dns, "mihomo", formats, report)
+	providers := shared.ResolveProviders(s, out, dns, "mihomo", formats, report)
 	proxies := make([]map[string]any, 0, len(s.Nodes))
 	for _, node := range s.Nodes {
 		if !Compatible(node.Definition.Connection) {
@@ -136,8 +136,8 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	for _, group := range s.Groups {
 		g := map[string]any{"name": out.Tag(resources.Ref{Kind: "group", ID: group.ID}), "type": "select", "proxies": out.Tags(group.ID), "empty-fallback": "REJECT"}
 		if group.Mode == "urltest" {
-			g["type"], g["url"] = "url-test", targetconfig.ProbeURL
-			g["interval"], g["tolerance"] = targetconfig.ProbeIntervalSeconds, targetconfig.ProbeToleranceMS
+			g["type"], g["url"] = "url-test", shared.ProbeURL
+			g["interval"], g["tolerance"] = shared.ProbeIntervalSeconds, shared.ProbeToleranceMS
 		}
 		groups = append(groups, g)
 	}
@@ -230,7 +230,7 @@ func defaultUDP(c source.Connection) bool {
 	return c.Protocol == "hysteria2" || c.Protocol == "anytls"
 }
 
-func compileRoutes(s generation.FullSnapshot, out targetconfig.Outbounds, report targetconfig.Report) ([]string, bool) {
+func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, report shared.Report) ([]string, bool) {
 	rules := []string{}
 	hasGeo := false
 	for _, route := range s.Routes {

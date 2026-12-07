@@ -1,4 +1,4 @@
-package targetconfig
+package shared
 
 import (
 	"net/netip"

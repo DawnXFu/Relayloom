@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 
-	"relayloom/internal/adapters/targetmihomo"
-	"relayloom/internal/adapters/targetsingbox"
-	"relayloom/internal/adapters/targeturi"
+	"relayloom/internal/adapters/target/mihomo"
+	"relayloom/internal/adapters/target/singbox"
+	"relayloom/internal/adapters/target/uri"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
@@ -73,9 +73,9 @@ func (s *ConfigService) compileTarget(ctx context.Context, config resources.Conf
 
 // targetCompilers is the single registration point for output formats.
 var targetCompilers = generation.NewCompilerRegistry(
-	targetmihomo.Compiler{},
-	targetsingbox.Compiler{},
-	targeturi.Compiler{},
+	mihomo.Compiler{},
+	singbox.Compiler{},
+	uri.Compiler{},
 )
 
 func renderTarget(full generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {

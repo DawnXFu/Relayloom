@@ -1,0 +1,92 @@
+name: Release (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.21.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          $raw = if ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            '${{ inputs.version }}'
+          } else {
+            '${{ github.ref_name }}'
+          }
+          $ver = $raw.Trim().TrimStart('v', 'V')
+          if ($ver -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') {
+            throw "Invalid release version: $raw"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=v$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Install frontend dependencies
+        shell: pwsh
+        run: |
+          npm install --global npm@11.19.0
+          npm ci --prefix frontend
+
+      - name: Run pre-release verification
+        shell: pwsh
+        run: |
+          npm test --prefix frontend
+          go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+          go vet -mod=readonly -tags production ./cmd/... ./internal/...
+
+      - name: Build Windows portable release
+        shell: pwsh
+        run: ./scripts/package-windows.ps1 -Version "${{ steps.meta.outputs.version }}" -Zip
+
+      # TODO(release): Insert Authenticode code signing step here once SignPath
+      # Foundation or Azure Trusted Signing is provisioned, and regenerate
+      # SHA256SUMS.txt + portable zip after signing relayloom.exe.
+
+      - name: Generate build provenance attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release/relayloom.exe
+            release/relayloom-v${{ steps.meta.outputs.version }}-windows-x64.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ver = '${{ steps.meta.outputs.version }}'
+          $tag = '${{ steps.meta.outputs.tag }}'
+          gh release create $tag `
+            "release/relayloom-v$ver-windows-x64.zip" `
+            "release/SHA256SUMS.txt" `
+            "release/THIRD_PARTY_LICENSES.md" `
+            --title "Relayloom $tag" `
+            --generate-notes
