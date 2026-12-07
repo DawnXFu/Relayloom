@@ -27,12 +27,14 @@ npm run build --prefix frontend
 npm run test:e2e --prefix frontend
 ```
 
-The backend test suite runs without Node.js, a browser, or the desktop application. Use `./scripts/test.ps1 -Backend` (which pins `GOTMPDIR` to `build/go-tmp`) or run directly:
+The backend test suite runs without Node.js, a browser, or the desktop application. Use `./scripts/test.ps1 -Backend` (which respects an existing `GOTMPDIR` and otherwise defaults to `build/go-tmp`) or run directly:
 
 ```powershell
 go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
 go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
+
+To run the Windows desktop integration suite (`./internal/desktop/...`), use `./scripts/test.ps1 -Desktop`. Because `go test` compiles an unsigned temporary `desktop.test.exe` linking Wails, DPAPI, and Windows process/TCP APIs, some local antivirus tools (such as Windows Defender or Huorong) may flag it; excluding `build/go-tmp` (or configuring your own excluded `GOTMPDIR` via `go env -w GOTMPDIR=...`) resolves the false positive without disabling real-time protection.
 
 See the [browser E2E guide](frontend/e2e/README.md) for browser selection and interactive mock workspace usage. Run `npm run dev:mock --prefix frontend` to open the mock workspace during frontend development.
 

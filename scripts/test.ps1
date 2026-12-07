@@ -1,11 +1,12 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-    Runs Relayloom Go and/or frontend test suites with a workspace-local GOTMPDIR.
+    Runs Relayloom Go and/or frontend test suites with a predictable GOTMPDIR.
 .DESCRIPTION
-    Pinning GOTMPDIR to build/go-tmp keeps temporary Go test binaries inside one
-    predictable, gitignored directory (easy to exclude in local antivirus tools
-    and consistent across sandboxed and unsandboxed shells).
+    Respects an already-configured GOTMPDIR (environment or `go env GOTMPDIR`).
+    When unset, pins GOTMPDIR to build/go-tmp so temporary Go test binaries stay
+    inside one predictable, gitignored directory (easy to exclude in local
+    antivirus tools and consistent across sandboxed and unsandboxed shells).
 #>
 [CmdletBinding()]
 param(
@@ -30,11 +31,19 @@ if ($All) {
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
-    $goTmp = Join-Path $repoRoot 'build/go-tmp'
-    New-Item -ItemType Directory -Path $goTmp -Force | Out-Null
     $originalGoTmp = $env:GOTMPDIR
+    $configuredGoTmp = if (![string]::IsNullOrWhiteSpace($originalGoTmp)) {
+        $originalGoTmp
+    } else {
+        (go env GOTMPDIR).Trim()
+    }
+    $overrodeGoTmp = [string]::IsNullOrWhiteSpace($configuredGoTmp)
     try {
-        $env:GOTMPDIR = $goTmp
+        if ($overrodeGoTmp) {
+            $goTmp = Join-Path $repoRoot 'build/go-tmp'
+            New-Item -ItemType Directory -Path $goTmp -Force | Out-Null
+            $env:GOTMPDIR = $goTmp
+        }
 
         if ($Backend) {
             Write-Host '==> Running backend unit, architecture & cmd tests' -ForegroundColor Cyan
@@ -54,7 +63,9 @@ try {
             npm run test:e2e --prefix frontend
         }
     } finally {
-        $env:GOTMPDIR = $originalGoTmp
+        if ($overrodeGoTmp) {
+            $env:GOTMPDIR = $originalGoTmp
+        }
     }
 } finally {
     Pop-Location
