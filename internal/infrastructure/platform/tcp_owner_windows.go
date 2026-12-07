@@ -72,7 +72,17 @@ func PortOwners(port int) ([]PortOwner, error) {
 		return nil, err
 	}
 	self := uint32(windows.GetCurrentProcessId())
-	owners := make([]PortOwner, 0, 2)
+	pids := listeningPIDs(rows, port)
+	owners := make([]PortOwner, 0, len(pids))
+	for _, pid := range pids {
+		executable, sameAccount := describeProcess(pid)
+		owners = append(owners, PortOwner{PID: int(pid), Executable: executable, SameUser: sameAccount, Self: pid == self})
+	}
+	return owners, nil
+}
+
+func listeningPIDs(rows []mibTCPRowOwnerPID, port int) []uint32 {
+	pids := make([]uint32, 0, 2)
 	seen := make(map[uint32]bool, 2)
 	// Two passes so a loopback listener is reported ahead of a wildcard one
 	// held by a different process.
@@ -85,11 +95,10 @@ func PortOwners(port int) ([]PortOwner, error) {
 				continue
 			}
 			seen[row.OwningPID] = true
-			executable, sameAccount := describeProcess(row.OwningPID)
-			owners = append(owners, PortOwner{PID: int(row.OwningPID), Executable: executable, SameUser: sameAccount, Self: row.OwningPID == self})
+			pids = append(pids, row.OwningPID)
 		}
 	}
-	return owners, nil
+	return pids
 }
 
 // readTCPTable fetches the IPv4 TCP table with owner PIDs. GetExtendedTcpTable
