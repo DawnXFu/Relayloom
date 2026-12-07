@@ -141,7 +141,7 @@ func TestSingboxGroupsAndRouting(t *testing.T) {
 			t.Fatalf("classification order or OR semantics changed: %v", rules)
 		}
 	}
-	if !reflect.DeepEqual(rules[6].(map[string]any)["rule_set"], []any{"rule-provider"}) || rules[7].(map[string]any)["outbound"] != "group-manual" ||
+	if !reflect.DeepEqual(rules[6].(map[string]any)["rule_set"], []any{providerTag("ruleset-provider", "provider")}) || rules[7].(map[string]any)["outbound"] != "group-manual" ||
 		!reflect.DeepEqual(rules[8], map[string]any{"action": "reject"}) {
 		t.Fatalf("provider, second classification or reject final missing: %v", rules)
 	}

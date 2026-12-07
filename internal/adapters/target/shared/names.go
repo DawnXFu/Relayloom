@@ -31,6 +31,15 @@ type NameOptions struct {
 	// ReservedFn marks a prefix space the target generates itself, such as
 	// Mihomo's inline dns-keyword-<n> providers.
 	ReservedFn func(string) bool
+	// AlwaysSuffix appends an identity marker to every name, even when the
+	// readable base is unique. Targets that persist state under the emitted
+	// name, such as sing-box's rule-set cache, need this so a name reused by a
+	// different object can never expose another object's cached bytes.
+	AlwaysSuffix bool
+	// Suffix derives the identity marker from Key. Nil uses shortKey; cache-key
+	// targets should use IdentitySuffix so distinct identities cannot collapse
+	// to one marker.
+	Suffix func(string) string
 }
 
 // NameRequest asks for one display name. Key is the workspace stable identity
@@ -92,7 +101,7 @@ func AllocateNames(requests []NameRequest, options NameOptions) map[string]strin
 	names := make(map[string]string, len(candidates))
 	for _, item := range candidates {
 		name := item.base
-		if counts[strings.ToLower(item.base)] > 1 || isReserved(item.base) {
+		if counts[strings.ToLower(item.base)] > 1 || options.AlwaysSuffix || isReserved(item.base) {
 			name = suffixedName(item.base, item.request.Key, 1, options)
 		}
 		for n := 2; used[strings.ToLower(name)] || isReserved(name); n++ {
@@ -119,7 +128,11 @@ func sanitizeName(raw string, options NameOptions) string {
 // inside the target's limits. The ordinal only appears when two stable keys
 // shrink to the same short token.
 func suffixedName(base, key string, ordinal int, options NameOptions) string {
-	suffix := " (" + shortKey(key) + ")"
+	marker := shortKey(key)
+	if options.Suffix != nil {
+		marker = options.Suffix(key)
+	}
+	suffix := " (" + marker + ")"
 	if ordinal > 1 {
 		suffix += "-" + strconv.Itoa(ordinal)
 	}
@@ -156,6 +169,15 @@ func maxRunes(options NameOptions) int {
 		return options.MaxRunes
 	}
 	return defaultMaxRunes
+}
+
+// IdentitySuffix returns a stable marker for a workspace identity that is
+// always a digest. shortKey keeps readable identifiers readable, which means
+// two identities that differ only in punctuation can collapse to one token;
+// identities used as cache keys cannot accept that.
+func IdentitySuffix(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])[:8]
 }
 
 // shortKey derives a compact, stable suffix from a workspace identity. Readable

@@ -153,6 +153,33 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		}
 	})
 
+	t.Run("Geo names only invalidate sing-box", func(t *testing.T) {
+		geo := resources.RuleSet{ID: "geo", Name: "国内", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}}
+		renamed := geo
+		renamed.Name = "Renamed"
+		hash := func(format string, set resources.RuleSet) string {
+			t.Helper()
+			got, err := DependencyHash(FullSnapshot{
+				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
+				Routes:   []Route{{ID: "r", Geo: []resources.RuleSet{set}}, {ID: "final", Final: true}},
+				DNSMatches: []DNSMatch{{ResolverID: "r1", Geo: []resources.RuleSet{set}}},
+			}, resources.Configuration{}, nil, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if hash("mihomo", geo) != hash("mihomo", renamed) {
+			t.Fatal("Mihomo renders native Geo codes and must not recompile for a Geo name")
+		}
+		if hash("uri_base64", geo) != hash("uri_base64", renamed) {
+			t.Fatal("URI output does not emit Geo names and must not recompile")
+		}
+		if hash("singbox", geo) == hash("singbox", renamed) {
+			t.Fatal("sing-box materializes Geo rule-set tags and must recompile")
+		}
+	})
+
 	t.Run("node names invalidate every target that emits them", func(t *testing.T) {
 		node := Selection{NodeID: "n1", Definition: Definition{ID: "d1", Name: "Alpha"}}
 		renamed := node

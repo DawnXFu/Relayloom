@@ -204,7 +204,7 @@ func Parse(value string) source.Record {
 // connection cannot be represented by the URI format.
 func Encode(connection source.Connection, name string) string {
 	uri := url.URL{Scheme: connection.Protocol, Host: joinHostPort(connection.Server, int(connection.Port)),
-		User: url.User(connection.Credential), Fragment: name}
+		User: url.User(connection.Credential)}
 	query := url.Values{}
 	set := func(key, value string) {
 		if value != "" {
@@ -282,7 +282,16 @@ func Encode(connection source.Connection, name string) string {
 		return ""
 	}
 	uri.RawQuery = query.Encode()
-	return uri.String()
+	encoded := uri.String()
+	if name == "" {
+		return encoded
+	}
+	// net/url leaves '+' literal in a fragment, but Parse (and real clients,
+	// which treat the fragment as query-escaped) decode '+' as a space. Emit
+	// the unambiguous %2B form so a literal plus round-trips while imported
+	// subscriptions keep their existing plus-as-space meaning.
+	fragment := strings.ReplaceAll((&url.URL{Fragment: name}).EscapedFragment(), "+", "%2B")
+	return encoded + "#" + fragment
 }
 
 // DecodeBase64 decodes any of the base64 variants used by subscriptions.

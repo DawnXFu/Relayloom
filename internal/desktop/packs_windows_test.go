@@ -43,8 +43,8 @@ func configRuleSets(t *testing.T, ctx context.Context, service *ConfigService, _
 func externalPack() resources.RulePack {
 	return resources.RulePack{SchemaVersion: 1, Pack: resources.RulePackMeta{ID: "sample", Region: "custom", Name: "Sample", Description: "Sample rules"},
 		RuleSets: []resources.RulePackSet{
-			{Key: "domain", Name: "Example domains", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example.com"}}},
-			{Key: "geo", Name: "China IP", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}},
+			{Key: "domain", Name: "示例域名", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example.com"}}},
+			{Key: "geo", Name: "中国 IP", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}},
 		},
 	}
 }
@@ -65,7 +65,7 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 	}
 	request.SelectedSetKeys = []string{"domain", "geo"}
 	conflicts := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(conflicts.SetIDs) != 0 || !slices.Equal(conflicts.DuplicateNames, []string{"Example domains"}) || len(configRuleSets(t, ctx, service, configID)) != 1 {
+	if len(conflicts.SetIDs) != 0 || !slices.Equal(conflicts.DuplicateNames, []string{"示例域名"}) || len(configRuleSets(t, ctx, service, configID)) != 1 {
 		t.Fatalf("duplicate probe changed the workspace or returned the wrong conflicts: %+v", conflicts)
 	}
 	request.DuplicateMode = "skip"
@@ -82,6 +82,15 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 	if len(copied.SetIDs) != 2 || slices.Contains(copied.SetIDs, original.SetIDs[0]) || slices.Contains(copied.SetIDs, added.SetIDs[0]) {
 		t.Fatalf("copy did not create independent IDs: %+v", copied)
 	}
+	// The existing copy strategy keeps same-name entries as independent
+	// resources; names are display labels, keys are not identity.
+	byName := map[string]int{}
+	for _, set := range configRuleSets(t, ctx, service, configID) {
+		byName[set.Name]++
+	}
+	if byName["示例域名"] != 2 || byName["中国 IP"] != 2 {
+		t.Fatalf("same-name copy strategy changed: %v", byName)
+	}
 	ids := append(slices.Clone(original.SetIDs), added.SetIDs...)
 	result := requireGenerationResult(t, service.ExportRulePack(ctx, RulePackExportRequest{RuleSetIDs: ids}))
 	for _, id := range ids {
@@ -90,7 +99,9 @@ func TestExternalRulePackImportExportAndDuplicates(t *testing.T) {
 		}
 	}
 	exported := requireGenerationResult(t, service.PreviewImportPackJSON(result.JSON)).Pack
-	if len(exported.RuleSets) != 2 || exported.RuleSets[0].Key != "set-1" || exported.RuleSets[0].Atoms[0].Value != "example.com" || exported.RuleSets[1].Geo.Code != "cn" {
+	if len(exported.RuleSets) != 2 ||
+		exported.RuleSets[0].Key != "set-1" || exported.RuleSets[0].Name != "示例域名" || exported.RuleSets[0].Atoms[0].Value != "example.com" ||
+		exported.RuleSets[1].Name != "中国 IP" || exported.RuleSets[1].Geo.Code != "cn" {
 		t.Fatalf("round trip: %+v", exported)
 	}
 }

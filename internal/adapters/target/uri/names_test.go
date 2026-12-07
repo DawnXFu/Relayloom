@@ -44,16 +44,20 @@ func TestURIUsesNativeDisplayNameWithoutInternalID(t *testing.T) {
 		{NodeID: "n1", Definition: generation.Definition{ID: "d1", Name: "香港 01", Connection: uriConnection("one.example")}},
 		{NodeID: "n2", Definition: generation.Definition{ID: "d2", Name: "日本, 02 + edge", Connection: uriConnection("two.example")}},
 	}
-	records, _ := compileURINames(t, selections)
+	records, payload := compileURINames(t, selections)
 	if len(records) != 2 {
 		t.Fatalf("records: %v", records)
 	}
 	if records[0].Name != "香港 01" || records[0].Connection == nil || !records[0].Connection.Equal(selections[0].Definition.Connection) {
 		t.Fatalf("ordinary name or connection did not round-trip: %+v", records[0])
 	}
-	// The URI fragment decoder treats '+' as a space, so export replaces it.
-	if records[1].Name != "日本, 02 edge" || records[1].Connection == nil || !records[1].Connection.Equal(selections[1].Definition.Connection) {
+	// Unicode, punctuation and a literal plus are exported exactly as entered.
+	if records[1].Name != "日本, 02 + edge" || records[1].Connection == nil || !records[1].Connection.Equal(selections[1].Definition.Connection) {
 		t.Fatalf("punctuation or connection did not round-trip: %+v", records[1])
+	}
+	decoded, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil || !strings.Contains(string(decoded), "%2B") {
+		t.Fatalf("literal plus was not escaped in the URI fragment: %v %q", err, decoded)
 	}
 }
 

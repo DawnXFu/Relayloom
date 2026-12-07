@@ -336,15 +336,24 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 // spaces and punctuation. Only control runes are removed by the allocator.
 var outboundNameOptions = shared.NameOptions{MaxRunes: 120}
 
-// providerNames allocates readable tags for remote and Geo rule sets.
+// providerNames allocates readable tags for remote and Geo rule sets. A remote
+// rule-set tag is also its cache key in the per-target cache DB, and entries
+// written by older builds may not carry a URL hash. Every tag therefore ends
+// with a digest of the workspace identity: a name reused by another object, or
+// the historical rule-<id> fallback, can never address existing cached bytes.
+// Changing a tag makes sing-box download the set again into this target's DB;
+// the tag never names a different target or a user's own cache file.
 func providerNames(providers []shared.Provider) map[string]string {
 	requests := make([]shared.NameRequest, 0, len(providers))
 	for _, provider := range providers {
 		requests = append(requests, shared.NameRequest{
-			Key: provider.Set.ID, Raw: provider.Set.Name, Fallback: generation.StableTag("rule", provider.Set.ID),
+			// Fall back outside the historical rule-<id> namespace as well.
+			Key: provider.Set.ID, Raw: provider.Set.Name, Fallback: generation.StableTag("ruleset", provider.Set.ID),
 		})
 	}
-	return shared.AllocateNames(requests, shared.NameOptions{MaxRunes: 120})
+	return shared.AllocateNames(requests, shared.NameOptions{
+		MaxRunes: 120, AlwaysSuffix: true, Suffix: shared.IdentitySuffix,
+	})
 }
 
 // resolverNames allocates readable DNS server tags. All references (final,

@@ -21,10 +21,10 @@ func Compatible(connection source.Connection) bool {
 	return record.State == source.Complete && record.Connection != nil && record.Connection.Equal(connection)
 }
 
-// uriNameOptions keeps the native display name. "+" is replaced because the
-// fragment decoder treats it as a space, so it cannot round-trip; the byte cap
-// matches uriwire's accepted name length.
-var uriNameOptions = shared.NameOptions{Forbidden: "+", MaxRunes: 512, MaxBytes: 512}
+// uriNameOptions keeps the native display name. uriwire.Encode escapes a
+// literal '+' as %2B, so every character the import parser accepts round-trips;
+// the byte cap matches uriwire's accepted name length.
+var uriNameOptions = shared.NameOptions{MaxRunes: 512, MaxBytes: 512}
 
 func Compile(full generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
 	snapshot := full.Snapshot

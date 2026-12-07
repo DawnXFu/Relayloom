@@ -6,10 +6,80 @@ import (
 	"strings"
 	"testing"
 
+	"relayloom/internal/adapters/target/shared"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
+
+// providerTag mirrors the identity suffix every sing-box rule-set tag carries.
+func providerTag(name, id string) string { return name + " (" + shared.IdentitySuffix(id) + ")" }
+
+// TestSingboxProviderTagsIsolateCacheIdentity treats a rule-set tag as the
+// cache key it is: a human name reused by another object, a rename, or the
+// historical rule-<id> fallback must never address the previous object's
+// cached bytes, while the cache DB stays scoped to this target.
+func TestSingboxProviderTagsIsolateCacheIdentity(t *testing.T) {
+	s := singFixture()
+	provider := func(id, name string) resources.RuleSet {
+		return resources.RuleSet{ID: id, Name: name, Remote: &resources.RemoteRule{
+			URL: "http://127.0.0.1:8765/rules", Format: "singbox_source", MatchKind: "domain",
+		}}
+	}
+	state := func(set resources.RuleSet) (tag, cachePath string) {
+		t.Helper()
+		s.Routes = []generation.Route{
+			{ID: "r", Outbound: direct, Remote: []resources.RuleSet{set}},
+			{ID: "final", Outbound: direct, Final: true},
+		}
+		cfg := decodeSingbox(t, s)
+		sets := cfg["route"].(map[string]any)["rule_set"].([]any)
+		if len(sets) != 1 {
+			t.Fatalf("rule sets: %v", sets)
+		}
+		tag = sets[0].(map[string]any)["tag"].(string)
+		cachePath = cfg["experimental"].(map[string]any)["cache_file"].(map[string]any)["path"].(string)
+		return tag, cachePath
+	}
+
+	// Unicode stays in the human-readable body; distinct keys keep distinct
+	// tags even when their names are identical.
+	first, cache := state(provider("first", "共享规则"))
+	if first != providerTag("共享规则", "first") || !strings.HasPrefix(first, "共享规则 (") {
+		t.Fatalf("readable Unicode name is not the tag body: %q", first)
+	}
+	if first == "rule-first" {
+		t.Fatal("historical fallback shape was reused")
+	}
+
+	// Replacing the resource with another object of the same name must move to
+	// a new cache key instead of inheriting the old tag.
+	replacement, replacementCache := state(provider("second", "共享规则"))
+	if replacement == first || !strings.HasPrefix(replacement, "共享规则 (") {
+		t.Fatal("a same-name replacement reused the previous object's cache key")
+	}
+	if replacementCache != cache {
+		t.Fatalf("cache DB is not scoped to the target: %q vs %q", cache, replacementCache)
+	}
+
+	// Renaming the same identity also changes the tag; old cached bytes stay
+	// under the old key and are never read by the renamed resource.
+	renamed, renamedCache := state(provider("second", "共享规则 改名"))
+	if renamed == replacement {
+		t.Fatal("rename reused the previous cache key")
+	}
+	if renamedCache != cache {
+		t.Fatalf("rename moved the cache DB: %q vs %q", cache, renamedCache)
+	}
+
+	// An unnamed set used to fall back to rule-<id>; the identity marker keeps
+	// that legacy key unavailable to the new object.
+	unnamed, _ := state(provider("legacy", ""))
+	if unnamed == "rule-legacy" || unnamed == "ruleset-legacy" ||
+		unnamed != providerTag("ruleset-legacy", "legacy") {
+		t.Fatalf("legacy fallback tag was reused: %q", unnamed)
+	}
+}
 
 func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 	s := singFixture()
@@ -64,7 +134,7 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 		set := item.(map[string]any)
 		sets[set["tag"].(string)] = set
 	}
-	wantSets := []string{"广告 (ads-a)", "广告 (ads-b)", "国内"}
+	wantSets := []string{providerTag("广告", "ads-a"), providerTag("广告", "ads-b"), providerTag("国内", "geo")}
 	for _, tag := range wantSets {
 		if _, exists := sets[tag]; !exists {
 			t.Fatalf("rule set tag %q missing: %v", tag, sets)
@@ -77,13 +147,13 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 			ruleSets = append(ruleSets, values...)
 		}
 	}
-	for _, tag := range []string{"广告 (ads-a)", "广告 (ads-b)", "国内"} {
+	for _, tag := range wantSets {
 		if !slices.ContainsFunc(ruleSets, func(value any) bool { return value == tag }) {
 			t.Fatalf("route reference to %q missing: %v", tag, ruleSets)
 		}
 	}
-	if sets["广告 (ads-a)"]["http_client"].(map[string]any)["domain_resolver"] != "解析 (web)" {
-		t.Fatalf("remote download client did not use the resolver tag: %v", sets["广告 (ads-a)"])
+	if sets[providerTag("广告", "ads-a")]["http_client"].(map[string]any)["domain_resolver"] != "解析 (web)" {
+		t.Fatalf("remote download client did not use the resolver tag: %v", sets[providerTag("广告", "ads-a")])
 	}
 
 	dns := cfg["dns"].(map[string]any)
@@ -100,7 +170,7 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 	}
 	dnsRules := dns["rules"].([]any)
 	if len(dnsRules) != 1 || dnsRules[0].(map[string]any)["server"] != "解析 (web)" ||
-		!reflect.DeepEqual(dnsRules[0].(map[string]any)["rule_set"], []any{"广告 (ads-a)"}) {
+		!reflect.DeepEqual(dnsRules[0].(map[string]any)["rule_set"], []any{providerTag("广告", "ads-a")}) {
 		t.Fatalf("DNS rule references changed: %v", dnsRules)
 	}
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+	"relayloom/internal/adapters/target/shared"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -203,7 +204,12 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 				!reflect.DeepEqual(groups["Fixed"][tc.memberKey], []any{"Manual"}) {
 				t.Fatal("dynamic expansion, deduplication or fixed group changed")
 			}
-			assertFullTargetPolicies(t, tc.format, artifact, "Fixed", remoteSet.Name, dns)
+			remoteTag := remoteSet.Name // Mihomo providers are not cache keys.
+			if tc.format == "singbox" {
+				// sing-box rule-set tags carry their cache identity marker.
+				remoteTag += " (" + shared.IdentitySuffix(remoteSet.ID) + ")"
+			}
+			assertFullTargetPolicies(t, tc.format, artifact, "Fixed", remoteTag, dns)
 		})
 	}
 }

@@ -35,8 +35,8 @@ func TestSingboxExpandsGeoRuleSets(t *testing.T) {
 			t.Fatalf("set: %v", set)
 		}
 	}
-	if urls["国内域名"] != "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" ||
-		urls["国内地址"] != "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" {
+	if urls[providerTag("国内域名", "site")] != "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs" ||
+		urls[providerTag("国内地址", "ip")] != "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs" {
 		t.Fatalf("urls: %v", urls)
 	}
 }
@@ -66,7 +66,7 @@ func TestSingboxGeositeDNSAndGeoIPRejection(t *testing.T) {
 	}}}
 	cfg := decodeSingbox(t, s)
 	rules := cfg["dns"].(map[string]any)["rules"].([]any)
-	if len(rules) != 1 || rules[0].(map[string]any)["rule_set"].([]any)[0] != "rule-site" {
+	if len(rules) != 1 || rules[0].(map[string]any)["rule_set"].([]any)[0] != providerTag("ruleset-site", "site") {
 		t.Fatalf("dns rules: %v", rules)
 	}
 	s.DNSMatches[0].Geo[0].Geo.Kind = "geoip"

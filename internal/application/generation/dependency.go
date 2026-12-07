@@ -36,12 +36,12 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		full.Nodes[i].Reason = ""
 	}
 	for i := range full.Routes {
-		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote)
-		full.Routes[i].Geo = hashRuleSets(full.Routes[i].Geo)
+		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote, true)
+		full.Routes[i].Geo = hashRuleSets(full.Routes[i].Geo, full.Target.Format == "singbox")
 	}
 	for i := range full.DNSMatches {
-		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote)
-		full.DNSMatches[i].Geo = hashRuleSets(full.DNSMatches[i].Geo)
+		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote, true)
+		full.DNSMatches[i].Geo = hashRuleSets(full.DNSMatches[i].Geo, full.Target.Format == "singbox")
 	}
 	if full.Target.Format != "singbox" {
 		// Only sing-box emits resolver names as DNS server tags. Mihomo and
@@ -66,10 +66,15 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 }
 
 // hashRuleSets keeps the readable name that targets emit as a provider tag and
-// drops only display grouping and revision metadata.
-func hashRuleSets(nodes []resources.RuleSet) []resources.RuleSet {
+// drops display grouping and revision metadata. Geo sets keep their name only
+// when the target materializes them as named providers (sing-box); Mihomo
+// renders native GeoSite/GeoIP codes, so its Geo names are display-only.
+func hashRuleSets(nodes []resources.RuleSet, keepName bool) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
+		if !keepName {
+			nodes[i].Name = ""
+		}
 		nodes[i].Category = ""
 		nodes[i].Revision = ""
 	}
