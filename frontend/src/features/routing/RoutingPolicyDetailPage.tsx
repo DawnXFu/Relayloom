@@ -28,7 +28,10 @@ import {
   makeFinalRule,
   makeLocalRule,
   moveLocalRule,
+  moveRuleSetReference,
+  reconcileRuleSetReferences,
   removeLocalRule,
+  removeRuleSetReference,
   routingHasOrigin,
   routingModeLabel,
   routingPrerequisites,
@@ -213,6 +216,33 @@ export function RoutingPolicyDetailPage({
 
   function removeRule(id: string) {
     draftState.setDraft({ ...draft, localRules: removeLocalRule(draft.localRules ?? [], id) as RoutingRule[] });
+  }
+
+  function addRuleSets(ruleId: string, ids: string[]) {
+    const localRules = (draft.localRules ?? []).map((rule) => {
+      if (rule.id !== ruleId) return rule;
+      const current = rule.ruleSetIds ?? [];
+      return { ...rule, ruleSetIds: reconcileRuleSetReferences(current, [...current, ...ids]) };
+    });
+    draftState.setDraft({ ...draft, localRules });
+  }
+
+  function moveRuleSet(ruleId: string, from: number, to: number) {
+    const localRules = (draft.localRules ?? []).map((rule) => (
+      rule.id === ruleId
+        ? { ...rule, ruleSetIds: moveRuleSetReference(rule.ruleSetIds ?? [], from, to) }
+        : rule
+    ));
+    draftState.setDraft({ ...draft, localRules });
+  }
+
+  function removeRuleSet(ruleId: string, id: string) {
+    const localRules = (draft.localRules ?? []).map((rule) => (
+      rule.id === ruleId
+        ? { ...rule, ruleSetIds: removeRuleSetReference(rule.ruleSetIds ?? [], id) }
+        : rule
+    ));
+    draftState.setDraft({ ...draft, localRules });
   }
 
   function addClassification() {
@@ -457,6 +487,9 @@ export function RoutingPolicyDetailPage({
         onChangeRule={updateLocalRule}
         onMoveRule={moveRule}
         onRemoveRule={removeRule}
+        onAddRuleSets={addRuleSets}
+        onMoveRuleSet={moveRuleSet}
+        onRemoveRuleSet={removeRuleSet}
         onAddClassification={addClassification}
         onRemoveIllegalFinal={removeIllegalLocalFinal}
         onGoSources={() => wb.navigate({ page: 'sources', configScopeId: ownerConfig.id, returnTo: returnToHere })}

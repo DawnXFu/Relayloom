@@ -25,7 +25,12 @@ func TestMihomoReadableProviderNamesStayConsistent(t *testing.T) {
 		URL: "http://127.0.0.1:8765/d", Format: "mihomo_text", MatchKind: "domain",
 	}}
 	s.Routes = []generation.Route{
-		{ID: "r", Outbound: direct, Remote: []resources.RuleSet{providerA, providerB, unnamed, inlineLookalike}},
+		{ID: "r", Outbound: direct, Conditions: []generation.RouteCondition{
+			generation.RemoteCondition(providerA),
+			generation.RemoteCondition(providerB),
+			generation.RemoteCondition(unnamed),
+			generation.RemoteCondition(inlineLookalike),
+		}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	s.Resolvers = []generation.Resolver{
@@ -70,7 +75,12 @@ func TestMihomoReadableProviderNamesStayConsistent(t *testing.T) {
 
 	// Reordering routing references must not reallocate any name.
 	reordered := slices.Clone(s.Routes)
-	reordered[0].Remote = []resources.RuleSet{inlineLookalike, unnamed, providerB, providerA}
+	reordered[0].Conditions = []generation.RouteCondition{
+		generation.RemoteCondition(inlineLookalike),
+		generation.RemoteCondition(unnamed),
+		generation.RemoteCondition(providerB),
+		generation.RemoteCondition(providerA),
+	}
 	s.Routes = reordered
 	again := decodeMihomo(t, s)["rule-providers"].(map[string]any)
 	for name := range providers {

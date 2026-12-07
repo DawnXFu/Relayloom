@@ -127,6 +127,27 @@ try {
     await waitText('已保存');
   });
 
+  await test('Ordered rule sets append, move, save, and reopen in the same order', async () => {
+    await nav('分流策略');
+    await click('button', '编辑', '.rl-object-row', '生产全量配置');
+    const order = '.rule-set-order';
+    const readOrder = () => browser.evaluate((selector) =>
+      [...document.querySelectorAll(`${selector} .rule-set-order-name`)].map((item) => item.textContent), order);
+    await waitText('流媒体服务', order);
+    await click('.ant-select input[role="combobox"]', '', order);
+    await click('.ant-select-item-option-content', '办公服务', '.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    await eventually(async () => (await readOrder()).join(',') === '流媒体服务,办公服务', 'rule set appended');
+    await click('button', '上移', `${order} .rl-order-row`, '办公服务');
+    assert.deepEqual(await readOrder(), ['办公服务', '流媒体服务']);
+    await click('button', '保存', 'main');
+    await waitText('已保存');
+    await nav('配置');
+    await nav('分流策略');
+    await click('button', '编辑', '.rl-object-row', '生产全量配置');
+    await waitText('办公服务', order);
+    assert.deepEqual(await readOrder(), ['办公服务', '流媒体服务']);
+  });
+
   await test('0041 · purge orphan tombstone and preserve restorable item', async () => {
     await nav('来源与节点');
     await waitText('已抑制的订阅对象');

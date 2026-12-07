@@ -286,50 +286,54 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, providerTags
 			add("MATCH", "")
 			continue
 		}
-		for _, atom := range route.Atoms {
-			if !resources.ValidRuleAtom(atom) {
-				report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
-				continue
-			}
-			kind := map[string]string{"domain": "DOMAIN", "suffix": "DOMAIN-SUFFIX", "keyword": "DOMAIN-KEYWORD", "cidr": "IP-CIDR"}[atom.Kind]
-			value := strings.ToLower(atom.Value)
-			options := ""
-			if atom.Kind == "cidr" {
-				prefix, _ := netip.ParsePrefix(atom.Value)
-				if prefix.Addr().Is6() {
-					kind = "IP-CIDR6"
+		for _, condition := range route.Conditions {
+			switch condition.Kind {
+			case generation.ConditionAtom:
+				atom := *condition.Atom
+				if !resources.ValidRuleAtom(atom) {
+					report("TARGET_RULE_INCOMPATIBLE", route.ID, "rules")
+					continue
 				}
-				options = ",no-resolve"
-			}
-			add(kind+","+value, options)
-		}
-		for _, node := range route.Remote {
-			rule := node.RemoteFor("mihomo")
-			tag := providerTags[node.ID]
-			if rule == nil || tag == "" {
-				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
-				continue
-			}
-			options := ""
-			if rule.MatchKind != "domain" {
-				options = ",no-resolve"
-			}
-			add("RULE-SET,"+tag, options)
-		}
-		for _, node := range route.Geo {
-			if node.Geo == nil {
-				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
-				continue
-			}
-			switch node.Geo.Kind {
-			case "geosite":
-				hasGeo = true
-				add("GEOSITE,"+node.Geo.Code, "")
-			case "geoip":
-				hasGeo = true
-				add("GEOIP,"+node.Geo.Code, ",no-resolve")
-			default:
-				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+				kind := map[string]string{"domain": "DOMAIN", "suffix": "DOMAIN-SUFFIX", "keyword": "DOMAIN-KEYWORD", "cidr": "IP-CIDR"}[atom.Kind]
+				value := strings.ToLower(atom.Value)
+				options := ""
+				if atom.Kind == "cidr" {
+					prefix, _ := netip.ParsePrefix(atom.Value)
+					if prefix.Addr().Is6() {
+						kind = "IP-CIDR6"
+					}
+					options = ",no-resolve"
+				}
+				add(kind+","+value, options)
+			case generation.ConditionRemote:
+				node := *condition.Set
+				rule := node.RemoteFor("mihomo")
+				tag := providerTags[node.ID]
+				if rule == nil || tag == "" {
+					report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+					continue
+				}
+				options := ""
+				if rule.MatchKind != "domain" {
+					options = ",no-resolve"
+				}
+				add("RULE-SET,"+tag, options)
+			case generation.ConditionGeo:
+				node := *condition.Set
+				if node.Geo == nil {
+					report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+					continue
+				}
+				switch node.Geo.Kind {
+				case "geosite":
+					hasGeo = true
+					add("GEOSITE,"+node.Geo.Code, "")
+				case "geoip":
+					hasGeo = true
+					add("GEOIP,"+node.Geo.Code, ",no-resolve")
+				default:
+					report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+				}
 			}
 		}
 	}

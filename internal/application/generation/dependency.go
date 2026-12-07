@@ -36,8 +36,19 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 		full.Nodes[i].Reason = ""
 	}
 	for i := range full.Routes {
-		full.Routes[i].Remote = hashRuleSets(full.Routes[i].Remote, true)
-		full.Routes[i].Geo = hashRuleSets(full.Routes[i].Geo, full.Target.Format == "singbox")
+		conditions := slices.Clone(full.Routes[i].Conditions)
+		for j := range conditions {
+			condition := &conditions[j]
+			switch condition.Kind {
+			case ConditionRemote:
+				set := hashRuleSet(*condition.Set, true)
+				condition.Set = &set
+			case ConditionGeo:
+				set := hashRuleSet(*condition.Set, full.Target.Format == "singbox")
+				condition.Set = &set
+			}
+		}
+		full.Routes[i].Conditions = conditions
 	}
 	for i := range full.DNSMatches {
 		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote, true)
@@ -72,11 +83,16 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 func hashRuleSets(nodes []resources.RuleSet, keepName bool) []resources.RuleSet {
 	nodes = slices.Clone(nodes)
 	for i := range nodes {
-		if !keepName {
-			nodes[i].Name = ""
-		}
-		nodes[i].Category = ""
-		nodes[i].Revision = ""
+		nodes[i] = hashRuleSet(nodes[i], keepName)
 	}
 	return nodes
+}
+
+func hashRuleSet(node resources.RuleSet, keepName bool) resources.RuleSet {
+	if !keepName {
+		node.Name = ""
+	}
+	node.Category = ""
+	node.Revision = ""
+	return node
 }

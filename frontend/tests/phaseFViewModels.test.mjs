@@ -13,8 +13,11 @@ import {
   makeLocalRule,
   mapPolicyUsage,
   moveLocalRule,
+  moveRuleSetReference,
   projectRoutingRows,
+  reconcileRuleSetReferences,
   removeLocalRule,
+  removeRuleSetReference,
   resolveRoutingScope,
   routingModeLabel,
   routingUpstreamMissing,
@@ -361,4 +364,23 @@ test('configScopeId resolves a bound policy, an unbound config, or a missing ref
   equal(missing.ref, 'rp-gone');
 
   equal(resolveRoutingScope(undefined, [found]), undefined);
+});
+
+test('classifications keep a saved rule-set order with append, move, and single removal', () => {
+  const saved = ['remote-a', 'inline-lan', 'geo-cn'];
+  // Selecting a new set appends it; re-selecting an existing one keeps its slot.
+  deepEqual(reconcileRuleSetReferences(saved, [...saved, 'remote-b']), [...saved, 'remote-b']);
+  deepEqual(reconcileRuleSetReferences(saved, ['remote-a', 'geo-cn', 'inline-lan']), saved);
+  // A picker that reports the ordered selection without the first entry removes
+  // only that entry and preserves the relative order of the rest.
+  deepEqual(reconcileRuleSetReferences(saved, ['inline-lan', 'geo-cn']), ['inline-lan', 'geo-cn']);
+
+  deepEqual(moveRuleSetReference(saved, 0, 2), ['inline-lan', 'geo-cn', 'remote-a']);
+  deepEqual(moveRuleSetReference(saved, 2, 0), ['geo-cn', 'remote-a', 'inline-lan']);
+  deepEqual(moveRuleSetReference(saved, 0, 0), saved);
+  deepEqual(moveRuleSetReference(saved, 5, 0), saved);
+
+  deepEqual(removeRuleSetReference(saved, 'inline-lan'), ['remote-a', 'geo-cn']);
+  deepEqual(removeRuleSetReference(saved, 'missing'), saved);
+  deepEqual(saved, ['remote-a', 'inline-lan', 'geo-cn']);
 });

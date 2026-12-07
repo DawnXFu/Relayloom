@@ -249,28 +249,32 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, providerTags
 			}
 			continue
 		}
-		for _, atom := range row.Atoms {
-			if !resources.ValidRuleAtom(atom) {
-				report("TARGET_RULE_INCOMPATIBLE", row.ID, "rules")
-				continue
+		for _, condition := range row.Conditions {
+			switch condition.Kind {
+			case generation.ConditionAtom:
+				atom := *condition.Atom
+				if !resources.ValidRuleAtom(atom) {
+					report("TARGET_RULE_INCOMPATIBLE", row.ID, "rules")
+					continue
+				}
+				add(ruleField(atom.Kind), strings.ToLower(atom.Value))
+			case generation.ConditionRemote:
+				node := *condition.Set
+				tag, available := providerTags[node.ID]
+				if node.RemoteFor("singbox") == nil || !available {
+					report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
+					continue
+				}
+				add("rule_set", tag)
+			case generation.ConditionGeo:
+				node := *condition.Set
+				tag, available := providerTags[node.ID]
+				if node.Geo == nil || !available {
+					report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
+					continue
+				}
+				add("rule_set", tag)
 			}
-			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
-		}
-		for _, node := range row.Remote {
-			tag, available := providerTags[node.ID]
-			if node.RemoteFor("singbox") == nil || !available {
-				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "rules")
-				continue
-			}
-			add("rule_set", tag)
-		}
-		for _, node := range row.Geo {
-			tag, available := providerTags[node.ID]
-			if node.Geo == nil || !available {
-				report("TARGET_RULE_INCOMPATIBLE", node.ID, "rules")
-				continue
-			}
-			add("rule_set", tag)
 		}
 	}
 	route["rules"] = rules

@@ -190,11 +190,10 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 		if !out.CanDial(route.Outbound, false, nil) {
 			continue
 		}
-		for _, remote := range route.Remote {
-			add(remote, route.Outbound, false)
-		}
-		for _, geo := range route.Geo {
-			add(geo, route.Outbound, false)
+		for _, condition := range route.Conditions {
+			if condition.Kind != generation.ConditionAtom {
+				add(*condition.Set, route.Outbound, false)
+			}
 		}
 	}
 	for _, match := range s.DNSMatches {
@@ -243,11 +242,10 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 		if fb, ok := fallbackOutbound(); ok {
 			ref = fb
 		}
-		for _, remote := range route.Remote {
-			add(remote, ref, false)
-		}
-		for _, geo := range route.Geo {
-			add(geo, ref, false)
+		for _, condition := range route.Conditions {
+			if condition.Kind != generation.ConditionAtom {
+				add(*condition.Set, ref, false)
+			}
 		}
 	}
 	return ordered
@@ -278,8 +276,22 @@ func ValidRoutes(s generation.FullSnapshot, format string) bool {
 		return true
 	}
 	for index, r := range s.Routes {
-		if r.Final != (index == len(s.Routes)-1) || r.Final && len(r.Atoms)+len(r.Remote)+len(r.Geo) > 0 {
+		if r.Final != (index == len(s.Routes)-1) || r.Final && len(r.Conditions) > 0 {
 			return false
+		}
+		for _, condition := range r.Conditions {
+			switch condition.Kind {
+			case generation.ConditionAtom:
+				if condition.Atom == nil {
+					return false
+				}
+			case generation.ConditionRemote, generation.ConditionGeo:
+				if condition.Set == nil {
+					return false
+				}
+			default:
+				return false
+			}
 		}
 	}
 	return true

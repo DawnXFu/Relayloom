@@ -11,8 +11,9 @@ type Compiler struct{}
 func (Compiler) Format() string { return "mihomo" }
 
 // OutputVersion changes whenever emitted structure changes so stored artifacts
-// are republished. Version 1 introduced readable names.
-func (Compiler) Version() int { return 1 }
+// are republished. Version 1 introduced readable names; version 2 encodes the
+// saved cross-type rule-set order instead of regrouping by source kind.
+func (Compiler) Version() int { return 2 }
 
 func (Compiler) Compatible(conn source.Connection) bool { return Compatible(conn) }
 

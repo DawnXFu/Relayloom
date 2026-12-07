@@ -9,13 +9,47 @@ import (
 	"relayloom/internal/domain/resources"
 )
 
+// RouteConditionKind names the payload a RouteCondition carries.
+type RouteConditionKind string
+
+const (
+	ConditionAtom   RouteConditionKind = "atom"
+	ConditionRemote RouteConditionKind = "remote"
+	ConditionGeo    RouteConditionKind = "geo"
+)
+
+// RouteCondition is one entry in a classification's saved rule-set order. A
+// manual or file rule set expands in place into one atom condition per rule;
+// a remote or geo set stays a single condition. The sequence is the only
+// source of cross-type priority, so targets encode it without regrouping.
+type RouteCondition struct {
+	Kind RouteConditionKind
+	Atom *resources.RuleAtom
+	Set  *resources.RuleSet
+}
+
+// InlineConditions wraps ordered inline atoms as route conditions.
+func InlineConditions(atoms ...resources.RuleAtom) []RouteCondition {
+	out := make([]RouteCondition, 0, len(atoms))
+	for i := range atoms {
+		out = append(out, RouteCondition{Kind: ConditionAtom, Atom: &atoms[i]})
+	}
+	return out
+}
+
+func RemoteCondition(set resources.RuleSet) RouteCondition {
+	return RouteCondition{Kind: ConditionRemote, Set: &set}
+}
+
+func GeoCondition(set resources.RuleSet) RouteCondition {
+	return RouteCondition{Kind: ConditionGeo, Set: &set}
+}
+
 type Route struct {
-	ID       string
-	Outbound resources.Ref
-	Atoms    []resources.RuleAtom
-	Remote   []resources.RuleSet
-	Geo      []resources.RuleSet
-	Final    bool
+	ID         string
+	Outbound   resources.Ref
+	Conditions []RouteCondition
+	Final      bool
 }
 
 type Resolver struct {
@@ -73,10 +107,11 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 		return resources.Ref{}
 	}
 	var budget resources.ExpansionBudget
-	conditions := func(ids []string, subject string, forDNS bool) ([]resources.RuleAtom, []resources.RuleSet, []resources.RuleSet, bool) {
-		var atoms []resources.RuleAtom
-		var remote []resources.RuleSet
-		var geo []resources.RuleSet
+	// expandRuleSets resolves saved rule-set references in their stored order.
+	// A repeated reference keeps only its first position; an inline set
+	// contributes its atoms in their own order at that position.
+	expandRuleSets := func(ids []string, subject string, forDNS bool) ([]RouteCondition, bool) {
+		var out []RouteCondition
 		seen := make(map[string]bool)
 		missingSet := false
 		for _, id := range ids {
@@ -87,7 +122,7 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 			set, found := ruleSets[id]
 			if !budget.Take(1 + len(set.Atoms)) {
 				report(resources.ExpansionLimit, id, "rules")
-				return nil, nil, nil, false
+				return nil, false
 			}
 			if !found {
 				missingSet = true
@@ -100,21 +135,40 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 			}
 			switch set.SourceKind {
 			case "manual", "file":
-				atoms = append(atoms, set.Atoms...)
+				for i := range set.Atoms {
+					out = append(out, RouteCondition{Kind: ConditionAtom, Atom: &set.Atoms[i]})
+				}
 			case "remote":
 				if set.DownloadOutbound != nil {
 					ref := outbound(*set.DownloadOutbound, set.ID, "rules")
 					set.DownloadOutbound = &ref
 				}
-				remote = append(remote, set)
+				out = append(out, RemoteCondition(set))
 			case "geo":
-				geo = append(geo, set)
+				out = append(out, GeoCondition(set))
 			}
 		}
-		if !missingSet && len(atoms) == 0 && len(remote) == 0 && len(geo) == 0 {
+		if !missingSet && len(out) == 0 {
 			report("EMPTY_RULE_SCOPE", subject, "rules")
 		}
-		return atoms, remote, geo, true
+		return out, true
+	}
+	// splitConditions keeps the DNS matcher's existing typed grouping.
+	splitConditions := func(conditions []RouteCondition) ([]resources.RuleAtom, []resources.RuleSet, []resources.RuleSet) {
+		var atoms []resources.RuleAtom
+		var remote []resources.RuleSet
+		var geo []resources.RuleSet
+		for _, condition := range conditions {
+			switch condition.Kind {
+			case ConditionAtom:
+				atoms = append(atoms, *condition.Atom)
+			case ConditionRemote:
+				remote = append(remote, *condition.Set)
+			case ConditionGeo:
+				geo = append(geo, *condition.Set)
+			}
+		}
+		return atoms, remote, geo
 	}
 	for _, group := range config.Groups {
 		if len(group.Members) == 0 {
@@ -187,11 +241,11 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 					}
 					route := Route{ID: row.ID, Final: row.Final, Outbound: resolvedOutbound}
 					if !row.Final {
-						atoms, remote, geo, expanded := conditions(row.RuleSetIDs, row.ID, false)
+						conditions, expanded := expandRuleSets(row.RuleSetIDs, row.ID, false)
 						if !expanded {
 							return FullSnapshot{Snapshot: snapshot}, issues
 						}
-						route.Atoms, route.Remote, route.Geo = atoms, remote, geo
+						route.Conditions = conditions
 					}
 					out.Routes = append(out.Routes, route)
 				}
@@ -231,10 +285,11 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: resolvedOutbound})
 	}
 	for _, item := range dnsDef.Matches {
-		atoms, remote, geo, expanded := conditions([]string{item.RuleSetID}, item.RuleSetID, true)
+		conditions, expanded := expandRuleSets([]string{item.RuleSetID}, item.RuleSetID, true)
 		if !expanded {
 			return FullSnapshot{Snapshot: snapshot}, issues
 		}
+		atoms, remote, geo := splitConditions(conditions)
 		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote, Geo: geo})
 	}
 	return out, issues

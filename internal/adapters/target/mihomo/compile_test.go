@@ -170,8 +170,14 @@ func TestMihomoGroupsAndRouting(t *testing.T) {
 	}
 	provider := resources.RuleSet{ID: "provider", Remote: &resources.RemoteRule{URL: "http://127.0.0.1:8765/rules", Format: "mihomo_yaml", MatchKind: "mixed"}}
 	s.Routes = append([]generation.Route{
-		{ID: "route1", Outbound: direct, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "one.example"}, {Kind: "suffix", Value: "example"}, {Kind: "keyword", Value: "key"}, {Kind: "cidr", Value: "192.0.2.0/24"}, {Kind: "cidr", Value: "2001:db8::/32"}}, Remote: []resources.RuleSet{provider}},
-		{ID: "route2", Outbound: selected, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "two.example"}}},
+		{ID: "route1", Outbound: direct, Conditions: append(generation.InlineConditions(
+			resources.RuleAtom{Kind: "domain", Value: "one.example"},
+			resources.RuleAtom{Kind: "suffix", Value: "example"},
+			resources.RuleAtom{Kind: "keyword", Value: "key"},
+			resources.RuleAtom{Kind: "cidr", Value: "192.0.2.0/24"},
+			resources.RuleAtom{Kind: "cidr", Value: "2001:db8::/32"},
+		), generation.RemoteCondition(provider))},
+		{ID: "route2", Outbound: selected, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "two.example"})},
 	}, s.Routes...)
 	config := decodeMihomo(t, s)
 	if !reflect.DeepEqual(config["rules"], []any{"DOMAIN,one.example,DIRECT", "DOMAIN-SUFFIX,example,DIRECT", "DOMAIN-KEYWORD,key,DIRECT", "IP-CIDR,192.0.2.0/24,DIRECT,no-resolve", "IP-CIDR6,2001:db8::/32,DIRECT,no-resolve", "RULE-SET,rule-provider,DIRECT,no-resolve", "DOMAIN,two.example,group-manual", "MATCH,REJECT"}) {
@@ -231,10 +237,12 @@ func TestMihomoDNS(t *testing.T) {
 	s.DNSMatches = nil
 	s.Resolvers[0].BootstrapID = "web"
 	wantMihomoIssue(t, s, "DNS_BOOTSTRAP_CYCLE")
-	s.Routes = append([]generation.Route{{ID: "remote", Outbound: direct, Remote: []resources.RuleSet{{ID: "provider", Remote: &resources.RemoteRule{URL: "https://rules.example/file", Format: "mihomo_text", MatchKind: "domain"}}}}}, s.Routes...)
+	s.Routes = append([]generation.Route{{ID: "remote", Outbound: direct, Conditions: []generation.RouteCondition{
+		generation.RemoteCondition(resources.RuleSet{ID: "provider", Remote: &resources.RemoteRule{URL: "https://rules.example/file", Format: "mihomo_text", MatchKind: "domain"}}),
+	}}}, s.Routes...)
 	wantMihomoIssue(t, s, "REMOTE_RULE_BOOTSTRAP_CYCLE")
 	s.Resolvers[0].BootstrapID = ""
-	s.Routes[0].Remote[0].Remote.Format = "singbox_source"
+	s.Routes[0].Conditions[0].Set.Remote.Format = "singbox_source"
 	wantMihomoIssue(t, s, "REMOTE_RULE_INCOMPATIBLE")
 }
 
@@ -261,7 +269,7 @@ func TestMihomoGuardsUDPAndRemoteDownload(t *testing.T) {
 		Protocol: "ss", Server: "127.0.0.1", Port: 443, Cipher: "aes-128-gcm", Credential: "fixture", UDP: new(false),
 	}}}}
 	s.Routes = []generation.Route{
-		{ID: "one", Outbound: proxy, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "One.Example"}}},
+		{ID: "one", Outbound: proxy, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "One.Example"})},
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	config := decodeMihomo(t, s)
@@ -269,7 +277,9 @@ func TestMihomoGuardsUDPAndRemoteDownload(t *testing.T) {
 		t.Fatal("UDP could escape its first matching classification")
 	}
 	s.Routes[0].Outbound = reject
-	s.Routes[0].Remote = []resources.RuleSet{{ID: "remote", Remote: &resources.RemoteRule{URL: "http://127.0.0.1/rules", Format: "mihomo_text", MatchKind: "domain"}}}
+	s.Routes[0].Conditions = append(s.Routes[0].Conditions, generation.RemoteCondition(resources.RuleSet{
+		ID: "remote", Remote: &resources.RemoteRule{URL: "http://127.0.0.1/rules", Format: "mihomo_text", MatchKind: "domain"},
+	}))
 	// With a dialable final outbound (DIRECT), a remote set on a REJECT route
 	// falls back to that dialable outbound for downloading the rule payload.
 	if _, issues, err := Compile(s); err != nil || len(issues) != 0 {

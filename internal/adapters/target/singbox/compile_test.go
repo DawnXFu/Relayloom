@@ -125,8 +125,8 @@ func TestSingboxGroupsAndRouting(t *testing.T) {
 	rule := resources.RuleSet{ID: "provider", Remote: &resources.RemoteRule{URL: "http://127.0.0.1:8765/rules", Format: "singbox_source", MatchKind: "mixed"}}
 	atoms := []resources.RuleAtom{{Kind: "domain", Value: "one.example"}, {Kind: "suffix", Value: "example"}, {Kind: "keyword", Value: "key"}, {Kind: "cidr", Value: "192.0.2.0/24"}, {Kind: "cidr", Value: "2001:db8::/32"}}
 	s.Routes = append([]generation.Route{
-		{ID: "route1", Outbound: direct, Atoms: atoms, Remote: []resources.RuleSet{rule}},
-		{ID: "route2", Outbound: manual, Atoms: []resources.RuleAtom{{Kind: "domain", Value: "two.example"}}},
+		{ID: "route1", Outbound: direct, Conditions: append(generation.InlineConditions(atoms...), generation.RemoteCondition(rule))},
+		{ID: "route2", Outbound: manual, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "two.example"})},
 	}, s.Routes...)
 	cfg := decodeSingbox(t, s)
 	if _, exists := cfg["dns"]; exists {
@@ -171,7 +171,7 @@ func TestSingboxDoesNotInferDirectForRejectRemote(t *testing.T) {
 	rule := resources.RuleSet{ID: "remote", Remote: &resources.RemoteRule{
 		URL: "http://127.0.0.1/rules", Format: "singbox_binary", MatchKind: "domain",
 	}}
-	s.Routes = append([]generation.Route{{ID: "deny", Outbound: reject, Remote: []resources.RuleSet{rule}}}, s.Routes...)
+	s.Routes = append([]generation.Route{{ID: "deny", Outbound: reject, Conditions: []generation.RouteCondition{generation.RemoteCondition(rule)}}}, s.Routes...)
 	wantSingIssue(t, s, "REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED")
 	s.Routes[1].Outbound = direct
 	if _, issues, err := Compile(s); err != nil || len(issues) != 0 {
@@ -211,7 +211,7 @@ func TestSingboxDNSAndRemoteBootstrap(t *testing.T) {
 	s.Resolvers[0].BootstrapID = "web"
 	wantSingIssue(t, s, "DNS_BOOTSTRAP_CYCLE")
 	rule := resources.RuleSet{ID: "remote", Remote: &resources.RemoteRule{URL: "https://rules.example/set.srs", Format: "singbox_binary", MatchKind: "domain"}}
-	s.Routes = append([]generation.Route{{ID: "r", Outbound: direct, Remote: []resources.RuleSet{rule}}}, s.Routes...)
+	s.Routes = append([]generation.Route{{ID: "r", Outbound: direct, Conditions: []generation.RouteCondition{generation.RemoteCondition(rule)}}}, s.Routes...)
 	wantSingIssue(t, s, "REMOTE_RULE_BOOTSTRAP_CYCLE")
 	s.Resolvers[0].BootstrapID = ""
 	rule.Remote.Format = "mihomo_yaml"

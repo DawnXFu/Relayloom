@@ -201,6 +201,9 @@
 .split-json-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--rl-space-3); flex-wrap: wrap; }
 .split-json-hint { color: var(--rl-text-secondary); font-size: 12px; }
 .rule-form { display: flex; flex-direction: column; gap: var(--rl-space-3); }
+/* Saved rule-set order: numbered rows plus an explicit append picker. */
+.rule-set-order { display: flex; flex-direction: column; gap: var(--rl-space-2); }
+.rule-set-order-name { overflow-wrap: anywhere; }
 .full-btn { width: 100%; }
 .field-stack { display: flex; flex-direction: column; gap: var(--rl-space-3); min-height: 0; }
 

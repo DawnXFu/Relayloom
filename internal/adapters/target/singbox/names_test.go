@@ -29,7 +29,7 @@ func TestSingboxProviderTagsIsolateCacheIdentity(t *testing.T) {
 	state := func(set resources.RuleSet) (tag, cachePath string) {
 		t.Helper()
 		s.Routes = []generation.Route{
-			{ID: "r", Outbound: direct, Remote: []resources.RuleSet{set}},
+			{ID: "r", Outbound: direct, Conditions: []generation.RouteCondition{generation.RemoteCondition(set)}},
 			{ID: "final", Outbound: direct, Final: true},
 		}
 		cfg := decodeSingbox(t, s)
@@ -100,7 +100,9 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 	}}
 	geo := resources.RuleSet{ID: "geo", Name: "国内", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}}
 	s.Routes = []generation.Route{
-		{ID: "r", Outbound: direct, Remote: []resources.RuleSet{setA, setB}, Geo: []resources.RuleSet{geo}},
+		{ID: "r", Outbound: direct, Conditions: []generation.RouteCondition{
+			generation.RemoteCondition(setA), generation.RemoteCondition(setB), generation.GeoCondition(geo),
+		}},
 		{ID: "final", Outbound: group, Final: true},
 	}
 	s.Geo = generation.DefaultGeoSettings()
@@ -187,7 +189,9 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 	// Reordering rule sets must not reallocate tags.
 	s.Target.ID = "target"
 	reordered := slices.Clone(s.Routes)
-	reordered[0].Remote = []resources.RuleSet{setB, setA}
+	reordered[0].Conditions = []generation.RouteCondition{
+		generation.RemoteCondition(setB), generation.RemoteCondition(setA), generation.GeoCondition(geo),
+	}
 	s.Routes = reordered
 	again := map[string]bool{}
 	for _, item := range decodeSingbox(t, s)["route"].(map[string]any)["rule_set"].([]any) {

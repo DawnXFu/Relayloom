@@ -60,6 +60,7 @@ export function OrderRow({
   onRemove,
   pinned = false,
   readonly = false,
+  disabled = false,
   leading,
   children,
   extraActions,
@@ -71,6 +72,7 @@ export function OrderRow({
   onRemove?: () => void;
   pinned?: boolean;
   readonly?: boolean;
+  disabled?: boolean;
   leading?: ReactNode;
   children: ReactNode;
   extraActions?: ReactNode;
@@ -88,6 +90,8 @@ export function OrderRow({
             count={count}
             move={onMove}
             remove={onRemove}
+            disableMove={disabled}
+            disableRemove={disabled}
           />
         )}
       </div>

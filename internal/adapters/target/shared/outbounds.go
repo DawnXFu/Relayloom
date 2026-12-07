@@ -109,7 +109,7 @@ func ResolveOutbounds(s generation.FullSnapshot, allowReject bool, names NameOpt
 		if !out.Contains(route.Outbound) {
 			report("BINDING_MISSING", route.ID, "routingBindings")
 		}
-		if !route.Final && len(route.Atoms)+len(route.Remote)+len(route.Geo) == 0 {
+		if !route.Final && len(route.Conditions) == 0 {
 			report("EMPTY_RULE_SCOPE", route.ID, "rules")
 		}
 	}

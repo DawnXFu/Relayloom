@@ -10,9 +10,9 @@ import (
 func geoSnapshot() generation.FullSnapshot {
 	s := singFixture()
 	s.Routes = []generation.Route{
-		{ID: "geo", Outbound: direct, Geo: []resources.RuleSet{
-			{ID: "site", Name: "国内域名", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}},
-			{ID: "ip", Name: "国内地址", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}},
+		{ID: "geo", Outbound: direct, Conditions: []generation.RouteCondition{
+			generation.GeoCondition(resources.RuleSet{ID: "site", Name: "国内域名", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}}),
+			generation.GeoCondition(resources.RuleSet{ID: "ip", Name: "国内地址", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}}),
 		}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
@@ -43,13 +43,13 @@ func TestSingboxExpandsGeoRuleSets(t *testing.T) {
 
 func TestSingboxGeoOverrideURLAndMissingTemplate(t *testing.T) {
 	s := geoSnapshot()
-	s.Routes[0].Geo[0].Geo.SingboxURL = "https://geo.example/custom.srs"
+	s.Routes[0].Conditions[0].Set.Geo.SingboxURL = "https://geo.example/custom.srs"
 	cfg := decodeSingbox(t, s)
 	sets := cfg["route"].(map[string]any)["rule_set"].([]any)
 	if sets[0].(map[string]any)["url"] != "https://geo.example/custom.srs" {
 		t.Fatalf("override ignored: %v", sets[0])
 	}
-	s.Routes[0].Geo[0].Geo.SingboxURL = ""
+	s.Routes[0].Conditions[0].Set.Geo.SingboxURL = ""
 	s.Geo.SingboxGeoSiteTemplate = ""
 	wantSingIssue(t, s, "TARGET_RULE_INCOMPATIBLE")
 }
@@ -83,7 +83,7 @@ func TestSingboxUsesTargetSpecificRemoteVariant(t *testing.T) {
 		Singbox: &resources.RemoteRule{URL: "https://rules.example/dual.srs", Format: "singbox_binary", MatchKind: "domain"},
 	}}
 	s.Routes = []generation.Route{
-		{ID: "rules", Outbound: direct, Remote: []resources.RuleSet{node}},
+		{ID: "rules", Outbound: direct, Conditions: []generation.RouteCondition{generation.RemoteCondition(node)}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	cfg := decodeSingbox(t, s)
@@ -92,6 +92,6 @@ func TestSingboxUsesTargetSpecificRemoteVariant(t *testing.T) {
 		t.Fatalf("wrong variant: %v", sets[0])
 	}
 	node.RemoteVariants.Singbox = nil
-	s.Routes[0].Remote[0] = node
+	s.Routes[0].Conditions[0] = generation.RemoteCondition(node)
 	wantSingIssue(t, s, "REMOTE_RULE_INCOMPATIBLE")
 }

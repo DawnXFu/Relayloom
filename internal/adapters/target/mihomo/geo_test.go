@@ -11,9 +11,9 @@ import (
 func TestMihomoCompilesGeoRoutingAndDatabaseSettings(t *testing.T) {
 	s := mihomoFixture()
 	s.Routes = []generation.Route{
-		{ID: "geo", Outbound: direct, Geo: []resources.RuleSet{
-			{ID: "site", Name: "境外", Geo: &resources.GeoRule{Kind: "geosite", Code: "geolocation-!cn"}},
-			{ID: "ip", Name: "国内地址", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}},
+		{ID: "geo", Outbound: direct, Conditions: []generation.RouteCondition{
+			generation.GeoCondition(resources.RuleSet{ID: "site", Name: "境外", Geo: &resources.GeoRule{Kind: "geosite", Code: "geolocation-!cn"}}),
+			generation.GeoCondition(resources.RuleSet{ID: "ip", Name: "国内地址", Geo: &resources.GeoRule{Kind: "geoip", Code: "cn"}}),
 		}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
@@ -40,9 +40,11 @@ func TestMihomoCompilesGeoRoutingAndDatabaseSettings(t *testing.T) {
 func TestMihomoMRSProviderUsesMRSFormatAndRejectsMixed(t *testing.T) {
 	s := mihomoFixture()
 	s.Routes = []generation.Route{
-		{ID: "rules", Outbound: direct, Remote: []resources.RuleSet{{ID: "mrs", Name: "MRS", Remote: &resources.RemoteRule{
-			URL: "https://rules.example/set.mrs", Format: "mihomo_mrs", MatchKind: "domain",
-		}}}},
+		{ID: "rules", Outbound: direct, Conditions: []generation.RouteCondition{
+			generation.RemoteCondition(resources.RuleSet{ID: "mrs", Name: "MRS", Remote: &resources.RemoteRule{
+				URL: "https://rules.example/set.mrs", Format: "mihomo_mrs", MatchKind: "domain",
+			}}),
+		}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	config := decodeMihomo(t, s)
@@ -50,7 +52,7 @@ func TestMihomoMRSProviderUsesMRSFormatAndRejectsMixed(t *testing.T) {
 	if provider["format"] != "mrs" || provider["behavior"] != "domain" {
 		t.Fatalf("provider: %v", provider)
 	}
-	s.Routes[0].Remote[0].Remote.MatchKind = "mixed"
+	s.Routes[0].Conditions[0].Set.Remote.MatchKind = "mixed"
 	wantMihomoIssue(t, s, "REMOTE_RULE_INCOMPATIBLE")
 }
 
@@ -79,7 +81,7 @@ func TestMihomoUsesTargetSpecificRemoteVariant(t *testing.T) {
 		Singbox: &resources.RemoteRule{URL: "https://rules.example/dual.srs", Format: "singbox_binary", MatchKind: "domain"},
 	}}
 	s.Routes = []generation.Route{
-		{ID: "rules", Outbound: direct, Remote: []resources.RuleSet{node}},
+		{ID: "rules", Outbound: direct, Conditions: []generation.RouteCondition{generation.RemoteCondition(node)}},
 		{ID: "final", Outbound: direct, Final: true},
 	}
 	config := decodeMihomo(t, s)

@@ -22,6 +22,9 @@ export function RoutingRulesSection({
   onChangeRule,
   onMoveRule,
   onRemoveRule,
+  onAddRuleSets,
+  onMoveRuleSet,
+  onRemoveRuleSet,
   onAddClassification,
   onRemoveIllegalFinal,
   onGoSources,
@@ -37,6 +40,9 @@ export function RoutingRulesSection({
   onChangeRule: (id: string, patch: Partial<RoutingRule>) => void;
   onMoveRule: (from: number, to: number) => void;
   onRemoveRule: (id: string) => void;
+  onAddRuleSets: (ruleId: string, ids: string[]) => void;
+  onMoveRuleSet: (ruleId: string, from: number, to: number) => void;
+  onRemoveRuleSet: (ruleId: string, id: string) => void;
   onAddClassification: () => void;
   onRemoveIllegalFinal: () => void;
   onGoSources: () => void;
@@ -140,6 +146,7 @@ export function RoutingRulesSection({
                 key={`${rule.id}-${index}`}
                 index={index}
                 count={movableCount}
+                disabled={busy}
                 onMove={(to) => onMoveRule(index, to)}
                 onRemove={() => onRemoveRule(rule.id)}
                 leading={<span className="muted">{index + 1}</span>}
@@ -167,15 +174,38 @@ export function RoutingRulesSection({
                       />
                     </Field>
                   </div>
-                  <Field label={t('pol.field.ruleSets')}>
-                    <RuleSetSelect
-                      mode="multiple"
-                      ruleSets={ruleSets}
-                      value={rule.ruleSetIds ?? []}
-                      disabled={busy}
-                      placeholder={t('pol.routing.ruleSetPlaceholder')}
-                      onChange={(ids) => onChangeRule(rule.id, { ruleSetIds: Array.isArray(ids) ? ids : [ids] })}
-                    />
+                  <Field
+                    label={t('pol.field.ruleSets')}
+                    hint={t('pol.routing.ruleSetOrderHint')}
+                  >
+                    <div className="rule-set-order">
+                      {(rule.ruleSetIds ?? []).length === 0 ? (
+                        <span className="muted">{t('pol.routing.noRuleSetsSelected')}</span>
+                      ) : (
+                        (rule.ruleSetIds ?? []).map((ruleSetId, orderIndex) => (
+                          <OrderRow
+                            key={ruleSetId}
+                            index={orderIndex}
+                            count={(rule.ruleSetIds ?? []).length}
+                            disabled={busy}
+                            onMove={(to) => onMoveRuleSet(rule.id, orderIndex, to)}
+                            onRemove={() => onRemoveRuleSet(rule.id, ruleSetId)}
+                            leading={<span className="muted">{orderIndex + 1}</span>}
+                          >
+                            <span className={ruleSetById.has(ruleSetId) ? 'rule-set-order-name' : 'rule-set-order-name muted'}>
+                              {ruleSetById.get(ruleSetId) ?? t('pol.routing.missingRuleSet')}
+                            </span>
+                          </OrderRow>
+                        ))
+                      )}
+                      <RuleSetSelect
+                        ruleSets={ruleSets.filter((set) => !(rule.ruleSetIds ?? []).includes(set.id))}
+                        value={null}
+                        disabled={busy}
+                        placeholder={t('pol.routing.addRuleSet')}
+                        onChange={(ids) => onAddRuleSets(rule.id, Array.isArray(ids) ? ids : [ids])}
+                      />
+                    </div>
                   </Field>
                 </div>
               </OrderRow>

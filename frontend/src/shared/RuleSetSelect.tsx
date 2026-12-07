@@ -5,7 +5,7 @@ import type { RuleSetOptionItem } from './ruleSetOptions';
 
 export type RuleSetSelectProps = {
   ruleSets: readonly RuleSetOptionItem[];
-  value?: string | string[];
+  value?: string | string[] | null;
   mode?: 'multiple';
   disabled?: boolean;
   placeholder?: string;

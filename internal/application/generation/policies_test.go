@@ -104,7 +104,7 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		snap := func(set resources.RuleSet) FullSnapshot {
 			return FullSnapshot{
 				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}},
-				Routes:   []Route{{ID: "r1", Remote: []resources.RuleSet{set}}},
+				Routes:   []Route{{ID: "r1", Conditions: []RouteCondition{RemoteCondition(set)}}},
 			}
 		}
 		hash := func(snapshot FullSnapshot) string {
@@ -161,7 +161,7 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 			t.Helper()
 			got, err := DependencyHash(FullSnapshot{
 				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
-				Routes:   []Route{{ID: "r", Geo: []resources.RuleSet{set}}, {ID: "final", Final: true}},
+				Routes:   []Route{{ID: "r", Conditions: []RouteCondition{GeoCondition(set)}}, {ID: "final", Final: true}},
 				DNSMatches: []DNSMatch{{ResolverID: "r1", Geo: []resources.RuleSet{set}}},
 			}, resources.Configuration{}, nil, 1)
 			if err != nil {
