@@ -14,6 +14,8 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/application/configurations"
+	"relayloom/internal/application/generation"
+	"relayloom/internal/application/generationruntime"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
@@ -56,10 +58,16 @@ type ConfigService struct {
 	// workspace.mu: shutdown can run while another goroutine holds that lock, and
 	// a skipped latch would let a settings change reopen the listener after the
 	// process had already released the port.
-	shuttingDown      atomic.Bool
-	workspace         *WorkspaceService
-	drafts            *configurations.DraftService
-	pending           *pendingConfig
+	shuttingDown atomic.Bool
+	workspace    *WorkspaceService
+	drafts       *configurations.DraftService
+	pending      *pendingConfig
+	// generationService resolves and renders targets; generationRuntime plans,
+	// executes and publishes them on top of it. Both are assembled once: the
+	// compiler registry is a package value, so a service per call only allocated
+	// a wrapper.
+	generationService *generation.Service
+	generationRuntime *generationruntime.Runtime
 	stopGeneration    context.CancelFunc
 	generationStopped chan struct{}
 }
@@ -76,6 +84,12 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 		func(id string) bool { return s.refreshingConfigs[id] != nil },
 	)
 	s.subscriptions = delivery.NewServer(s.subscriptionContent)
+	s.generationService = generation.NewService(generationPort{workspace: workspace.workspace}, targetCompilers)
+	s.generationRuntime = generationruntime.New(
+		generationRuntimePorts{host: workspace},
+		s.generationService,
+		generationruntime.Options{Observer: generationObserver{workspace: workspace}},
+	)
 	workspace.background.delivery = s.rebindDelivery
 	workspace.background.refresh = s.cancelRefreshes
 	return s

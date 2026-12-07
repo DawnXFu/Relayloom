@@ -62,7 +62,9 @@ func TestOrderedRoutingMihomoLive(t *testing.T) {
 			if len(issues) != 0 {
 				t.Fatalf("resolve failed: %v", issues)
 			}
-			raw, diagnostics, err := renderTarget(full)
+			// Rendering only needs the shared compiler registry, so the live
+			// check can render the synthetic snapshot without a workspace.
+			raw, diagnostics, err := generation.NewService(nil, targetCompilers).Render(full)
 			if err != nil || len(diagnostics) != 0 {
 				t.Fatalf("render failed: %v %v", err, diagnostics)
 			}

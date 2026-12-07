@@ -97,14 +97,14 @@ func TestGenerationCASDiscardsResolvedOlderSnapshot(t *testing.T) {
 		RoutingPolicyRef: rp.ID,
 		Targets:          []resources.Target{{Format: "uri_base64"}},
 	}}))
-	jobs, retry := configs.generationJobs(ctx, nil)
+	jobs, retry := configs.generationRuntime.Pending(ctx, nil)
 	if retry || len(jobs) != 1 {
 		t.Fatal("initial job missing")
 	}
 	config.Scope = nil
 	_ = requireGenerationResult(t, configs.Update(ctx, ConfigDraft{Definition: *config, ExpectedRevision: config.Revision}))
 	configs.generatePending(ctx)
-	configs.generate(ctx, jobs[0])
+	configs.generationRuntime.Execute(ctx, jobs[0])
 	state, err := workspace.GenerationState(ctx, config.Targets[0].ID)
 	if err != nil || len(state.Artifact) != 0 || len(state.Diagnostics) == 0 {
 		t.Fatal("stale job overwrote newer state")
@@ -126,7 +126,7 @@ func TestGenerationWorkerWakesAndPublishesLatestEdits(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	configs, sources, policies := NewConfigService(host), NewSourceService(host), NewPolicyService(host)
 	var worker sync.WaitGroup
-	worker.Go(func() { configs.generationLoop(ctx) })
+	worker.Go(func() { configs.generationRuntime.Run(ctx) })
 	defer func() { cancel(); worker.Wait() }()
 	draft := requireGenerationResult(t, sources.PreviewImport(ctx, ImportDraft{Name: "Worker", Kind: "text", Text: "ss://aes-128-gcm:fixture@127.0.0.1:8742#node"}))
 	src := requireGenerationResult(t, sources.CommitImport(ctx, ImportConfirmation{Token: draft.Token}))

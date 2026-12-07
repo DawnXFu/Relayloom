@@ -52,23 +52,18 @@ type TargetSelection struct {
 }
 
 func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []generation.Diagnostic, error) {
-	return s.generation().Nodes(ctx, config, target, previous, s.generation().Compiler(target.Format).Compatible)
-}
-
-// generation wires the generation use case to the workspace and the single
-// compiler registration point.
-func (s *ConfigService) generation() *generation.Service {
-	return generation.NewService(generationPort{workspace: s.workspace.workspace}, targetCompilers)
+	return s.generationService.Nodes(ctx, config, target, previous, s.generationService.Compiler(target.Format).Compatible)
 }
 
 func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string, compatible func(source.Connection) bool) (generation.Snapshot, []generation.Diagnostic, error) {
-	return s.generation().Nodes(ctx, config, target, previous, compatible)
+	return s.generationService.Nodes(ctx, config, target, previous, compatible)
 }
 
 // compileTarget resolves and renders the workspace snapshot. Preflight uses it
-// for preflight and tests. The generation worker also applies a size limit before publication.
+// for preflight and tests. The generation runtime also applies a size limit
+// before publication.
 func (s *ConfigService) compileTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.Snapshot, []byte, []generation.Diagnostic, error) {
-	return s.generation().Compile(ctx, config, target, previous)
+	return s.generationService.Compile(ctx, config, target, previous)
 }
 
 // targetCompilers is the single registration point for output formats.
@@ -78,17 +73,8 @@ var targetCompilers = generation.NewCompilerRegistry(
 	uri.Compiler{},
 )
 
-func renderTarget(full generation.FullSnapshot) ([]byte, []generation.Diagnostic, error) {
-	compiler, ok := targetCompilers.For(full.Target.Format)
-	if !ok {
-		// Unknown formats have always rendered as Mihomo.
-		compiler, _ = targetCompilers.For("mihomo")
-	}
-	return compiler.Compile(full)
-}
-
 func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.FullSnapshot, []generation.Diagnostic, error) {
-	return s.generation().Target(ctx, config, target, previous)
+	return s.generationService.Target(ctx, config, target, previous)
 }
 
 func projectConfigurationMembers(config resources.Configuration, target resources.Target) (resources.Configuration, []generation.Diagnostic) {
@@ -96,5 +82,5 @@ func projectConfigurationMembers(config resources.Configuration, target resource
 }
 
 func (s *ConfigService) readTargetNodes(ctx context.Context, sourceID string, ids []string, nodes map[string]generation.Node) (bool, error) {
-	return s.generation().SourceNodes(ctx, sourceID, ids, nodes)
+	return s.generationService.SourceNodes(ctx, sourceID, ids, nodes)
 }

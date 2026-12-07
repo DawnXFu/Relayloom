@@ -8,11 +8,10 @@ import (
 	"relayloom/internal/domain/generation"
 )
 
-type GenerationPlan struct {
-	DesiredEpoch, AppliedEpoch, ObservedSeq int64
-	DependencyHash                          string
-	FirstDirtyAt, LastDirtyAt               int64
-}
+// GenerationPlan is the publication plan this repository stores. The shape
+// lives in the domain layer so the generation runtime plans against the same
+// type it reads back.
+type GenerationPlan = generation.Plan
 
 func (w *GenerationRepo) ReadGenerationPlan(ctx context.Context, targetID string) (GenerationPlan, error) {
 	var plan GenerationPlan
