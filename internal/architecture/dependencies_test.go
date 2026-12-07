@@ -138,6 +138,52 @@ func TestInfrastructureDoesNotDependOnOuterLayers(t *testing.T) {
 	}
 }
 
+// goEnvWithoutTargetFlags copies the environment without the variables this
+// test sets itself, so a host value cannot leak into a candidate target.
+func goEnvWithoutTargetFlags() []string {
+	blocked := map[string]bool{"GOOS": true, "GOARCH": true, "CGO_ENABLED": true, "GOFLAGS": true}
+	env := make([]string, 0, len(os.Environ()))
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if !blocked[name] {
+			env = append(env, entry)
+		}
+	}
+	return env
+}
+
+// TestSQLiteRepositoryCompilesForCandidateHosts pins the workspace boundary:
+// the SQLite repository must build with no Windows host present so a future
+// Linux, macOS or Android host can assemble it unchanged. Compiling proves the
+// package dependencies are portable; it is not a native run.
+func TestSQLiteRepositoryCompilesForCandidateHosts(t *testing.T) {
+	targets := []struct {
+		goos   string
+		goarch string
+	}{
+		{"linux", "amd64"},
+		{"darwin", "arm64"},
+		{"android", "arm64"},
+	}
+	for _, target := range targets {
+		t.Run(target.goos+"_"+target.goarch, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command("go", "build", "-mod=readonly", "./internal/infrastructure/sqlite")
+			cmd.Dir = "../.."
+			cmd.Env = append(goEnvWithoutTargetFlags(),
+				"GOOS="+target.goos,
+				"GOARCH="+target.goarch,
+				"CGO_ENABLED=0",
+				"GOTMPDIR="+t.TempDir(),
+			)
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("go build %s/%s: %v\n%s", target.goos, target.goarch, err, output)
+			}
+		})
+	}
+}
+
 // TestDesktopUsesInfrastructurePorts pins the transport boundary: the desktop
 // layer owns no socket, child process or file descriptor opened by hand. Those
 // live behind internal/infrastructure so a test can replace them.

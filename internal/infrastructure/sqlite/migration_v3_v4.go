@@ -84,7 +84,7 @@ type v3SealedConfiguration struct {
 	Private *v3Snapshot `json:"private,omitempty"`
 }
 
-func migrateV3ToV4(ctx context.Context, path, id string, aead cipher.AEAD, permissions workspacePermissions) (err error) {
+func migrateV3ToV4(ctx context.Context, path, id string, aead cipher.AEAD, permissions workspaceFileGuard) (err error) {
 	db, err := sql.Open("sqlite", databaseURL(path, "rw"))
 	if err != nil {
 		return err
@@ -109,7 +109,7 @@ func migrateV3ToV4(ctx context.Context, path, id string, aead cipher.AEAD, permi
 		_ = os.Remove(backupPath)
 		return fmt.Errorf("create v3 backup: %w", err)
 	}
-	if err := permissions.check(backupPath, false); err != nil {
+	if err := permissions.checkFile(backupPath); err != nil {
 		_ = os.Remove(backupPath)
 		return fmt.Errorf("secure v3 backup: %w", err)
 	}

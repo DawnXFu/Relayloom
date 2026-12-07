@@ -115,6 +115,19 @@ func checkVersion(ctx context.Context, path string) error {
 	return nil
 }
 
+// checkpoint folds the write-ahead log back into the main file. Callers must
+// hold the workspace lock.
+func checkpoint(ctx context.Context, db *sql.DB) error {
+	var busy, frames, checkpointed int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 || frames != checkpointed {
+		return errors.New("current workspace could not be checkpointed")
+	}
+	return nil
+}
+
 func inTransaction(ctx context.Context, db *sql.DB, work func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

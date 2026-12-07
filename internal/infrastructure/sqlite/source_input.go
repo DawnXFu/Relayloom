@@ -43,7 +43,7 @@ func (w *SourceRepo) SourceRequestKey(ctx context.Context) ([]byte, error) {
 	if err := w.db.QueryRowContext(ctx, `SELECT wrapped_key FROM workspace_meta WHERE id=1`).Scan(&wrapped); err != nil {
 		return nil, err
 	}
-	key, err := protectKey(wrapped, w.id, false)
+	key, err := w.unwrapKey(wrapped)
 	if err != nil {
 		return nil, err
 	}

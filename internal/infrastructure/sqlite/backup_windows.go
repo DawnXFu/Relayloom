@@ -123,6 +123,10 @@ func (w *Workspace) ApplyRestore(ctx context.Context, prepared *PreparedRestore)
 	if prepared.owner != w || prepared.path == "" {
 		return errors.New("invalid restore candidate")
 	}
+	host, err := w.windowsHost()
+	if err != nil {
+		return err
+	}
 	defer prepared.Close()
 	var seq int64
 	if err := w.db.QueryRowContext(ctx, `SELECT change_seq FROM workspace_meta WHERE id=1`).Scan(&seq); err != nil {
@@ -144,7 +148,7 @@ func (w *Workspace) ApplyRestore(ctx context.Context, prepared *PreparedRestore)
 	}
 	// Once the database is closed, leave the workspace ready even if the
 	// client cancelled while replacement was being finalized.
-	db, id, aead, openErr := openLockedWorkspace(context.WithoutCancel(ctx), path, w.permissions)
+	db, id, aead, openErr := openLockedWorkspace(context.WithoutCancel(ctx), path, host.permissions)
 	if openErr == nil {
 		w.db, w.id, w.aead = db, id, aead
 		w.signalChange()
@@ -163,17 +167,6 @@ func advanceRestoreSequence(ctx context.Context, path string, current int64) err
 		return err
 	}
 	return requireNoSidecars(path)
-}
-
-func checkpoint(ctx context.Context, db *sql.DB) error {
-	var busy, frames, checkpointed int
-	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &checkpointed); err != nil {
-		return err
-	}
-	if busy != 0 || frames != checkpointed {
-		return errors.New("current workspace could not be checkpointed")
-	}
-	return nil
 }
 
 func stageBackup(ctx context.Context, directory string, in io.Reader) (string, error) {

@@ -6,7 +6,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,14 +16,30 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type Workspace struct {
-	db          *sql.DB
+// windowsWorkspace is the Windows host side of an open workspace. The exclusive
+// directory lock and the ACL policy stay here so later Windows operations
+// (webview profile, restore) reuse the same protection rules.
+type windowsWorkspace struct {
 	lock        windows.Handle
-	id          string
-	aead        cipher.AEAD
-	directory   string
 	permissions workspacePermissions
-	changes     chan struct{}
+}
+
+func (host *windowsWorkspace) release() error {
+	return windows.CloseHandle(host.lock)
+}
+
+func (host *windowsWorkspace) unwrapKey(wrapped []byte, workspaceID string) ([]byte, error) {
+	return protectKey(wrapped, workspaceID, false)
+}
+
+// windowsHost returns the Windows resources bound to an open workspace. A
+// workspace built by the demo reader holds none.
+func (w *Workspace) windowsHost() (*windowsWorkspace, error) {
+	host, ok := w.host.(*windowsWorkspace)
+	if !ok {
+		return nil, errors.New("workspace is not backed by a Windows host")
+	}
+	return host, nil
 }
 
 func OpenWorkspace(ctx context.Context, directory string) (*Workspace, error) {
@@ -38,26 +53,7 @@ func OpenWorkspace(ctx context.Context, directory string) (*Workspace, error) {
 		windows.CloseHandle(lock)
 		return nil, err
 	}
-	return &Workspace{db: db, id: id, aead: aead, lock: lock, directory: directory, permissions: permissions, changes: make(chan struct{}, 1)}, nil
-}
-
-// Changes only wakes readers. The durable outbox is workspace_meta.change_seq
-// together with each target's last observed sequence.
-func (w *Workspace) Changes() <-chan struct{} { return w.changes }
-
-func (w *Workspace) signalChange() {
-	select {
-	case w.changes <- struct{}{}:
-	default:
-	}
-}
-
-func (w *Workspace) changeTransaction(ctx context.Context, work func(*sql.Tx) error) error {
-	if err := inTransaction(ctx, w.db, work); err != nil {
-		return err
-	}
-	w.signalChange()
-	return nil
+	return newWorkspace(db, id, aead, directory, &windowsWorkspace{lock: lock, permissions: permissions}), nil
 }
 
 func lockDirectory(directory string) (workspacePermissions, windows.Handle, error) {
@@ -209,40 +205,4 @@ func protectKey(value []byte, workspaceID string, wrap bool) ([]byte, error) {
 	data := unsafe.Slice(output.Data, output.Size)
 	defer clear(data)
 	return append([]byte(nil), data...), nil
-}
-
-func (w *Workspace) Close() error {
-	return errors.Join(w.db.Close(), windows.CloseHandle(w.lock))
-}
-
-type PayloadIdentity struct {
-	ObjectID string
-	Kind     string
-	Version  uint64
-}
-
-func (w *Workspace) SealPayload(identity PayloadIdentity, plaintext []byte) ([]byte, error) {
-	aad, err := w.payloadAAD(identity)
-	if err != nil {
-		return nil, err
-	}
-	return w.aead.Seal(nil, nil, plaintext, aad), nil
-}
-
-func (w *Workspace) OpenPayload(identity PayloadIdentity, ciphertext []byte) ([]byte, error) {
-	aad, err := w.payloadAAD(identity)
-	if err != nil {
-		return nil, err
-	}
-	return w.aead.Open(nil, nil, ciphertext, aad)
-}
-
-func (w *Workspace) payloadAAD(identity PayloadIdentity) ([]byte, error) {
-	if identity.ObjectID == "" || identity.Kind == "" || identity.Version == 0 {
-		return nil, errors.New("incomplete workspace payload identity")
-	}
-	return json.Marshal(struct {
-		WorkspaceID string
-		PayloadIdentity
-	}{w.id, identity})
 }

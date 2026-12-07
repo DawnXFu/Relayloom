@@ -112,6 +112,12 @@ func (p workspacePermissions) check(path string, directory bool) error {
 	return nil
 }
 
+// checkFile exposes the single-file ACL check to platform-independent repository
+// code that stages a workspace file.
+func (p workspacePermissions) checkFile(path string) error {
+	return p.check(path, false)
+}
+
 func (p workspacePermissions) checkDatabasePaths(path string) error {
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		if err := p.check(path+suffix, false); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -122,8 +128,12 @@ func (p workspacePermissions) checkDatabasePaths(path string) error {
 }
 
 func (w *Workspace) WebViewProfile() (string, error) {
+	host, err := w.windowsHost()
+	if err != nil {
+		return "", err
+	}
 	path := filepath.Join(w.directory, "webview")
-	if err := w.permissions.createDirectory(path); err != nil {
+	if err := host.permissions.createDirectory(path); err != nil {
 		return "", err
 	}
 	return path, nil
