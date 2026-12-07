@@ -73,6 +73,15 @@ type ConfigurationSnapshot struct {
 	Sources  []OwnedSource
 	Bindings []UpstreamBinding
 	Edges    []MemberEdge
+	Routing  *ImportedRoutingSnapshot `json:",omitempty"`
+}
+
+// ImportedRoutingSnapshot is the last successfully parsed routing definition
+// of a complete input, independent of the source configuration's active policy.
+type ImportedRoutingSnapshot struct {
+	OriginID OriginID
+	Revision string
+	Rules    []RoutingRule
 }
 
 func (s *ConfigurationSnapshot) Catalog() WorkspaceCatalog {

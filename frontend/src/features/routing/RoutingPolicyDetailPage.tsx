@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Space } from 'antd';
+import { Select, Space } from 'antd';
 import { DeleteOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   Configuration,
   Ref,
@@ -11,7 +11,10 @@ import type {
   RuleSet,
 } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
-import { queryScope } from '../../shared/queryKeys';
+import { failureMessage } from '../../shared/api';
+import { invalidateScopes, queryScope } from '../../shared/queryKeys';
+import { refToKey } from '../../shared/refs';
+import { OutboundSelect } from '../../shared/OutboundSelect';
 import { useVersionedDraft } from '../../shared/useVersionedDraft';
 import { useWorkbench } from '../../shared/workbench';
 import { ResourceLink } from '../../ui/patterns';
@@ -37,12 +40,17 @@ import {
 import type { RoutingIssue } from './presentation/routingViewModels';
 import {
   cloneRoutingPolicy,
+  cacheRoutingPolicy,
   newRoutingPolicy,
   persistRoutingPolicy,
   routingModeHint,
   routingOriginText,
 } from './routingEditor';
 import { RoutingModeSection, RoutingRulesSection } from './RoutingPolicySections';
+import {
+  persistRoutingChange, previewRoutingChange, selectRoutingUpstream, updateRoutingMapping,
+  useRoutingOutboundScope, useRoutingUpstreams,
+} from './useRoutingUpstream';
 
 function newRuleId(): string {
   const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -91,6 +99,12 @@ export function RoutingPolicyDetailPage({
   const client = useQueryClient();
   const wb = useWorkbench();
   const { refLabel, outboundOptions } = useConfigOutbounds(ownerConfig, ['DIRECT', 'REJECT']);
+  const upstreams = useRoutingUpstreams(ownerConfig.id);
+  const outboundScope = useRoutingOutboundScope(ownerConfig.id);
+  const scopedOutboundOptions = outboundOptions.concat((outboundScope.data?.Nodes ?? []).map((id) => {
+    const ref = { kind: 'node', id };
+    return { value: refToKey(ref), label: refLabel(ref) };
+  }));
 
   const [initial] = useState<RoutingPolicy>(() => cloneRoutingPolicy(
     policy ?? newRoutingPolicy(ownerConfig.id, ownerConfig.name, defaultOutboundFor(ownerConfig)),
@@ -112,13 +126,23 @@ export function RoutingPolicyDetailPage({
       const notify = explicitSave.current && !creating;
       explicitSave.current = false;
       const withOwner: RoutingPolicy = { ...next, configId: ownerConfig.id };
-      const saved = await persistRoutingPolicy({ client, policy, creating, next: withOwner, prior, onCreated });
+      const source = upstreams.data?.find((item) => item.configId === withOwner.origin?.sourceConfigId);
+      let saved: RoutingPolicy;
+      if (withOwner.explicitUpstream) {
+        saved = await persistRoutingChange(ownerConfig, withOwner, prior, source);
+        cacheRoutingPolicy(client, saved, creating);
+        if (creating) onCreated(saved);
+        await invalidateScopes(client, queryScope.routingPolicies, queryScope.ruleSets, queryScope.configurations);
+      } else {
+        saved = await persistRoutingPolicy({ client, policy, creating, next: withOwner, prior, onCreated });
+      }
       setShowValidation(false);
       setSavedNotice(notify ? t('pol.notice.saved') : '');
       return saved;
     },
     onConflict: () => {
       void client.invalidateQueries({ queryKey: queryScope.routingPolicies });
+      void upstreams.refetch();
     },
     discard: () => {
       draftState.reset();
@@ -128,6 +152,16 @@ export function RoutingPolicyDetailPage({
     },
   });
   const { draft, dirty, saving, conflict } = draftState;
+  const source = upstreams.data?.find((item) => item.configId === draft.origin?.sourceConfigId);
+  const preview = useMutation({
+    mutationFn: (input: RoutingPolicy) => previewRoutingChange(ownerConfig, input, draftState.baseline, source),
+  });
+  const originalOutbounds = [...new Map(
+    (source?.rules ?? []).filter((rule) => rule.outbound.kind !== 'builtin')
+      .map((rule) => [refToKey(rule.outbound), rule.outbound]),
+  ).values()];
+  const sourceConfig = configurations.find((config) => config.id === source?.configId);
+  const sourceOutboundLabel = (ref: Ref) => sourceConfig?.groups?.find((group) => group.id === ref.id)?.name ?? refLabel(ref);
 
   const hasOrigin = routingHasOrigin(draft);
   const upstreamMissing = routingUpstreamMissing(draft);
@@ -189,6 +223,16 @@ export function RoutingPolicyDetailPage({
     });
   }
 
+  function copyUpstreamRule(rule: RoutingRule) {
+    if (!source) return;
+    const copy: RoutingRule = {
+      ...rule,
+      id: newRuleId(),
+      copiedFrom: { configId: source.configId, originId: source.originId, ruleId: rule.id },
+    };
+    draftState.setDraft({ ...draft, localRules: insertLocalRule(draft.localRules ?? [], copy) as RoutingRule[] });
+  }
+
   function setFinalOutbound(outbound: Ref) {
     if (finalRule) {
       updateLocalRule(finalRule.id, { outbound });
@@ -233,7 +277,7 @@ export function RoutingPolicyDetailPage({
 
   return (
     <ObjectDetailPage
-      title={creating ? t('pol.routing.newTitle') : (policy?.name ?? draft.name)}
+      title={creating ? t('pol.routing.newTitle') : t('pol.routing.defaultPolicyName', { name: ownerConfig.name })}
       description={t('pol.routing.ownerDescription', { name: ownerConfig.name })}
       status={(
         <Space size={6} wrap>
@@ -330,7 +374,6 @@ export function RoutingPolicyDetailPage({
       loading={loading}
     >
       <RoutingModeSection
-        name={draft.name}
         mode={draft.mode}
         hasOrigin={hasOrigin}
         originText={routingOriginText(draft, configurations)}
@@ -341,10 +384,67 @@ export function RoutingPolicyDetailPage({
         outboundOptions={outboundOptions}
         outboundLabel={refLabel}
         onFinalOutbound={setFinalOutbound}
-        onName={(name) => draftState.setDraft({ ...draft, name })}
         onMode={changeMode}
         onClearModeNotice={() => setModeNotice('')}
       />
+
+      <Space orientation="vertical">
+        <label htmlFor="routing-upstream">{t('pol.routing.selectUpstream')}</label>
+        <Select
+          id="routing-upstream"
+          className="routing-upstream-select"
+          showSearch
+          optionFilterProp="label"
+          disabled={locked}
+          loading={upstreams.isPending}
+          value={source?.configId}
+          options={(upstreams.data ?? []).map((item) => ({ label: item.name, value: item.configId }))}
+          onChange={(configId) => {
+            const selected = upstreams.data?.find((item) => item.configId === configId);
+            if (selected) draftState.setDraft(selectRoutingUpstream(draft, selected));
+          }}
+        />
+        {upstreams.isError && <Button size="sm" onClick={() => void upstreams.refetch()}>{t('pol.action.reload')}</Button>}
+        {source?.refreshFailed && <Notice tone="warning" title={t('pol.routing.upstreamRefreshFailed')} />}
+        {draft.explicitUpstream && source && originalOutbounds.map((original) => (
+          <Space key={refToKey(original)} wrap>
+            <span>{sourceOutboundLabel(original)}</span>
+            <OutboundSelect
+              allowClear
+              disabled={locked}
+              options={scopedOutboundOptions}
+              labelForRef={refLabel}
+              placeholder={t('pol.routing.mapUpstreamOutbound')}
+              value={draft.upstreamOutbounds?.find((mapping) => refToKey(mapping.source) === refToKey(original))?.target}
+              onChange={(target) => draftState.setDraft(updateRoutingMapping(draft, source, original, target))}
+            />
+          </Space>
+        ))}
+        {localEditable && draft.explicitUpstream && source && (draft.subscriptionRules ?? []).filter((rule) => !rule.isFinal).map((rule) => (
+          <Space key={rule.id} wrap>
+            <span>{rule.name}</span>
+            <Button size="sm" disabled={locked} onClick={() => copyUpstreamRule(rule)}>
+              {t('pol.routing.copyUpstreamRule')}
+            </Button>
+          </Space>
+        ))}
+        {draft.explicitUpstream && (
+          <Button size="sm" disabled={locked} loading={preview.isPending} onClick={() => preview.mutate(draft)}>
+            {t('pol.routing.previewOrder')}
+          </Button>
+        )}
+        {preview.variables === draft && preview.error && <Notice tone="error" title={failureMessage(preview.error)} />}
+        {preview.variables === draft && preview.data && (
+          <>
+            {preview.data.diagnostic && <Notice tone="warning" title={t('pol.routing.previewRequiresRepair')} />}
+            <ol>
+              {(preview.data.effectiveRules ?? []).map((rule) => (
+                <li key={rule.id}>{rule.name} → {refLabel(rule.outbound)}</li>
+              ))}
+            </ol>
+          </>
+        )}
+      </Space>
 
       <RoutingRulesSection
         draft={draft}

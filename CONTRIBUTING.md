@@ -9,27 +9,36 @@ Thank you for your interest in contributing to Relayloom!
 - Node.js 24.21.0 and npm 11.19.0 (specified in [frontend/package.json](frontend/package.json))
 - Microsoft Edge or Chrome (for browser E2E tests)
 
-## Common Commands
+## Tests
+
+| Suite | Location | Coverage |
+|---|---|---|
+| Backend tests | `*_test.go` alongside Go packages | Domain, application, adapters and persistence |
+| Go architecture tests | `internal/architecture/` | Package dependency boundaries |
+| Frontend unit and architecture tests | `frontend/tests/` | View models, shared helpers and UI dependency boundaries |
+| Browser E2E | `frontend/e2e/` | Headless Edge or Chrome against a virtual workspace |
+
+Run frontend and backend checks independently from the repository root on Windows.
 
 ```powershell
-# Frontend unit & architecture tests
 npm ci --prefix frontend
 npm test --prefix frontend
-
-# Frontend typecheck & production build
 npm run build --prefix frontend
-
-# Interactive frontend with stateful mock workspace (no Go/Wails required)
-npm run dev:mock --prefix frontend
-
-# Full headless browser E2E suite (18 cases)
 npm run test:e2e --prefix frontend
+```
 
-# Go tests & static checks
-go test -mod=readonly -tags production ./...
-go vet -mod=readonly -tags production ./...
+The backend test suite runs without Node.js, a browser, or the desktop application.
 
-# Build portable Windows release into release/
+```powershell
+go test -mod=readonly -tags production ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+go vet -mod=readonly -tags production ./internal/...
+```
+
+See the [browser E2E guide](frontend/e2e/README.md) for browser selection and interactive mock workspace usage. Run `npm run dev:mock --prefix frontend` to open the mock workspace during frontend development.
+
+Build the portable candidate to verify packaging and generated Wails bindings.
+
+```powershell
 ./scripts/package-windows.ps1
 ```
 

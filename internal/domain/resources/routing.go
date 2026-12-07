@@ -8,25 +8,35 @@ import (
 // RoutingRule preserves a stable category identity ID, references workspace
 // public RuleSets, and carries its concrete Outbound within the owning Configuration.
 type RoutingRule struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	RuleSetIDs   []string `json:"ruleSetIds"`
-	Outbound     Ref      `json:"outbound"`
-	OutboundHint string   `json:"outboundHint,omitempty"`
-	Final        bool     `json:"isFinal"`
+	ID           string             `json:"id"`
+	Name         string             `json:"name"`
+	RuleSetIDs   []string           `json:"ruleSetIds"`
+	Outbound     Ref                `json:"outbound"`
+	OutboundHint string             `json:"outboundHint,omitempty"`
+	Final        bool               `json:"isFinal"`
+	CopiedFrom   *RoutingRuleOrigin `json:"copiedFrom,omitempty"`
+}
+
+type RoutingRuleOrigin struct {
+	ConfigID string `json:"configId"`
+	OriginID string `json:"originId"`
+	RuleID   string `json:"ruleId"`
 }
 
 // RoutingPolicy is a configuration-private routing policy owned 1:1 by a Configuration.
 type RoutingPolicy struct {
-	ID                string        `json:"id"`
-	ConfigID          string        `json:"configId"`
-	Name              string        `json:"name"`
-	Revision          string        `json:"revision"`
-	Mode              string        `json:"mode"` // "follow" | "overlay" | "replace"
-	LocalRules        []RoutingRule `json:"localRules"`
-	SubscriptionRules []RoutingRule `json:"subscriptionRules"`
-	Origin            *PolicyOrigin `json:"origin,omitempty"`
-	UpdatedAt         string        `json:"updatedAt"`
+	ID                string                   `json:"id"`
+	ConfigID          string                   `json:"configId"`
+	Name              string                   `json:"name"`
+	Revision          string                   `json:"revision"`
+	Mode              string                   `json:"mode"` // "follow" | "overlay" | "replace"
+	LocalRules        []RoutingRule            `json:"localRules"`
+	SubscriptionRules []RoutingRule            `json:"subscriptionRules"`
+	Origin            *PolicyOrigin            `json:"origin,omitempty"`
+	UpstreamOutbounds []RoutingOutboundMapping `json:"upstreamOutbounds,omitempty"`
+	ExplicitUpstream  bool                     `json:"explicitUpstream,omitempty"`
+	UpstreamRevision  string                   `json:"upstreamRevision,omitempty"`
+	UpdatedAt         string                   `json:"updatedAt"`
 }
 
 // ReconnectOutbounds rewrites private group/node outbound references when
@@ -45,6 +55,10 @@ func (p *RoutingPolicy) ReconnectOutbounds(ids map[string]string) {
 	}
 	for i := range p.SubscriptionRules {
 		p.SubscriptionRules[i].Outbound = remap(p.SubscriptionRules[i].Outbound)
+	}
+	p.UpstreamOutbounds = slices.Clone(p.UpstreamOutbounds)
+	for i := range p.UpstreamOutbounds {
+		p.UpstreamOutbounds[i].Target = remap(p.UpstreamOutbounds[i].Target)
 	}
 }
 

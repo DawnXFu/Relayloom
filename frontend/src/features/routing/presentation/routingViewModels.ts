@@ -55,7 +55,7 @@ export function requiresUpstream(mode: string): boolean {
 export function routingModeLabel(mode: string, hasOrigin: boolean): string {
   switch (mode) {
     case 'follow':
-      return t(hasOrigin ? 'cfg.owned.policy.follow' : 'pol.routing.followNoOrigin');
+      return t(hasOrigin ? 'pol.routing.follow' : 'pol.routing.followNoOrigin');
     case 'overlay':
       return t('cfg.owned.policy.overlay');
     case 'replace':

@@ -220,9 +220,8 @@ export function RoutingRulesSection({
   );
 }
 
-/** Policy name and the mode switch above the rule layers. */
+/** Rule source and fallback settings for the owning configuration. */
 export function RoutingModeSection({
-  name,
   mode,
   hasOrigin,
   originText,
@@ -232,12 +231,10 @@ export function RoutingModeSection({
   finalOutbound,
   outboundOptions,
   outboundLabel,
-  onName,
   onMode,
   onFinalOutbound,
   onClearModeNotice,
 }: {
-  name: string;
   mode: string;
   finalOutbound?: Ref | null;
   outboundOptions: { value: string; label: string }[];
@@ -248,16 +245,12 @@ export function RoutingModeSection({
   modeHint: string;
   modeNotice: string;
   busy: boolean;
-  onName: (name: string) => void;
   onMode: (mode: string) => void;
   onClearModeNotice: () => void;
 }) {
   return (
     <SectionGroup title={t('pol.routing.modeSection')} surface="card">
       <div className="field-columns">
-        <Field label={t('pol.field.policyName')}>
-          <Input value={name} disabled={busy} onChange={(event) => onName(event.target.value)} />
-        </Field>
         <Field label={t('pol.routing.modeLabel')}>
           <Select
             value={mode}
@@ -265,7 +258,7 @@ export function RoutingModeSection({
             options={[
               { value: 'replace', label: t('cfg.owned.policy.replace') },
               { value: 'overlay', label: t('cfg.owned.policy.overlay'), disabled: !hasOrigin },
-              { value: 'follow', label: t('cfg.owned.policy.follow'), disabled: !hasOrigin },
+              { value: 'follow', label: t('pol.routing.follow'), disabled: !hasOrigin },
             ]}
             onChange={onMode}
           />

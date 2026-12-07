@@ -1,7 +1,7 @@
 import type { BrokenReferenceLocation } from '../src/bindings/relayloom/internal/application/configurations/models';
 import type {
   ConfigDraft, ConfigurationChange, ConfigurationResourceImport, ImportDraft, ManualDefinitionDraft, RefreshState,
-  RepairReferencesRequest, RulePackCommitRequest, RulePackExportRequest, SettingsUpdate, SourceImpactRequest,
+  RepairReferencesRequest, RoutingChangeDraft, RulePackCommitRequest, RulePackExportRequest, SettingsUpdate, SourceImpactRequest,
 } from '../src/bindings/relayloom/internal/desktop/models';
 import type { Configuration, DnsPolicy, Ref, RoutingPolicy, RulePack, RuleSet } from '../src/bindings/relayloom/internal/domain/resources/models';
 import {
@@ -32,6 +32,10 @@ const owned = new Map([['cfg-prod', structuredClone([upstream, local])], ['cfg-b
 const routes = structuredClone(routingPolicies);
 const dns = structuredClone(dnsPolicies);
 const sets = structuredClone(rulesets);
+const routingUpstream = {
+  configId: 'cfg-broken', name: '失效引用测试配置', originId: 'virtual-routing-origin', revision: '1',
+  rules: [{ id: 'virtual-upstream-final', name: '上游兜底测试', ruleSetIds: [], isFinal: true, outbound: ref('builtin', 'REJECT') }],
+};
 const prefs = structuredClone(settings);
 const held = ref('source', 'src-held');
 const ghost = ref('source', 'XFLTD');
@@ -266,6 +270,29 @@ function save<T extends { id: string; revision?: string }>(items: T[], definitio
   const created = bump({ ...definition, id: definition.id || `virtual-${nextRevision()}` });
   items.push(created);
   return created;
+}
+
+function routingChange(id: string, draft: RoutingChangeDraft, commit: boolean) {
+  const cfg = required(configs.find((item) => item.id === id), id);
+  const prior = required(routes.find((item) => item.id === cfg.routingPolicyRef), id);
+  checkRevision(draft.configRevision, cfg.revision);
+  checkRevision(draft.policyRevision, prior.revision);
+  checkRevision(draft.sourceRevision, routingUpstream.revision);
+  const policy = {
+    ...prior,
+    mode: draft.mode,
+    localRules: draft.localRules,
+    subscriptionRules: routingUpstream.rules,
+    origin: { sourceConfigId: routingUpstream.configId, originId: routingUpstream.originId },
+    explicitUpstream: true,
+    upstreamRevision: routingUpstream.revision,
+    upstreamOutbounds: draft.upstreamOutbounds ?? [],
+  };
+  return {
+    configRevision: cfg.revision,
+    policy: commit ? save(routes, policy, prior.revision) : policy,
+    effectiveRules: draft.mode === 'overlay' ? [...(draft.localRules ?? []), ...routingUpstream.rules] : routingUpstream.rules,
+  };
 }
 
 function confirmation(action: () => unknown) {
@@ -572,6 +599,9 @@ const handlers = {
 
   'PolicyService.ListRuleSets': () => sets,
   'PolicyService.ListRoutingPolicies': () => routes,
+  'PolicyService.ListRoutingUpstreams': () => [routingUpstream],
+  'PolicyService.PreviewRoutingChange': (id: string, draft: RoutingChangeDraft) => routingChange(id, draft, false),
+  'PolicyService.SaveRoutingChange': (id: string, draft: RoutingChangeDraft) => routingChange(id, draft, true),
   'PolicyService.ListDnsPolicies': () => dns,
   'PolicyService.GetRuleSet': (id: string) => required(sets.find((item) => item.id === id), id),
   'PolicyService.GetRoutingPolicy': (id: string) => required(routes.find((item) => item.id === id), id),

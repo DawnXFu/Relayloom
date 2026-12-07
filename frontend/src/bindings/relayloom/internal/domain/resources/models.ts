@@ -138,6 +138,15 @@ export interface RemoteVariants {
 }
 
 /**
+ * RoutingOutboundMapping connects a source configuration's original outbound
+ * to an outbound in the target configuration. Names are presentation only.
+ */
+export interface RoutingOutboundMapping {
+    "source": Ref;
+    "target": Ref;
+}
+
+/**
  * RoutingPolicy is a configuration-private routing policy owned 1:1 by a Configuration.
  */
 export interface RoutingPolicy {
@@ -153,6 +162,9 @@ export interface RoutingPolicy {
     "localRules": RoutingRule[] | null;
     "subscriptionRules": RoutingRule[] | null;
     "origin"?: PolicyOrigin | null;
+    "upstreamOutbounds"?: RoutingOutboundMapping[] | null;
+    "explicitUpstream"?: boolean;
+    "upstreamRevision"?: string;
     "updatedAt": string;
 }
 
@@ -167,6 +179,13 @@ export interface RoutingRule {
     "outbound": Ref;
     "outboundHint"?: string;
     "isFinal": boolean;
+    "copiedFrom"?: RoutingRuleOrigin | null;
+}
+
+export interface RoutingRuleOrigin {
+    "configId": string;
+    "originId": string;
+    "ruleId": string;
 }
 
 export interface RuleAtom {

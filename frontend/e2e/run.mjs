@@ -83,7 +83,7 @@ const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOver
 });
 const pages = [
   ['配置', '生产全量配置'], ['来源与节点', '亚太订阅'], ['代理组', '主选择组'], ['规则集', '流媒体服务'],
-  ['分流策略', '生产分流'], ['DNS 策略', '生产 DNS'], ['日志', '生产配置已生成'], ['设置', '界面语言'],
+  ['分流策略', '生产全量配置'], ['DNS 策略', '生产 DNS'], ['日志', '生产配置已生成'], ['设置', '界面语言'],
 ];
 
 try {
@@ -110,9 +110,21 @@ try {
 
   await test('Configuration composition, targets, and back navigation', async () => {
     await openConfig('生产全量配置');
-    for (const text of ['来源与节点', '代理组', '生产分流', '生产 DNS', 'Mihomo', 'sing-box']) await waitText(text);
+    for (const text of ['来源与节点', '代理组', '分流策略', '生产 DNS', 'Mihomo', 'sing-box']) await waitText(text);
     await click('.rl-back-btn', '', 'main');
     await waitText('空白草稿配置');
+  });
+
+  await test('Routing source selection previews and saves the new effective order', async () => {
+    await nav('分流策略');
+    await click('button', '编辑', '.rl-object-row', '生产全量配置');
+    await waitText('规则来源');
+    await click('.routing-upstream-select');
+    await choose('失效引用测试配置');
+    await click('button', '预览生效顺序', 'main');
+    await waitText('上游兜底测试', 'main ol');
+    await click('button', '保存', 'main');
+    await waitText('已保存');
   });
 
   await test('0041 · purge orphan tombstone and preserve restorable item', async () => {

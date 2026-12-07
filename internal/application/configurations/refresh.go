@@ -2,6 +2,7 @@ package configurations
 
 import (
 	"errors"
+	"reflect"
 
 	"relayloom/internal/application/policies"
 	"relayloom/internal/domain/resources"
@@ -29,12 +30,18 @@ type RefreshPlan struct {
 	DnsPolicy             *resources.DnsPolicy
 	PreviousDnsPolicy     *resources.DnsPolicy
 	DeleteRuleSetIDs      []string
+	DependentRouting      []RoutingRefreshUpdate
+}
+
+type RoutingRefreshUpdate struct {
+	Policy   resources.RoutingPolicy
+	Previous resources.RoutingPolicy
 }
 
 // Empty reports that the upstream document carried nothing that touches stored
 // policies or rule sets, so only the configuration itself changes.
 func (p RefreshPlan) Empty() bool {
-	return p.RoutingPolicy == nil && p.DnsPolicy == nil && len(p.DeleteRuleSetIDs) == 0
+	return p.RoutingPolicy == nil && p.DnsPolicy == nil && len(p.DeleteRuleSetIDs) == 0 && len(p.DependentRouting) == 0
 }
 
 // Rejection reports why a merged policy cannot be committed. Validation carries
@@ -66,6 +73,7 @@ func PlanRefresh(refresh SubscriptionRefresh, existingRuleSets []resources.RuleS
 	if err := plan.refreshRouting(refresh, routing, ruleSets, now); err != nil {
 		return RefreshPlan{}, err
 	}
+	plan.refreshExplicitRouting(refresh, routing, now)
 	if err := plan.refreshDNS(refresh, dns, ruleSets, now); err != nil {
 		return RefreshPlan{}, err
 	}
@@ -78,7 +86,7 @@ func (p *RefreshPlan) refreshRouting(refresh SubscriptionRefresh, stored []resou
 		return nil
 	}
 	for _, policy := range stored {
-		if policy.ID != refresh.Previous.RoutingPolicyRef || policy.Origin == nil ||
+		if policy.ExplicitUpstream || policy.ID != refresh.Previous.RoutingPolicyRef || policy.Origin == nil ||
 			policy.Origin.SourceConfigID != refresh.Previous.ID {
 			continue
 		}
@@ -96,6 +104,27 @@ func (p *RefreshPlan) refreshRouting(refresh SubscriptionRefresh, stored []resou
 		return nil
 	}
 	return nil
+}
+
+func (p *RefreshPlan) refreshExplicitRouting(refresh SubscriptionRefresh, stored []resources.RoutingPolicy, now string) {
+	if refresh.Origin == nil || refresh.Configuration.Snapshot == nil || refresh.Configuration.Snapshot.Routing == nil {
+		return
+	}
+	snapshot := refresh.Configuration.Snapshot.Routing
+	for _, policy := range stored {
+		if !policy.ExplicitUpstream || policy.Origin == nil ||
+			policy.Origin.SourceConfigID != refresh.Configuration.ID || policy.Origin.OriginID != string(snapshot.OriginID) {
+			continue
+		}
+		projected := resources.ProjectImportedRouting(*snapshot, policy.UpstreamOutbounds)
+		if reflect.DeepEqual(policy.SubscriptionRules, projected) {
+			continue
+		}
+		next := policy
+		next.SubscriptionRules, next.UpdatedAt = projected, now
+		next.UpstreamRevision = snapshot.Revision
+		p.DependentRouting = append(p.DependentRouting, RoutingRefreshUpdate{Policy: next, Previous: policy})
+	}
 }
 
 func (p *RefreshPlan) refreshDNS(refresh SubscriptionRefresh, stored []resources.DnsPolicy, ruleSets map[string]resources.RuleSet, now string) error {
@@ -139,10 +168,16 @@ func (p *RefreshPlan) deleteUnusedRuleSets(candidates []string, routing []resour
 }
 
 func (p *RefreshPlan) ruleSetInUse(setID string, routing []resources.RoutingPolicy, dns []resources.DnsPolicy) bool {
+	changed := make(map[string]resources.RoutingPolicy, len(p.DependentRouting))
+	for _, update := range p.DependentRouting {
+		changed[update.Policy.ID] = update.Policy
+	}
 	for _, policy := range routing {
 		checked := policy
 		if p.RoutingPolicy != nil && policy.ID == p.RoutingPolicy.ID {
 			checked = *p.RoutingPolicy
+		} else if next, ok := changed[policy.ID]; ok {
+			checked = next
 		}
 		if policies.RoutingUsesRuleSet(checked, setID) {
 			return true

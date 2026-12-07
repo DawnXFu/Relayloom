@@ -90,7 +90,9 @@ export function RoutingPoliciesPage() {
     }
   }, [activeCreateConfig, activeObjectId, policiesQuery.isSuccess, detailPolicy, fallbackMissingObject]);
 
-  const locateTitle = activeCreateConfig ? t('pol.routing.newTitle') : detailPolicy?.name;
+  const locateTitle = activeCreateConfig ? t('pol.routing.newTitle') : detailOwner
+    ? t('pol.routing.defaultPolicyName', { name: detailOwner.name })
+    : undefined;
   const cancelCreate = useCallback(() => setCreatingForConfigId(undefined), []);
   const scopedPage = useScopedPolicyPage({
     page: 'routing',
@@ -118,7 +120,7 @@ export function RoutingPoliciesPage() {
       const usage = impact.usage ?? [];
       setDeleteConfirm({
         title: t('pol.page.deleteRouting'),
-        subject: policy.name,
+        subject: configById.get(policy.configId)?.name ?? policy.name,
         description: usage.length > 0 ? t('pol.page.deleteDescribe') : t('pol.page.noDirectRefs'),
         impacts: deleteImpacts(usage, impact.targetIds),
         tone: 'danger',
@@ -151,12 +153,8 @@ export function RoutingPoliciesPage() {
     const scoped = scope === 'all' ? configurations : configurations.filter((cfg) => cfg.id === scope);
     const q = search.trim().toLocaleLowerCase();
     if (!q) return scoped;
-    return scoped.filter((cfg) => {
-      const pol = cfg.routingPolicyRef ? policyById.get(cfg.routingPolicyRef) : undefined;
-      return cfg.name.toLocaleLowerCase().includes(q)
-        || (pol?.name.toLocaleLowerCase().includes(q) ?? false);
-    });
-  }, [configurations, scope, search, policyById]);
+    return scoped.filter((cfg) => cfg.name.toLocaleLowerCase().includes(q));
+  }, [configurations, scope, search]);
 
   if (!activeCreateConfig && (detailPolicy || (activeObjectId && policiesQuery.isPending))) {
     if (!detailPolicy || !detailOwner) {
@@ -280,7 +278,7 @@ export function RoutingPoliciesPage() {
                 <ObjectRow
                   key={cfg.id}
                   title={cfg.name}
-                  description={`${policy.name} · ${t('pol.page.finalSummary', { name: item.finalName })}`}
+                  description={t('pol.page.finalSummary', { name: item.finalName })}
                   status={(
                     <Space size={6} wrap>
                       <Pill tone="accent">{item.modeLabel}</Pill>

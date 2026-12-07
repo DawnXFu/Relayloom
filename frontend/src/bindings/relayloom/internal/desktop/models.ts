@@ -593,9 +593,36 @@ export interface RetryDetectionRequest {
     "requestId": string;
 }
 
+export interface RoutingChangeDraft {
+    "configRevision": string;
+    "policyRevision": string;
+    "sourceRevision": string;
+    "sourceConfigId": string;
+    "sourceOriginId": string;
+    "mode": string;
+    "localRules": resources$0.RoutingRule[] | null;
+    "upstreamOutbounds": resources$0.RoutingOutboundMapping[] | null;
+}
+
+export interface RoutingEditorState {
+    "configRevision": string;
+    "policy"?: resources$0.RoutingPolicy | null;
+    "effectiveRules": resources$0.RoutingRule[] | null;
+    "diagnostic"?: string;
+}
+
 export interface RoutingPolicyDraft {
     "definition": resources$0.RoutingPolicy;
     "expectedRevision": string;
+}
+
+export interface RoutingUpstreamCandidate {
+    "configId": string;
+    "name": string;
+    "originId": string;
+    "revision": string;
+    "rules": resources$0.RoutingRule[] | null;
+    "refreshFailed"?: boolean;
 }
 
 export interface RuleImpactRequest {

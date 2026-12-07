@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 
 	"relayloom/internal/domain/resources"
 )
@@ -185,5 +186,28 @@ func (w *Workspace) sealRoutingValue(id, kind string, value any) ([]byte, error)
 }
 
 func (w *ConfigRepo) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
-	return w.DeleteOwnedObjects(ctx, id, expectedSeq, "configuration")
+	policies, err := w.RoutingPolicies(ctx)
+	if err != nil {
+		return "", err
+	}
+	var seq int64
+	err = w.changeTransaction(ctx, func(tx *sql.Tx) error {
+		if err := advanceConfirmedChange(ctx, tx, expectedSeq, &seq); err != nil {
+			return err
+		}
+		for _, policy := range policies {
+			if policy.ConfigID == id || !policy.ExplicitUpstream || policy.Origin == nil ||
+				policy.Origin.SourceConfigID != id || len(policy.SubscriptionRules) == 0 {
+				continue
+			}
+			missing := policy
+			missing.SubscriptionRules = nil
+			missing.UpstreamRevision = ""
+			if _, err := w.saveRoutingPolicyTx(ctx, tx, missing, &policy, seq); err != nil {
+				return err
+			}
+		}
+		return w.deleteOwnership(ctx, tx, id, "configuration")
+	})
+	return strconv.FormatInt(seq, 10), err
 }

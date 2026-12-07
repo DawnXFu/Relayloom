@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"bytes"
+	"reflect"
 	"slices"
 
 	"github.com/google/uuid"
@@ -387,6 +389,18 @@ func (a *mihomoAssembly) finish(draft sourceinput.MihomoDraft, subRules []resour
 	originID := ""
 	if origin != nil {
 		originID = string(origin.ID)
+		// The assembly is committed with the configuration in the import or
+		// refresh transaction. Keep a private copy before exposing the policy.
+		a.snapshot.Routing = &resources.ImportedRoutingSnapshot{
+			OriginID: origin.ID,
+			Revision: uuid.NewString(),
+			Rules:    cloneRoutingRules(subRules),
+		}
+		if a.previous != nil && a.previous.Snapshot.Routing != nil && a.previous.Snapshot.Origin != nil &&
+			bytes.Equal(a.previous.Snapshot.Origin.Raw, origin.Raw) &&
+			reflect.DeepEqual(a.previous.Snapshot.Routing.Rules, a.snapshot.Routing.Rules) {
+			a.snapshot.Routing.Revision = a.previous.Snapshot.Routing.Revision
+		}
 	}
 	policyOrigin := &resources.PolicyOrigin{
 		SourceConfigID: a.next.ID,

@@ -43,8 +43,8 @@ npm test --prefix frontend
 ./scripts/package-windows.ps1 -Msix
 
 # Go 测试与静态检查
-go test -mod=readonly -tags production ./...
-go vet -mod=readonly -tags production ./...
+go test -mod=readonly -tags production ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
+go vet -mod=readonly -tags production ./internal/...
 ```
 
 前端的类型检查与构建：`npm run build --prefix frontend`。
@@ -55,7 +55,7 @@ go vet -mod=readonly -tags production ./...
 # 启动内置虚拟工作区数据的可交互前端
 npm run dev:mock --prefix frontend
 
-# 运行无头 Edge/Chrome 全量前端 E2E 回归（18 项用例）
+# 运行无头 Edge/Chrome 全量前端 E2E 回归
 npm run test:e2e --prefix frontend
 ```
 

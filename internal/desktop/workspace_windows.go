@@ -88,18 +88,19 @@ type WorkspaceService struct {
 	// gate serializes kernel-backed detection for this workspace. It lives
 	// here, not in a package global, so separate workspaces and tests never
 	// share one slot.
-	gate          kernel.Gate
-	dataDir       string
-	activity      activityBuffer
-	mu            sync.Mutex
-	pending       *pendingRestore
-	generation    uint64
-	files         FileHandles
-	kernelMu      sync.Mutex
-	kernelCancels map[string]context.CancelFunc
-	kernelManager *kernel.Manager
-	background    backgroundServices
-	closeToTray   atomic.Bool
+	gate                   kernel.Gate
+	dataDir                string
+	activity               activityBuffer
+	mu                     sync.Mutex
+	pending                *pendingRestore
+	generation             uint64
+	routingRefreshFailures map[string]uint64
+	files                  FileHandles
+	kernelMu               sync.Mutex
+	kernelCancels          map[string]context.CancelFunc
+	kernelManager          *kernel.Manager
+	background             backgroundServices
+	closeToTray            atomic.Bool
 	// OnLanguageChanged refreshes native chrome (tray menu) after the language
 	// preference changes. It is a field, not a method, so it never becomes a
 	// binding the frontend cannot call.

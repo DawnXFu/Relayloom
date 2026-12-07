@@ -373,6 +373,15 @@ func (s *ConfigService) PreviewDelete(ctx context.Context, request RuleImpactReq
 		return problemKey[ConfigImpact]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
 	}
 	impact := ConfigImpact{Dependents: []string{}, RemovedTargets: []string{}, MissingBindings: []string{}}
+	policies, err := s.workspace.workspace.RoutingPolicies(ctx)
+	if err != nil {
+		return problemKey[ConfigImpact]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	}
+	for _, policy := range policies {
+		if policy.ConfigID != old.ID && policy.ExplicitUpstream && policy.Origin != nil && policy.Origin.SourceConfigID == old.ID {
+			impact.Dependents = append(impact.Dependents, policy.ConfigID)
+		}
+	}
 	for _, target := range old.Targets {
 		impact.RemovedTargets = append(impact.RemovedTargets, target.ID)
 	}

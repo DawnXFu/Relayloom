@@ -43,10 +43,10 @@ function policy(overrides = {}) {
 
 test('routing mode labels distinguish a missing upstream origin', () => {
   setLocale('zh-CN');
-  equal(routingModeLabel('follow', true), '跟随订阅');
-  equal(routingModeLabel('follow', false), '跟随订阅（无上游）');
-  equal(routingModeLabel('overlay', true), '叠加我的分流');
-  equal(routingModeLabel('replace', true), '使用我的分流');
+  equal(routingModeLabel('follow', true), '仅用上游规则');
+  equal(routingModeLabel('follow', false), '仅用上游规则（无上游）');
+  equal(routingModeLabel('overlay', true), '本地规则优先');
+  equal(routingModeLabel('replace', true), '仅用本地规则');
   equal(routingModeLabel('unknown', true), '尚未选择分流策略');
 });
 
@@ -99,7 +99,7 @@ test('catalog items summarize references, effective rules, and the final fallbac
   equal(item.effectiveRuleCount, 2);
   equal(item.finalName, '订阅兜底');
   equal(item.upstreamMissing, false);
-  equal(item.modeLabel, '叠加我的分流');
+  equal(item.modeLabel, '本地规则优先');
 
   const empty = buildRoutingCatalogItem(policy({
     mode: 'follow',

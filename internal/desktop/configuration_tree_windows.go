@@ -361,6 +361,7 @@ func (s *ConfigService) deleteConfiguration(ctx context.Context, id string) Resu
 	if err != nil {
 		return problemKey[string]("CONFIG_SAVE_FAILED", "err.configurations.configSaveFailed", nil)
 	}
+	delete(s.workspace.routingRefreshFailures, id)
 	emitResourceDefinition("configuration", id, seq)
 	return success(seq)
 }

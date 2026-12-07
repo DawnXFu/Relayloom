@@ -17,6 +17,51 @@ const fixtureUUID = "04e21f9e-b9c9-4b1b-a2fe-2ad8cf996305"
 var direct = resources.Ref{Kind: "builtin", ID: "DIRECT"}
 var reject = resources.Ref{Kind: "builtin", ID: "REJECT"}
 
+func TestSelectedRoutingUpstreamMatchesGeneratedOrder(t *testing.T) {
+	original := resources.Ref{Kind: "group", ID: "source-group"}
+	snapshot := resources.ImportedRoutingSnapshot{
+		Rules: []resources.RoutingRule{
+			{ID: "upstream-rule", RuleSetIDs: []string{"upstream-set"}, Outbound: original},
+			{ID: "final", Final: true, Outbound: reject},
+		},
+	}
+	policy := resources.RoutingPolicy{
+		ID: "policy", Mode: resources.RoutingOverlay,
+		Origin:            &resources.PolicyOrigin{SourceConfigID: "B"},
+		LocalRules:        []resources.RoutingRule{{ID: "local-rule", RuleSetIDs: []string{"local-set"}, Outbound: reject}},
+		SubscriptionRules: resources.ProjectImportedRouting(snapshot, []resources.RoutingOutboundMapping{{Source: original, Target: direct}}),
+	}
+	preview, err := policy.EffectiveRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sets := map[string]resources.RuleSet{
+		"local-set":    {ID: "local-set", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "local.example"}}},
+		"upstream-set": {ID: "upstream-set", SourceKind: "manual", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "upstream.example"}}},
+	}
+	full, issues := generation.ResolvePolicies(
+		resources.Configuration{RoutingPolicyRef: policy.ID}, &policy, nil, sets,
+		generation.Snapshot{Target: resources.Target{ID: "test", Format: "mihomo"}},
+		resources.Scope{}, resources.WorkspaceCatalog{},
+	)
+	if len(issues) != 0 {
+		t.Fatalf("resolve failed: %+v", issues)
+	}
+	if len(full.Routes) != len(preview) {
+		t.Fatalf("expected %d generated routes, got %d", len(preview), len(full.Routes))
+	}
+	for i, rule := range preview {
+		if full.Routes[i].ID != rule.ID || full.Routes[i].Outbound != rule.Outbound || full.Routes[i].Final != rule.Final {
+			t.Fatalf("route %d disagrees with preview: %+v / %+v", i, full.Routes[i], rule)
+		}
+	}
+	doc := decodeMihomo(t, full)
+	want := []any{"DOMAIN-SUFFIX,local.example,REJECT", "DOMAIN-SUFFIX,upstream.example,DIRECT", "MATCH,REJECT"}
+	if !reflect.DeepEqual(doc["rules"], want) {
+		t.Fatalf("generated rules = %v, want %v", doc["rules"], want)
+	}
+}
+
 func mihomoFixture() generation.FullSnapshot {
 	return generation.FullSnapshot{
 		Snapshot: generation.Snapshot{Target: resources.Target{ID: "test", Format: "mihomo"}},

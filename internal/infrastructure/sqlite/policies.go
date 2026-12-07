@@ -473,11 +473,17 @@ type ConfigurationRefreshCommit struct {
 	PrevConfiguration      *resources.Configuration
 	RoutingPolicy          *resources.RoutingPolicy
 	PrevRoutingPolicy      *resources.RoutingPolicy
+	DependentRouting       []RoutingPolicyUpdate
 	DnsPolicy              *resources.DnsPolicy
 	PrevDnsPolicy          *resources.DnsPolicy
 	SaveRuleSets           []resources.RuleSet
 	PrevRuleSets           map[string]*resources.RuleSet
 	DeleteRuleSetIDs       []string
+}
+
+type RoutingPolicyUpdate struct {
+	Policy   resources.RoutingPolicy
+	Previous resources.RoutingPolicy
 }
 
 var ErrSharedRepairPolicy = errors.New("cannot repair a policy referenced by another configuration")
@@ -525,6 +531,11 @@ func (w *PolicyRepo) CommitConfigurationRefresh(ctx context.Context, commit Conf
 		}
 		if commit.RoutingPolicy != nil {
 			if _, err := w.saveRoutingPolicyTx(ctx, tx, *commit.RoutingPolicy, commit.PrevRoutingPolicy, seq); err != nil {
+				return err
+			}
+		}
+		for _, update := range commit.DependentRouting {
+			if _, err := w.saveRoutingPolicyTx(ctx, tx, update.Policy, &update.Previous, seq); err != nil {
 				return err
 			}
 		}

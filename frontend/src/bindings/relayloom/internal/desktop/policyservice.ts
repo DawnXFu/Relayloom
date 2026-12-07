@@ -65,6 +65,10 @@ export function GetPolicyUsage(request: $models.PolicyUsageRequest): $Cancellabl
     return $Call.ByName("relayloom/internal/desktop.PolicyService.GetPolicyUsage", request);
 }
 
+export function GetRoutingEditor(configID: string): $CancellablePromise<$models.Result<$models.RoutingEditorState>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.GetRoutingEditor", configID);
+}
+
 export function GetRoutingPolicy(id: string): $CancellablePromise<$models.Result<resources$0.RoutingPolicy>> {
     return $Call.ByName("relayloom/internal/desktop.PolicyService.GetRoutingPolicy", id);
 }
@@ -97,6 +101,10 @@ export function ListRoutingPolicies(): $CancellablePromise<$models.Result<resour
     return $Call.ByName("relayloom/internal/desktop.PolicyService.ListRoutingPolicies");
 }
 
+export function ListRoutingUpstreams(configID: string, query: string, cursor: string): $CancellablePromise<$models.Result<$models.RoutingUpstreamCandidate[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.ListRoutingUpstreams", configID, query, cursor);
+}
+
 export function ListRuleSets(): $CancellablePromise<$models.Result<resources$0.RuleSet[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.PolicyService.ListRuleSets");
 }
@@ -113,8 +121,16 @@ export function PreviewImportPackJSON(raw: string): $CancellablePromise<$models.
     return $Call.ByName("relayloom/internal/desktop.PolicyService.PreviewImportPackJSON", raw);
 }
 
+export function PreviewRoutingChange(configID: string, draft: $models.RoutingChangeDraft): $CancellablePromise<$models.Result<$models.RoutingEditorState>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.PreviewRoutingChange", configID, draft);
+}
+
 export function ReorderRuleSets(request: $models.ReorderRequest): $CancellablePromise<$models.Result<resources$0.RuleSet[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.PolicyService.ReorderRuleSets", request);
+}
+
+export function SaveRoutingChange(configID: string, draft: $models.RoutingChangeDraft): $CancellablePromise<$models.Result<$models.RoutingEditorState>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.SaveRoutingChange", configID, draft);
 }
 
 /**

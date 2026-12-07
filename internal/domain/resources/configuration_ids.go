@@ -49,6 +49,12 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 		if s.Origin != nil {
 			s.Origin.ID = OriginID(replace(string(s.Origin.ID)))
 		}
+		if s.Routing != nil {
+			s.Routing.OriginID = OriginID(replace(string(s.Routing.OriginID)))
+			for i := range s.Routing.Rules {
+				s.Routing.Rules[i].Outbound = replaceRef(s.Routing.Rules[i].Outbound)
+			}
+		}
 		for i := range s.Sources {
 			item := &s.Sources[i]
 			item.ID = SourceID(replace(string(item.ID)))

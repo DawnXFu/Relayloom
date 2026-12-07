@@ -200,6 +200,9 @@ func (s *PolicyService) saveRoutingPolicy(ctx context.Context, draft RoutingPoli
 		}
 		policy.Origin = nil
 		policy.SubscriptionRules = nil
+		policy.UpstreamOutbounds = nil
+		policy.ExplicitUpstream = false
+		policy.UpstreamRevision = ""
 	} else {
 		existing, problem := policyReads.check(s.workspace.workspace.RoutingPolicy(ctx, policy.ID))
 		if problem != nil {
@@ -212,6 +215,9 @@ func (s *PolicyService) saveRoutingPolicy(ctx context.Context, draft RoutingPoli
 			return res
 		}
 		prior = &existing
+		policy.UpstreamOutbounds = slices.Clone(existing.UpstreamOutbounds)
+		policy.ExplicitUpstream = existing.ExplicitUpstream
+		policy.UpstreamRevision = existing.UpstreamRevision
 		// Subscription-owned origin and upstream rules are preserved across user edits.
 		if existing.Origin != nil {
 			originCopy := *existing.Origin

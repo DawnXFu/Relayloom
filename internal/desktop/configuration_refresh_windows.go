@@ -120,8 +120,27 @@ func (s *ConfigService) finishConfigurationRefresh(ctx context.Context, previous
 	if err != nil {
 		return problemKey[resources.Configuration]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
 	}
+	if assembled.Origin != nil {
+		delete(s.workspace.routingRefreshFailures, previous.ID)
+	}
 	emitRefreshDefinitions(commit, saved)
 	return success(saved)
+}
+
+// A failed fetch keeps the last parsed rules and marks them stale. Refresh and
+// workspace guards prevent an outdated attempt from marking a newer snapshot.
+func (s *ConfigService) recordRoutingRefreshFailure(previous *resources.Configuration, work *configurationRefresh) {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	if work.ctx.Err() != nil || work.epoch != s.workspace.generation || s.refreshingConfigs[previous.ID] != work ||
+		previous.Snapshot == nil || previous.Snapshot.Origin == nil || previous.Snapshot.Origin.URL == "" {
+		return
+	}
+	if s.workspace.routingRefreshFailures == nil {
+		s.workspace.routingRefreshFailures = make(map[string]uint64)
+	}
+	s.workspace.routingRefreshFailures[previous.ID] = work.epoch
+	emitResourceDefinition("configuration", previous.ID, previous.Revision)
 }
 
 // refreshCommit plans the policy and rule-set delta of a refresh. The planning
@@ -162,6 +181,9 @@ func (s *ConfigService) refreshCommit(ctx context.Context, previous resources.Co
 		return commit, mapApplicationError[resources.Configuration](err, refreshFailures).Error
 	}
 	commit.RoutingPolicy, commit.PrevRoutingPolicy = plan.RoutingPolicy, plan.PreviousRoutingPolicy
+	for _, update := range plan.DependentRouting {
+		commit.DependentRouting = append(commit.DependentRouting, sqlite.RoutingPolicyUpdate(update))
+	}
 	commit.DnsPolicy, commit.PrevDnsPolicy = plan.DnsPolicy, plan.PreviousDnsPolicy
 	commit.DeleteRuleSetIDs = plan.DeleteRuleSetIDs
 	return commit, nil
@@ -187,6 +209,9 @@ func emitRefreshDefinitions(commit sqlite.ConfigurationRefreshCommit, saved reso
 	}
 	if commit.RoutingPolicy != nil {
 		emitResourceDefinition("routing_policy", commit.RoutingPolicy.ID, saved.Revision)
+	}
+	for _, update := range commit.DependentRouting {
+		emitResourceDefinition("routing_policy", update.Policy.ID, saved.Revision)
 	}
 	if commit.DnsPolicy != nil {
 		emitResourceDefinition("dns_policy", commit.DnsPolicy.ID, saved.Revision)
@@ -218,6 +243,9 @@ func (s *ConfigService) refreshRestoring(ctx context.Context, previous, current 
 		assembled = assembledMihomoImport{Configuration: next}
 	}
 	if problem != nil {
+		if sourceID == "" {
+			s.recordRoutingRefreshFailure(previous, work)
+		}
 		return Result[resources.Configuration]{Error: problem}
 	}
 	if restored.ID != "" {
