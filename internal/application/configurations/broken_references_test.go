@@ -26,7 +26,7 @@ func TestBrokenReferenceGraphAndLocationRepair(t *testing.T) {
 	}}
 	dp := &resources.DnsPolicy{ID: "dns", Mode: resources.DNSLocal, LocalDNS: resources.DNSDefinition{
 		Resolvers: []resources.DNSResolver{{ID: "resolver", Outbound: &gone}},
-		Matches:   []resources.DNSMatch{{RuleSetID: "missing", ResolverID: "resolver"}},
+		Matches:   []resources.DNSMatch{{RuleSetIDs: []string{"missing"}, ResolverID: "resolver"}},
 	}}
 	sets := map[string]bool{"keep": true}
 	got := FindBrokenReferences(config, rp, dp, sets)

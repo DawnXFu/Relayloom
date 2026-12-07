@@ -189,8 +189,8 @@ func TestSingboxDNSAndRemoteBootstrap(t *testing.T) {
 	}
 	s.DefaultResolverID = "web"
 	s.DNSMatches = []generation.DNSMatch{
-		{ResolverID: "tcp", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example"}}},
-		{ResolverID: "tls", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "other.example"}}},
+		{ResolverID: "tcp", Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "suffix", Value: "example"})},
+		{ResolverID: "tls", Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "other.example"})},
 	}
 	dns := decodeSingbox(t, s)["dns"].(map[string]any)
 	servers := dns["servers"].([]any)
@@ -216,7 +216,7 @@ func TestSingboxDNSAndRemoteBootstrap(t *testing.T) {
 	s.Resolvers[0].BootstrapID = ""
 	rule.Remote.Format = "mihomo_yaml"
 	wantSingIssue(t, s, "REMOTE_RULE_INCOMPATIBLE")
-	s.DNSMatches[0].Atoms[0].Kind = "cidr"
+	s.DNSMatches[0].Conditions[0].Atom.Kind = "cidr"
 	wantSingIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
 }
 

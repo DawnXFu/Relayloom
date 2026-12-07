@@ -151,7 +151,7 @@ func WalkDeleteGraph(ctx context.Context, ports Ports, config resources.Configur
 		}
 		if dp != nil {
 			for _, match := range append(slices.Clone(dp.LocalDNS.Matches), dp.SubscriptionDNS.Matches...) {
-				if match.RuleSetID == target.ID {
+				if slices.Contains(match.RuleSetIDs, target.ID) {
 					report(resources.Ref{Kind: "dns_resolver", ID: match.ResolverID})
 				}
 			}
@@ -197,7 +197,7 @@ func rulesetReferencedByPolicies(rp *resources.RoutingPolicy, dp *resources.DnsP
 	}
 	if dp != nil {
 		for _, match := range append(slices.Clone(dp.LocalDNS.Matches), dp.SubscriptionDNS.Matches...) {
-			if match.RuleSetID == setID {
+			if slices.Contains(match.RuleSetIDs, setID) {
 				return true
 			}
 		}
@@ -342,11 +342,13 @@ func collectPolicyIssues(ctx context.Context, ports Ports, cfg resources.Configu
 		}
 	}
 	for _, match := range dnsDef.Matches {
-		set, ok := ruleSets[match.RuleSetID]
-		if !ok {
-			sink.add("MISSING_RULESET_REFERENCE", "error", match.RuleSetID, "", "dnsMatches", "")
-		} else if !set.DNSApplicable() {
-			sink.add("INVALID_RULE_SCOPE", "error", cfg.ID, "", "dnsMatches", "")
+		for _, setID := range match.RuleSetIDs {
+			set, ok := ruleSets[setID]
+			if !ok {
+				sink.add("MISSING_RULESET_REFERENCE", "error", setID, "", "dnsMatches", "")
+			} else if !set.DNSApplicable() {
+				sink.add("INVALID_RULE_SCOPE", "error", cfg.ID, "", "dnsMatches", "")
+			}
 		}
 	}
 	return nil

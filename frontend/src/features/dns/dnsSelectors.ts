@@ -1,6 +1,5 @@
-import type { DNSMatch, DNSResolver, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
+import type { DNSResolver } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
-import { buildRuleSetSelectOptions } from '../../shared/ruleSetOptions';
 import { bootstrapCandidates } from './presentation/dnsViewModels';
 
 export const protocolOptions = [
@@ -15,6 +14,13 @@ export function newResolverId(): string {
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
   return `dns-${random}`;
+}
+
+export function newDnsMatchId(): string {
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+  return `dnsm-${random}`;
 }
 
 /** Display name for a resolver, never empty. */
@@ -46,22 +52,4 @@ export function resolverSelectOptions(resolvers: readonly DNSResolver[], current
     ...resolvers.map((resolver) => ({ value: resolver.id, label: resolverName(resolver) })),
     ...missing,
   ];
-}
-
-/** Rule-set picker options, flagging an inapplicable or deleted rule set. */
-export function ruleSetSelectOptions(
-  match: DNSMatch,
-  applicable: readonly RuleSet[],
-  ruleSetById: ReadonlyMap<string, string>,
-) {
-  const known = new Set(applicable.map((set) => set.id));
-  const missing = match.ruleSetId && !known.has(match.ruleSetId)
-    ? [{
-        value: match.ruleSetId,
-        label: ruleSetById.has(match.ruleSetId)
-          ? t('pol.dns.inapplicableRuleSet')
-          : t('pol.dns.missingRuleSet'),
-      }]
-    : [];
-  return buildRuleSetSelectOptions(applicable, missing);
 }

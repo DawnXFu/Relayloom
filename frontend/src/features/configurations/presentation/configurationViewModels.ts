@@ -25,7 +25,7 @@ export type ConfigResolverLike = {
   outbound?: ConfigRefLike | null;
   outboundReq?: string;
 };
-export type ConfigMatchLike = { ruleSetId: string; resolverId: string };
+export type ConfigMatchLike = { id?: string; ruleSetIds?: string[] | null; ruleSetId?: string; resolverId: string };
 export type ConfigDNSDefinitionLike = {
   enabled: boolean;
   resolvers?: ConfigResolverLike[] | null;

@@ -28,7 +28,7 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 			Enabled:           true,
 			DefaultResolverID: "res-1",
 			Resolvers:         []resources.DNSResolver{{ID: "res-1", Name: "Primary", Protocol: "udp", Address: "1.1.1.1", OutboundReq: "DIRECT"}},
-			Matches:           []resources.DNSMatch{{RuleSetID: "rs-missing", ResolverID: "res-1"}},
+			Matches:           []resources.DNSMatch{{RuleSetIDs: []string{"rs-missing"}, ResolverID: "res-1"}},
 		},
 	}
 
@@ -162,7 +162,7 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 			got, err := DependencyHash(FullSnapshot{
 				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
 				Routes:   []Route{{ID: "r", Conditions: []RouteCondition{GeoCondition(set)}}, {ID: "final", Final: true}},
-				DNSMatches: []DNSMatch{{ResolverID: "r1", Geo: []resources.RuleSet{set}}},
+				DNSMatches: []DNSMatch{{ResolverID: "r1", Conditions: []RouteCondition{GeoCondition(set)}}},
 			}, resources.Configuration{}, nil, 1)
 			if err != nil {
 				t.Fatal(err)

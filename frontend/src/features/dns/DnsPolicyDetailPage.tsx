@@ -5,6 +5,7 @@ import { DeleteOutlined, SaveOutlined, UndoOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   Configuration,
+  DNSResolver,
   DnsPolicy,
   Ref,
   RuleSet,
@@ -20,6 +21,7 @@ import { Button, Notice, Pill } from '../../ui/primitives';
 import { ObjectDetailPage } from '../../ui/templates';
 import { useConfigOutbounds } from '../../shared/outbound';
 import {
+  addDnsMatchRuleSets,
   dnsHasOrigin,
   dnsModeLabel,
   dnsUpstreamMissing,
@@ -29,9 +31,11 @@ import {
   makeDnsMatch,
   makeDnsResolver,
   moveDnsMatch,
+  moveDnsMatchRuleSet,
   moveDnsResolver,
   projectDnsDefinition,
   removeDnsMatch,
+  removeDnsMatchRuleSet,
   removeDnsResolver,
   setDnsDefaultResolver,
   updateDnsMatch,
@@ -48,7 +52,8 @@ import {
   newDnsPolicy,
   persistDnsPolicy,
 } from './dnsEditor';
-import { newResolverId, resolverSelectOptions } from './dnsSelectors';
+import { newDnsMatchId, newResolverId, resolverSelectOptions } from './dnsSelectors';
+import { DnsPackImport } from './DnsPackImport';
 import {
   DnsDefaultResolverSection,
   DnsMatchesSection,
@@ -98,6 +103,7 @@ export function DnsPolicyDetailPage({
   const [savedNotice, setSavedNotice] = useState('');
   const [modeNotice, setModeNotice] = useState('');
   const [modeConfirm, setModeConfirm] = useState<ConfirmCard>();
+  const [presetModalOpen, setPresetModalOpen] = useState(false);
   const explicitSave = useRef(false);
 
   const draftState = useVersionedDraft<DnsPolicy>(initial, {
@@ -225,12 +231,28 @@ export function DnsPolicyDetailPage({
     setLocal(next);
   }
 
+  function importPresets(resolvers: DNSResolver[]) {
+    let next: DnsDefinitionLike = localDef;
+    for (const resolver of resolvers) {
+      next = insertDnsResolver(next, resolver);
+    }
+    if (!next.defaultResolverId && resolvers[0]) {
+      next = setDnsDefaultResolver(next, resolvers[0].id);
+    }
+    setLocal(next);
+  }
+
   function addMatch() {
     setLocal(insertDnsMatch(localDef, makeDnsMatch({
-      ruleSetId: applicableRuleSets[0]?.id ?? '',
+      id: newDnsMatchId(),
+      ruleSetIds: applicableRuleSets[0] ? [applicableRuleSets[0].id] : [],
       resolverId: localDef.defaultResolverId || localResolvers[0]?.id || '',
     })));
   }
+
+  const defaultProxyOutbound: Ref | undefined = ownerConfig.groups?.[0]
+    ? { kind: 'group', id: ownerConfig.groups[0].id }
+    : undefined;
 
   const originText = dnsOriginText(draft, configurations);
   const modeHint = dnsModeHint(draft.mode);
@@ -368,15 +390,6 @@ export function DnsPolicyDetailPage({
           onClearModeNotice={() => setModeNotice('')}
         />
 
-        <DnsDefaultResolverSection
-          editable={editable}
-          locked={locked}
-          defaultResolverId={activeDefaultId}
-          options={resolverSelectOptions(activeResolvers, activeDefaultId)}
-          defaultMissing={defaultMissing}
-          onChange={(id) => setLocal(setDnsDefaultResolver(localDef, id))}
-        />
-
         <DnsResolversSection
           editable={editable}
           locked={locked}
@@ -386,6 +399,7 @@ export function DnsPolicyDetailPage({
           activeResolverById={activeResolverById}
           outboundOptions={outboundOptions}
           outboundLabel={refLabel}
+          onOpenPresets={() => setPresetModalOpen(true)}
           onAdd={addResolver}
           onUpdate={(id, patch) => setLocal(updateDnsResolver(localDef, id, patch))}
           onRemove={(id) => setLocal(removeDnsResolver(localDef, id))}
@@ -405,12 +419,33 @@ export function DnsPolicyDetailPage({
           localResolvers={localResolvers}
           onAdd={addMatch}
           onUpdate={(index, patch) => setLocal(updateDnsMatch(localDef, index, patch))}
+          onAddRuleSets={(index, ids) => setLocal(addDnsMatchRuleSets(localDef, index, ids))}
+          onMoveRuleSet={(index, from, to) => setLocal(moveDnsMatchRuleSet(localDef, index, from, to))}
+          onRemoveRuleSet={(index, id) => setLocal(removeDnsMatchRuleSet(localDef, index, id))}
           onRemove={(index) => setLocal(removeDnsMatch(localDef, index))}
           onMove={(from, to) => setLocal(moveDnsMatch(localDef, from, to))}
+        />
+
+        <DnsDefaultResolverSection
+          editable={editable}
+          locked={locked}
+          defaultResolverId={activeDefaultId}
+          options={resolverSelectOptions(activeResolvers, activeDefaultId)}
+          defaultMissing={defaultMissing}
+          onChange={(id) => setLocal(setDnsDefaultResolver(localDef, id))}
         />
       </ObjectDetailPage>
 
       <ConfirmImpactModal card={modeConfirm} close={() => setModeConfirm(undefined)} />
+      {presetModalOpen && (
+        <DnsPackImport
+          outboundOptions={outboundOptions}
+          outboundLabel={refLabel}
+          defaultProxyOutbound={defaultProxyOutbound}
+          onImport={importPresets}
+          close={() => setPresetModalOpen(false)}
+        />
+      )}
     </>
   );
 }

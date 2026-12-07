@@ -1,4 +1,9 @@
 import { dnsRuleSetApplicable } from '../../../shared/rulePack.ts';
+import {
+  moveRuleSetReference,
+  reconcileRuleSetReferences,
+  removeRuleSetReference,
+} from '../../../shared/orderedRuleSets.ts';
 import { t } from '../../../shared/i18nCore.ts';
 import type { MessageKey, Params } from '../../../shared/i18nCore.ts';
 
@@ -19,9 +24,17 @@ export type DnsResolverLike = {
 };
 
 export type DnsMatchLike = {
-  ruleSetId: string;
+  id?: string;
+  ruleSetIds?: string[] | null;
+  /** Legacy pre-release field normalized when reading old fixtures. */
+  ruleSetId?: string;
   resolverId: string;
 };
+
+export function dnsMatchRuleSetIds(match: Pick<DnsMatchLike, 'ruleSetIds' | 'ruleSetId'>): string[] {
+  if (Array.isArray(match.ruleSetIds)) return match.ruleSetIds;
+  return match.ruleSetId ? [match.ruleSetId] : [];
+}
 
 export type DnsDefinitionLike = {
   enabled: boolean;
@@ -186,7 +199,9 @@ export function buildDnsCatalogItem(
   if (knownRuleSetIds) {
     const missing = new Set<string>();
     for (const match of matches) {
-      if (match.ruleSetId && !knownRuleSetIds.has(match.ruleSetId)) missing.add(match.ruleSetId);
+      for (const rsId of dnsMatchRuleSetIds(match)) {
+        if (rsId && !knownRuleSetIds.has(rsId)) missing.add(rsId);
+      }
     }
     missingRuleSetCount = missing.size;
   }
@@ -249,6 +264,7 @@ export type DnsIssueCode =
   | 'address_path_not_allowed'
   | 'address_domain_invalid'
   | 'bootstrap_required'
+  | 'bootstrap_not_allowed'
   | 'bootstrap_missing'
   | 'bootstrap_cycle'
   | 'outbound_requirement_invalid'
@@ -430,6 +446,12 @@ export function validateDnsAddress(
   return '';
 }
 
+export function dnsAddressNeedsBootstrap(address: string): boolean {
+  const rawHost = rawAddressHost(address.trim());
+  if (!rawHost) return false;
+  return !(isIPv4(rawHost) || isIPv6(rawHost));
+}
+
 export function dnsOutboundRequirementLabel(value?: string | null): string {
   switch (value ?? '') {
     case '':
@@ -570,13 +592,14 @@ function validateLayer(
     });
   }
 
-  // Every bootstrap reference must exist and every chain must terminate
-  // without revisiting a resolver (the backend's DNS_BOOTSTRAP_CYCLE).
+  // Every bootstrap reference must exist, IP literals cannot carry a bootstrap,
+  // and every chain must terminate without revisiting a resolver.
   for (const resolver of resolvers) {
     const bootstrapId = resolver.bootstrapId ?? '';
     if (!bootstrapId) continue;
     const seen = new Set<string>([resolver.id]);
     let next = bootstrapId;
+    let hasCycleOrMissing = false;
     while (next) {
       if (seen.has(next)) {
         issues.push({
@@ -584,6 +607,7 @@ function validateLayer(
           key: 'pol.dns.validation.bootstrapCycle',
           params: { name: resolver.name.trim() || t('pol.value.unnamedResolver') },
         });
+        hasCycleOrMissing = true;
         break;
       }
       const target = byId.get(next);
@@ -596,19 +620,29 @@ function validateLayer(
             id: next,
           },
         });
+        hasCycleOrMissing = true;
         break;
       }
       seen.add(next);
       next = target.bootstrapId ?? '';
+    }
+    if (!hasCycleOrMissing && resolver.address.trim() && !dnsAddressNeedsBootstrap(resolver.address)) {
+      issues.push({
+        code: 'bootstrap_not_allowed',
+        key: 'pol.dns.validation.bootstrapNotAllowed',
+      });
     }
   }
 
   const knownRuleSets = ruleSets ? new Map(ruleSets.map((set) => [set.id, set])) : undefined;
   // The backend allows a match whose rule set no longer exists only when the
   // exact {RuleSetID, ResolverID} pair was already persisted on this layer.
-  const priorMatchKeys = new Set(
-    (previous?.matches ?? []).map((match) => JSON.stringify([match.ruleSetId, match.resolverId])),
-  );
+  const priorMatchKeys = new Set<string>();
+  for (const prev of previous?.matches ?? []) {
+    for (const rsId of dnsMatchRuleSetIds(prev)) {
+      priorMatchKeys.add(JSON.stringify([rsId, prev.resolverId]));
+    }
+  }
   matches.forEach((match, index) => {
     if (!byId.has(match.resolverId)) {
       issues.push({
@@ -617,21 +651,32 @@ function validateLayer(
         params: { index: index + 1 },
       });
     }
-    if (!knownRuleSets) return;
-    const set = knownRuleSets.get(match.ruleSetId);
-    if (!set) {
-      if (priorMatchKeys.has(JSON.stringify([match.ruleSetId, match.resolverId]))) return;
+    const ids = dnsMatchRuleSetIds(match);
+    if (ids.length === 0) {
       issues.push({
         code: 'rule_set_missing',
         key: 'pol.dns.validation.ruleSetMissing',
         params: { index: index + 1 },
       });
-    } else if (!dnsRuleSetApplicable(set)) {
-      issues.push({
-        code: 'rule_set_inapplicable',
-        key: 'pol.dns.validation.ruleSetInapplicable',
-        params: { index: index + 1 },
-      });
+      return;
+    }
+    if (!knownRuleSets) return;
+    for (const rsId of ids) {
+      const set = knownRuleSets.get(rsId);
+      if (!set) {
+        if (priorMatchKeys.has(JSON.stringify([rsId, match.resolverId]))) continue;
+        issues.push({
+          code: 'rule_set_missing',
+          key: 'pol.dns.validation.ruleSetMissing',
+          params: { index: index + 1 },
+        });
+      } else if (!dnsRuleSetApplicable(set)) {
+        issues.push({
+          code: 'rule_set_inapplicable',
+          key: 'pol.dns.validation.ruleSetInapplicable',
+          params: { index: index + 1 },
+        });
+      }
     }
   });
 }
@@ -755,9 +800,14 @@ export function cloneDnsDefinitionWithNewIDs(
       ? { bootstrapId: idMap[resolver.bootstrapId] ?? resolver.bootstrapId }
       : {}),
   }));
-  const clonedMatches = (definition.matches ?? []).map((match) => (
-    idMap[match.resolverId] ? { ...match, resolverId: idMap[match.resolverId] } : { ...match }
-  ));
+  const clonedMatches = (definition.matches ?? []).map((match) => {
+    const ids = [...dnsMatchRuleSetIds(match)];
+    return {
+      ...match,
+      ruleSetIds: ids,
+      resolverId: idMap[match.resolverId] ?? match.resolverId,
+    };
+  });
   return {
     definition: {
       enabled: definition.enabled,
@@ -785,7 +835,7 @@ export function makeDnsResolver(
 }
 
 export function makeDnsMatch(overrides: Partial<DnsMatchLike> = {}): DnsMatchLike {
-  return { ruleSetId: '', resolverId: '', ...overrides };
+  return { id: '', ruleSetIds: [], resolverId: '', ...overrides };
 }
 
 export function insertDnsResolver(
@@ -834,9 +884,14 @@ export function updateDnsResolver(
 ): DnsDefinitionLike {
   return {
     ...normalizeDefinition(definition),
-    resolvers: (definition.resolvers ?? []).map((resolver) => (
-      resolver.id === resolverId ? { ...resolver, ...patch } : resolver
-    )),
+    resolvers: (definition.resolvers ?? []).map((resolver) => {
+      if (resolver.id !== resolverId) return resolver;
+      const next = { ...resolver, ...patch };
+      if (patch.address !== undefined && !dnsAddressNeedsBootstrap(next.address)) {
+        next.bootstrapId = '';
+      }
+      return next;
+    }),
   };
 }
 
@@ -885,6 +940,55 @@ export function updateDnsMatch(
     ...normalizeDefinition(definition),
     matches: (definition.matches ?? []).map((match, position) => (
       position === index ? { ...match, ...patch } : match
+    )),
+  };
+}
+
+export function addDnsMatchRuleSets(
+  definition: DnsDefinitionLike,
+  index: number,
+  ids: readonly string[],
+): DnsDefinitionLike {
+  return {
+    ...normalizeDefinition(definition),
+    matches: (definition.matches ?? []).map((match, position) => {
+      if (position !== index) return match;
+      const current = dnsMatchRuleSetIds(match);
+      return {
+        ...match,
+        ruleSetIds: reconcileRuleSetReferences(current, [...current, ...ids]),
+      };
+    }),
+  };
+}
+
+export function moveDnsMatchRuleSet(
+  definition: DnsDefinitionLike,
+  index: number,
+  from: number,
+  to: number,
+): DnsDefinitionLike {
+  return {
+    ...normalizeDefinition(definition),
+    matches: (definition.matches ?? []).map((match, position) => (
+      position === index
+        ? { ...match, ruleSetIds: moveRuleSetReference(dnsMatchRuleSetIds(match), from, to) }
+        : match
+    )),
+  };
+}
+
+export function removeDnsMatchRuleSet(
+  definition: DnsDefinitionLike,
+  index: number,
+  ruleSetId: string,
+): DnsDefinitionLike {
+  return {
+    ...normalizeDefinition(definition),
+    matches: (definition.matches ?? []).map((match, position) => (
+      position === index
+        ? { ...match, ruleSetIds: removeRuleSetReference(dnsMatchRuleSetIds(match), ruleSetId) }
+        : match
     )),
   };
 }

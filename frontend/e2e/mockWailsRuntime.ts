@@ -628,6 +628,14 @@ const handlers = {
     return selected.length;
   },
   'PolicyService.ListBuiltinPacks': () => [examplePack],
+  'PolicyService.ListBuiltinDnsPacks': () => [{
+    schemaVersion: 1,
+    pack: { id: 'builtin-dns-cn', name: '常用 DNS 预置（中国大陆）', description: '纯 IP 加密与直连预置', region: 'CN' },
+    presets: [
+      { key: 'alidns-doh', name: '阿里 DoH', category: '国内直连', protocol: 'https', address: '223.5.5.5/dns-query', outboundHint: 'direct' },
+      { key: 'cloudflare-doh', name: 'Cloudflare DoH', category: '海外加密', protocol: 'https', address: '1.1.1.1/dns-query', outboundHint: 'proxy' },
+    ],
+  }],
   'ConfigService.ListBuiltinPacks': () => [examplePack],
   'PolicyService.PickImportPackFile': fileCancelled,
   'PolicyService.PreviewImportPackFile': fileCancelled,

@@ -330,7 +330,11 @@ func (a *mihomoAssembly) reconnectDNS(draft sourceinput.MihomoDraft, mapper draf
 	}
 	subDNS.Matches = make([]resources.DNSMatch, len(draft.DNS.Matches))
 	for i, m := range draft.DNS.Matches {
-		m.RuleSetID = mapper.mapID(m.RuleSetID)
+		mapped := make([]string, len(m.RuleSetIDs))
+		for j, id := range m.RuleSetIDs {
+			mapped[j] = mapper.mapID(id)
+		}
+		m.RuleSetIDs = mapped
 		m.ResolverID = mapper.mapID(m.ResolverID)
 		subDNS.Matches[i] = m
 	}

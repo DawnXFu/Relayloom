@@ -2,10 +2,13 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { setLocale } from '../src/shared/i18nCore.ts';
 import {
+  addDnsMatchRuleSets,
   bootstrapCandidates,
   buildDnsCatalogItem,
   cloneDnsDefinitionWithNewIDs,
   countDnsReferences,
+  dnsAddressNeedsBootstrap,
+  dnsMatchRuleSetIds,
   dnsModeLabel,
   dnsOutboundRequirementLabel,
   dnsUpstreamMissing,
@@ -16,9 +19,11 @@ import {
   makeDnsMatch,
   makeDnsResolver,
   moveDnsMatch,
+  moveDnsMatchRuleSet,
   moveDnsResolver,
   projectDnsDefinition,
   removeDnsMatch,
+  removeDnsMatchRuleSet,
   removeDnsResolver,
   resolveDnsScope,
   setDnsDefaultResolver,
@@ -609,7 +614,7 @@ test('resolver and match editor helpers keep references coherent', () => {
   equal(created.id, 'id-1');
   equal(created.protocol, 'udp');
   equal(created.address, '');
-  deepEqual(makeDnsMatch(), { ruleSetId: '', resolverId: '' });
+  deepEqual(makeDnsMatch(), { id: '', ruleSetIds: [], resolverId: '' });
 
   const base = definition({
     resolvers: [
@@ -651,6 +656,51 @@ test('resolver and match editor helpers keep references coherent', () => {
     insertDnsMatch(base, { ruleSetId: 'rs3', resolverId: 'a' }).matches.map((match) => match.ruleSetId),
     ['rs1', 'rs2', 'rs3'],
   );
+});
+
+test('ordered DNS match rule sets and IP-literal bootstrap hygiene', () => {
+  setLocale('zh-CN');
+  const def = definition({
+    resolvers: [
+      resolver('boot', { address: '223.5.5.5', protocol: 'udp' }),
+      resolver('doh', { address: 'dns.google/dns-query', protocol: 'https', bootstrapId: 'boot' }),
+    ],
+    defaultResolverId: 'doh',
+    matches: [{ id: 'm1', ruleSetIds: ['rs-a', 'rs-b'], resolverId: 'doh' }],
+  });
+
+  const added = addDnsMatchRuleSets(def, 0, ['rs-c', 'rs-a']);
+  deepEqual(dnsMatchRuleSetIds(added.matches[0]), ['rs-a', 'rs-b', 'rs-c']);
+
+  const moved = moveDnsMatchRuleSet(added, 0, 2, 0);
+  deepEqual(dnsMatchRuleSetIds(moved.matches[0]), ['rs-c', 'rs-a', 'rs-b']);
+
+  const removed = removeDnsMatchRuleSet(moved, 0, 'rs-a');
+  deepEqual(dnsMatchRuleSetIds(removed.matches[0]), ['rs-c', 'rs-b']);
+
+  equal(dnsAddressNeedsBootstrap('dns.google/dns-query'), true);
+  equal(dnsAddressNeedsBootstrap('1.1.1.1/dns-query'), false);
+
+  // Switching a resolver from a domain address to an IP literal clears bootstrapId.
+  const switchedToIp = updateDnsResolver(def, 'doh', { address: '1.1.1.1/dns-query' });
+  equal(switchedToIp.resolvers[1].bootstrapId, '');
+
+  // Manually attaching a bootstrapId to an IP-literal resolver fails validation.
+  const badIpWithBoot = {
+    id: 'dp-1',
+    name: 'DNS',
+    mode: 'local',
+    localDns: definition({
+      resolvers: [
+        resolver('boot', { address: '223.5.5.5', protocol: 'udp' }),
+        resolver('ip-doh', { address: '1.1.1.1/dns-query', protocol: 'https', bootstrapId: 'boot' }),
+      ],
+      defaultResolverId: 'ip-doh',
+      matches: [],
+    }),
+  };
+  const issues = validateDnsDraft(badIpWithBoot);
+  equal(issues.some((issue) => issue.code === 'bootstrap_not_allowed'), true);
 });
 
 test('bootstrap candidates exclude self and cyclic chains', () => {

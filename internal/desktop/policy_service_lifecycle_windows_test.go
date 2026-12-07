@@ -62,7 +62,7 @@ func Test0040PolicyServiceCRUDCopyUsageAndTombstoneDiagnostics(t *testing.T) {
 			Enabled:           true,
 			DefaultResolverID: "res-1",
 			Resolvers:         []resources.DNSResolver{{ID: "res-1", Name: "Main", Protocol: "udp", Address: "1.1.1.1", Outbound: &direct}},
-			Matches:           []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "res-1"}},
+			Matches:           []resources.DNSMatch{{RuleSetIDs: []string{rs.ID}, ResolverID: "res-1"}},
 		},
 	}}))
 

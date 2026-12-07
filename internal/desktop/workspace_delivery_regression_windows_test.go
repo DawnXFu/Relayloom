@@ -269,7 +269,7 @@ func i18Configure(t *testing.T, ctx context.Context, host *WorkspaceService, con
 					{ID: "local", Name: "Local", Protocol: "udp", Address: "127.0.0.1:5300", Outbound: &directRef},
 					{ID: "matched", Name: "Matched", Protocol: "https", Address: "127.0.0.1:8543/dns-query", Outbound: &privRef},
 				},
-				Matches: []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "matched"}},
+				Matches: []resources.DNSMatch{{RuleSetIDs: []string{rs.ID}, ResolverID: "matched"}},
 			},
 		}}))
 		members := append(sourceRefs(sources), self)

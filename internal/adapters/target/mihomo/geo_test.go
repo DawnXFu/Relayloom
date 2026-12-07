@@ -62,15 +62,15 @@ func TestMihomoGeositeDNSAndGeoIPRejection(t *testing.T) {
 		{DNSResolver: resources.DNSResolver{ID: "root", Protocol: "udp", Address: "127.0.0.1:5300"}, Outbound: direct},
 	}
 	s.DefaultResolverID = "root"
-	s.DNSMatches = []generation.DNSMatch{{ResolverID: "root", Geo: []resources.RuleSet{
-		{ID: "site", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}},
+	s.DNSMatches = []generation.DNSMatch{{ResolverID: "root", Conditions: []generation.RouteCondition{
+		generation.GeoCondition(resources.RuleSet{ID: "site", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}}),
 	}}}
 	config := decodeMihomo(t, s)["dns"].(map[string]any)
 	policy := config["nameserver-policy"].(map[string]any)
 	if policy["geosite:cn"] != "udp://127.0.0.1:5300#DIRECT" {
 		t.Fatalf("policy: %v", policy)
 	}
-	s.DNSMatches[0].Geo[0].Geo.Kind = "geoip"
+	s.DNSMatches[0].Conditions[0].Set.Geo.Kind = "geoip"
 	wantMihomoIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
 }
 

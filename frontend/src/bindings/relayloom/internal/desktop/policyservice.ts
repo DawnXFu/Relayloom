@@ -89,6 +89,10 @@ export function ImportRulePack(request: $models.RulePackCommitRequest): $Cancell
     return $Call.ByName("relayloom/internal/desktop.PolicyService.ImportRulePack", request);
 }
 
+export function ListBuiltinDnsPacks(): $CancellablePromise<$models.Result<resources$0.DnsPack[] | null>> {
+    return $Call.ByName("relayloom/internal/desktop.PolicyService.ListBuiltinDnsPacks");
+}
+
 export function ListBuiltinPacks(): $CancellablePromise<$models.Result<resources$0.RulePack[] | null>> {
     return $Call.ByName("relayloom/internal/desktop.PolicyService.ListBuiltinPacks");
 }

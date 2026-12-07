@@ -111,7 +111,7 @@ func TestSingboxReadableTagsStayConsistentAcrossReferences(t *testing.T) {
 		{DNSResolver: resources.DNSResolver{ID: "web", Name: "解析", Protocol: "https", Address: "resolver.example:8543/dns-query", BootstrapID: "root"}, Outbound: direct},
 	}
 	s.DefaultResolverID = "web"
-	s.DNSMatches = []generation.DNSMatch{{ResolverID: "web", Remote: []resources.RuleSet{setA}}}
+	s.DNSMatches = []generation.DNSMatch{{ResolverID: "web", Conditions: []generation.RouteCondition{generation.RemoteCondition(setA)}}}
 
 	cfg := decodeSingbox(t, s)
 	outbounds := map[string]map[string]any{}

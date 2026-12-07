@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -138,6 +137,6 @@ func cloneDNSDefinition(def resources.DNSDefinition) resources.DNSDefinition {
 		}
 		out.Resolvers[i] = r
 	}
-	out.Matches = slices.Clone(def.Matches)
+	out.Matches = resources.CloneDNSMatches(def.Matches)
 	return out
 }

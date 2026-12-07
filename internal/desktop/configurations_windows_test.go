@@ -168,7 +168,7 @@ func TestSnapshotDiagnosticsTreeScopingImpactAndConfirmToken(t *testing.T) {
 			Enabled:           true,
 			DefaultResolverID: "local-dns",
 			Resolvers:         []resources.DNSResolver{{ID: "local-dns", Name: "Local", Protocol: "udp", Address: "1.1.1.1", Outbound: &grp1Ref}},
-			Matches:           []resources.DNSMatch{{RuleSetID: rs.ID, ResolverID: "local-dns"}},
+			Matches:           []resources.DNSMatch{{RuleSetIDs: []string{rs.ID}, ResolverID: "local-dns"}},
 		},
 	}}))
 

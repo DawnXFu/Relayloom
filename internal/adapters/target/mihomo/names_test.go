@@ -39,8 +39,10 @@ func TestMihomoReadableProviderNamesStayConsistent(t *testing.T) {
 	s.DefaultResolverID = "root"
 	s.DNSMatches = []generation.DNSMatch{{
 		ResolverID: "root",
-		Atoms:      []resources.RuleAtom{{Kind: "keyword", Value: "track"}},
-		Remote:     []resources.RuleSet{providerA},
+		Conditions: append(
+			generation.InlineConditions(resources.RuleAtom{Kind: "keyword", Value: "track"}),
+			generation.RemoteCondition(providerA),
+		),
 	}}
 
 	want := map[string]string{

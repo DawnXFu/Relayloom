@@ -844,6 +844,10 @@ func (s *PolicyService) ListBuiltinPacks() Result[[]resources.RulePack] {
 	return success(localizedBuiltinPacks())
 }
 
+func (s *PolicyService) ListBuiltinDnsPacks() Result[[]resources.DnsPack] {
+	return success(localizedBuiltinDnsPacks())
+}
+
 func (s *PolicyService) PickImportPackFile() Result[PickedImportFile] {
 	path, err := application.Get().Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 		AddFilter(locales.T("dialog.importPack", nil), "*.rlp;*.rlpack.json;*.json").PromptForSingleSelection()

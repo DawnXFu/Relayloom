@@ -220,7 +220,7 @@ func TestDnsPolicyModesAndValidation(t *testing.T) {
 		Resolvers: []DNSResolver{
 			{ID: "sub-r1", Name: "SubDNS", Protocol: "udp", Address: "1.1.1.1", OutboundReq: "builtin:DIRECT"},
 		},
-		Matches: []DNSMatch{{RuleSetID: "rs-dom", ResolverID: "sub-r1"}},
+		Matches: []DNSMatch{{RuleSetIDs: []string{"rs-dom"}, ResolverID: "sub-r1"}},
 	}
 	followValid := DnsPolicy{
 		ID: "dp-1", Name: "FollowDNS", Mode: PolicyFollow,
@@ -254,7 +254,7 @@ func TestDnsPolicyModesAndValidation(t *testing.T) {
 
 	// DNS inapplicable rule set rejected
 	badMatch := dup
-	badMatch.LocalDNS.Matches = []DNSMatch{{RuleSetID: "rs-ip", ResolverID: cloned.DefaultResolverID}}
+	badMatch.LocalDNS.Matches = []DNSMatch{{RuleSetIDs: []string{"rs-ip"}, ResolverID: cloned.DefaultResolverID}}
 	if result := ValidateDnsPolicy(badMatch, ruleSets, DnsPolicyOptions{}); result.Code() != "DNS_RULE_INAPPLICABLE" {
 		t.Fatalf("expected DNS_RULE_INAPPLICABLE, got %+v", result)
 	}

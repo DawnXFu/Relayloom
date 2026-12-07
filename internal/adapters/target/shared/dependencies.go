@@ -38,16 +38,38 @@ func ResolveDNS(s generation.FullSnapshot, out Outbounds, defaultUDP func(source
 		report("TARGET_DNS_INCOMPATIBLE", s.DefaultResolverID, "dnsPolicyId")
 	}
 	for _, match := range s.DNSMatches {
-		if dns.Resolvers[match.ResolverID].Address == nil || len(match.Atoms)+len(match.Remote)+len(match.Geo) == 0 {
+		if dns.Resolvers[match.ResolverID].Address == nil || len(match.Conditions) == 0 {
 			report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
 		}
 	}
-	// Set endpoint lookups can use the selected default's explicit bootstrap
-	// chain. This avoids needing the node itself to access its own resolver.
+	// NodeResolver resolves proxy server hostnames (Mihomo proxy-server-nameserver /
+	// sing-box default_domain_resolver). Start from the default resolver's
+	// bootstrap chain; if that still depends on node DNS (for example when the
+	// user picks a proxied default resolver in whitelist mode), fall back to a
+	// direct resolver in the same policy so proxy dialing does not self-loop.
 	seen := make(map[string]bool)
 	for next := dns.Resolvers[dns.NodeResolver].BootstrapID; next != "" && !seen[next]; next = dns.Resolvers[next].BootstrapID {
 		seen[next] = true
 		dns.NodeResolver = next
+	}
+	if nodeRes, ok := dns.Resolvers[dns.NodeResolver]; ok && out.NeedsNodeDNS(nodeRes.Outbound) {
+		bestID := ""
+		for _, r := range s.Resolvers {
+			item := dns.Resolvers[r.ID]
+			if item.Address == nil || out.NeedsNodeDNS(item.Outbound) {
+				continue
+			}
+			if IPLiteral(item.Address.Hostname()) {
+				bestID = r.ID
+				break
+			}
+			if bestID == "" {
+				bestID = r.ID
+			}
+		}
+		if bestID != "" {
+			dns.NodeResolver = bestID
+		}
 	}
 	for _, resolver := range s.Resolvers {
 		if code := dns.PathIssue(resolver.ID, out); code != "" {
@@ -111,8 +133,45 @@ type RemoteRule = resources.RemoteRule
 func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target string, formats map[string]string, report Report) []Provider {
 	providers := make(map[string]Provider)
 	var ordered []Provider
+	mayUseDirect := func(ref resources.Ref) bool {
+		return out.Any(ref, func(item resources.Ref, _ source.Connection) bool { return item == Direct })
+	}
+	proxyDownloadOutbound := func() (resources.Ref, bool) {
+		usable := func(ref resources.Ref) bool {
+			return out.CanDial(ref, false, nil) && !mayUseDirect(ref)
+		}
+		for i := len(s.Routes) - 1; i >= 0; i-- {
+			if s.Routes[i].Final && usable(s.Routes[i].Outbound) {
+				return s.Routes[i].Outbound, true
+			}
+		}
+		for _, route := range s.Routes {
+			if usable(route.Outbound) {
+				return route.Outbound, true
+			}
+		}
+		for _, resolver := range s.Resolvers {
+			if usable(resolver.Outbound) {
+				return resolver.Outbound, true
+			}
+		}
+		for _, group := range s.Groups {
+			ref := resources.Ref{Kind: "group", ID: group.ID}
+			if usable(ref) {
+				return ref, true
+			}
+		}
+		for _, node := range s.Nodes {
+			ref := resources.Ref{Kind: "node", ID: node.NodeID}
+			if usable(ref) {
+				return ref, true
+			}
+		}
+		return resources.Ref{}, false
+	}
 	add := func(set resources.RuleSet, ref resources.Ref, forDNS bool) {
-		if set.DownloadOutbound != nil {
+		explicitDownload := set.DownloadOutbound != nil
+		if explicitDownload {
 			ref = *set.DownloadOutbound
 		}
 		var rule *RemoteRule
@@ -168,6 +227,11 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 			}
 			return
 		}
+		if !explicitDownload && mayUseDirect(ref) && !IPLiteral(address.Hostname()) && UsesRemoteDNSMatch(address.Hostname(), s.DNSMatches) {
+			if proxyRef, ok := proxyDownloadOutbound(); ok {
+				ref = proxyRef
+			}
+		}
 		if !out.CanDial(ref, false, nil) {
 			report("REMOTE_RULE_DOWNLOAD_OUTBOUND_REQUIRED", set.ID, "rules")
 			return
@@ -197,28 +261,32 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 		}
 	}
 	for _, match := range s.DNSMatches {
-		for _, remote := range match.Remote {
-			if rule := remote.RemoteFor(target); rule == nil || !remote.RemoteDNSApplicable() {
-				report("TARGET_DNS_INCOMPATIBLE", remote.ID, "dnsPolicyId")
-				continue
+		for _, condition := range match.Conditions {
+			switch condition.Kind {
+			case generation.ConditionRemote:
+				remote := *condition.Set
+				if rule := remote.RemoteFor(target); rule == nil || !remote.RemoteDNSApplicable() {
+					report("TARGET_DNS_INCOMPATIBLE", remote.ID, "dnsPolicyId")
+					continue
+				}
+				// Reuse the download path chosen at the first routing use, if any.
+				ref := dns.Resolvers[match.ResolverID].Outbound
+				if existing, found := providers[remote.ID]; found {
+					ref = existing.Outbound
+				}
+				add(remote, ref, true)
+			case generation.ConditionGeo:
+				geo := *condition.Set
+				if geo.Geo == nil || geo.Geo.Kind != "geosite" {
+					report("TARGET_DNS_INCOMPATIBLE", geo.ID, "dnsPolicyId")
+					continue
+				}
+				ref := dns.Resolvers[match.ResolverID].Outbound
+				if existing, found := providers[geo.ID]; found {
+					ref = existing.Outbound
+				}
+				add(geo, ref, true)
 			}
-			// Reuse the download path chosen at the first routing use, if any.
-			ref := dns.Resolvers[match.ResolverID].Outbound
-			if existing, found := providers[remote.ID]; found {
-				ref = existing.Outbound
-			}
-			add(remote, ref, true)
-		}
-		for _, geo := range match.Geo {
-			if geo.Geo == nil || geo.Geo.Kind != "geosite" {
-				report("TARGET_DNS_INCOMPATIBLE", geo.ID, "dnsPolicyId")
-				continue
-			}
-			ref := dns.Resolvers[match.ResolverID].Outbound
-			if existing, found := providers[geo.ID]; found {
-				ref = existing.Outbound
-			}
-			add(geo, ref, true)
 		}
 	}
 	fallbackOutbound := func() (resources.Ref, bool) {
@@ -249,6 +317,38 @@ func ResolveProviders(s generation.FullSnapshot, out Outbounds, dns DNS, target 
 		}
 	}
 	return ordered
+}
+
+// UsesRemoteDNSMatch reports whether resolving host through s.DNSMatches
+// reaches a remote or geo rule set before any matching literal atom.
+func UsesRemoteDNSMatch(host string, matches []generation.DNSMatch) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, match := range matches {
+		for _, condition := range match.Conditions {
+			switch condition.Kind {
+			case generation.ConditionAtom:
+				atom := *condition.Atom
+				v := strings.ToLower(atom.Value)
+				switch atom.Kind {
+				case "domain":
+					if host == v {
+						return false
+					}
+				case "suffix":
+					if host == v || strings.HasSuffix(host, "."+v) {
+						return false
+					}
+				case "keyword":
+					if strings.Contains(host, v) {
+						return false
+					}
+				}
+			case generation.ConditionRemote, generation.ConditionGeo:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validRemoteDownloadURL(raw string) bool {

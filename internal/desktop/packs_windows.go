@@ -102,6 +102,26 @@ func localizedBuiltinPacks() []resources.RulePack {
 	return packs
 }
 
+func localizedBuiltinDnsPacks() []resources.DnsPack {
+	packs := resources.BuiltinDnsPacks()
+	locale := locales.Active()
+	for i := range packs {
+		pack := &packs[i]
+		pack.Pack.Name = locales.Translate(locale, pack.Pack.Name, nil)
+		pack.Pack.Description = locales.Translate(locale, pack.Pack.Description, nil)
+		for j := range pack.Presets {
+			pack.Presets[j].Name = locales.Translate(locale, pack.Presets[j].Name, nil)
+			if pack.Presets[j].Category != "" {
+				pack.Presets[j].Category = locales.Translate(locale, pack.Presets[j].Category, nil)
+			}
+			if pack.Presets[j].Description != "" {
+				pack.Presets[j].Description = locales.Translate(locale, pack.Presets[j].Description, nil)
+			}
+		}
+	}
+	return packs
+}
+
 func (s *ConfigService) ListBuiltinPacks() Result[[]resources.RulePack] {
 	return success(localizedBuiltinPacks())
 }

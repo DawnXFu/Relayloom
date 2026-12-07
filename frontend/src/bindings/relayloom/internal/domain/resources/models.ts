@@ -27,7 +27,8 @@ export interface DNSDefinition {
 }
 
 export interface DNSMatch {
-    "ruleSetId": string;
+    "id"?: string;
+    "ruleSetIds": string[] | null;
     "resolverId": string;
 }
 
@@ -43,6 +44,31 @@ export interface DNSResolver {
     "bootstrapId"?: string;
     "outbound"?: Ref | null;
     "outboundReq"?: string;
+}
+
+/**
+ * DnsPack is a portable collection of DNS server presets.
+ */
+export interface DnsPack {
+    "schemaVersion": number;
+    "pack": DnsPackMeta;
+    "presets": DnsPreset[] | null;
+}
+
+/**
+ * DnsPackMeta describes a portable DNS preset pack. Region is an open tag
+ * (e.g. "CN", "JP", "global") so regional or user-defined packs can be added
+ * without changing the schema or UI.
+ */
+export interface DnsPackMeta {
+    "id": string;
+    "name": string;
+    "description"?: string;
+    "region"?: string;
+    "version"?: string;
+    "author"?: string;
+    "license"?: string;
+    "sourceUrl"?: string;
 }
 
 /**
@@ -62,6 +88,20 @@ export interface DnsPolicy {
     "subscriptionDns": DNSDefinition;
     "origin"?: PolicyOrigin | null;
     "updatedAt": string;
+}
+
+/**
+ * DnsPreset is a single DNS server template inside a DnsPack.
+ * OutboundHint is semantic ("direct" | "proxy") rather than region-hardcoded.
+ */
+export interface DnsPreset {
+    "key": string;
+    "name": string;
+    "category"?: string;
+    "protocol": string;
+    "address": string;
+    "outboundHint"?: string;
+    "description"?: string;
 }
 
 /**

@@ -314,8 +314,10 @@ func remapV3RoutingRules(rules []v3RoutingRule, remap map[string]string) {
 
 func remapV3DNSMatches(matches []resources.DNSMatch, remap map[string]string) {
 	for i := range matches {
-		if mapped, ok := remap[matches[i].RuleSetID]; ok {
-			matches[i].RuleSetID = mapped
+		for j, id := range matches[i].RuleSetIDs {
+			if mapped, ok := remap[id]; ok {
+				matches[i].RuleSetIDs[j] = mapped
+			}
 		}
 	}
 }

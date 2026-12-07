@@ -58,10 +58,9 @@ type Resolver struct {
 }
 
 type DNSMatch struct {
+	ID         string
 	ResolverID string
-	Atoms      []resources.RuleAtom
-	Remote     []resources.RuleSet
-	Geo        []resources.RuleSet
+	Conditions []RouteCondition
 }
 
 type FullSnapshot struct {
@@ -152,23 +151,6 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 			report("EMPTY_RULE_SCOPE", subject, "rules")
 		}
 		return out, true
-	}
-	// splitConditions keeps the DNS matcher's existing typed grouping.
-	splitConditions := func(conditions []RouteCondition) ([]resources.RuleAtom, []resources.RuleSet, []resources.RuleSet) {
-		var atoms []resources.RuleAtom
-		var remote []resources.RuleSet
-		var geo []resources.RuleSet
-		for _, condition := range conditions {
-			switch condition.Kind {
-			case ConditionAtom:
-				atoms = append(atoms, *condition.Atom)
-			case ConditionRemote:
-				remote = append(remote, *condition.Set)
-			case ConditionGeo:
-				geo = append(geo, *condition.Set)
-			}
-		}
-		return atoms, remote, geo
 	}
 	for _, group := range config.Groups {
 		if len(group.Members) == 0 {
@@ -285,12 +267,15 @@ func ResolvePolicies(config resources.Configuration, routingPolicy *resources.Ro
 		out.Resolvers = append(out.Resolvers, Resolver{DNSResolver: item, Outbound: resolvedOutbound})
 	}
 	for _, item := range dnsDef.Matches {
-		conditions, expanded := expandRuleSets([]string{item.RuleSetID}, item.RuleSetID, true)
+		subject := item.ID
+		if subject == "" && len(item.RuleSetIDs) > 0 {
+			subject = item.RuleSetIDs[0]
+		}
+		conditions, expanded := expandRuleSets(item.RuleSetIDs, subject, true)
 		if !expanded {
 			return FullSnapshot{Snapshot: snapshot}, issues
 		}
-		atoms, remote, geo := splitConditions(conditions)
-		out.DNSMatches = append(out.DNSMatches, DNSMatch{ResolverID: item.ResolverID, Atoms: atoms, Remote: remote, Geo: geo})
+		out.DNSMatches = append(out.DNSMatches, DNSMatch{ID: item.ID, ResolverID: item.ResolverID, Conditions: conditions})
 	}
 	return out, issues
 }

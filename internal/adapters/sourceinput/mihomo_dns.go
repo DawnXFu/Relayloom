@@ -239,11 +239,11 @@ func (parser *mihomoDNS) policy(item *yaml.Node) *MihomoIssue {
 			if atom.Kind == "domain" {
 				orderKey += "."
 			}
-			literals = append(literals, mihomoDNSPolicy{literal: orderKey, match: resources.DNSMatch{RuleSetID: setID, ResolverID: resolverID}})
+			literals = append(literals, mihomoDNSPolicy{literal: orderKey, match: resources.DNSMatch{ID: indexedPath("dns-match", i/2), RuleSetIDs: []string{setID}, ResolverID: resolverID}})
 			continue
 		}
 		flush()
-		doc.draft.DNS.Matches = append(doc.draft.DNS.Matches, resources.DNSMatch{RuleSetID: setID, ResolverID: resolverID})
+		doc.draft.DNS.Matches = append(doc.draft.DNS.Matches, resources.DNSMatch{ID: indexedPath("dns-match", i/2), RuleSetIDs: []string{setID}, ResolverID: resolverID})
 	}
 	flush()
 	return nil

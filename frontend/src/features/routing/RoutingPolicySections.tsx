@@ -3,7 +3,7 @@ import { PlusOutlined } from '@ant-design/icons';
 import type { Ref, RoutingPolicy, RoutingRule, RuleSet } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
 import { OutboundSelect } from '../../shared/OutboundSelect';
-import { RuleSetSelect } from '../../shared/RuleSetSelect';
+import { OrderedRuleSetList } from '../../shared/OrderedRuleSetList';
 import { OrderRow, SectionGroup } from '../../ui/patterns';
 import { Button, Field, Metadata, Notice, Pill } from '../../ui/primitives';
 
@@ -178,34 +178,18 @@ export function RoutingRulesSection({
                     label={t('pol.field.ruleSets')}
                     hint={t('pol.routing.ruleSetOrderHint')}
                   >
-                    <div className="rule-set-order">
-                      {(rule.ruleSetIds ?? []).length === 0 ? (
-                        <span className="muted">{t('pol.routing.noRuleSetsSelected')}</span>
-                      ) : (
-                        (rule.ruleSetIds ?? []).map((ruleSetId, orderIndex) => (
-                          <OrderRow
-                            key={ruleSetId}
-                            index={orderIndex}
-                            count={(rule.ruleSetIds ?? []).length}
-                            disabled={busy}
-                            onMove={(to) => onMoveRuleSet(rule.id, orderIndex, to)}
-                            onRemove={() => onRemoveRuleSet(rule.id, ruleSetId)}
-                            leading={<span className="muted">{orderIndex + 1}</span>}
-                          >
-                            <span className={ruleSetById.has(ruleSetId) ? 'rule-set-order-name' : 'rule-set-order-name muted'}>
-                              {ruleSetById.get(ruleSetId) ?? t('pol.routing.missingRuleSet')}
-                            </span>
-                          </OrderRow>
-                        ))
-                      )}
-                      <RuleSetSelect
-                        ruleSets={ruleSets.filter((set) => !(rule.ruleSetIds ?? []).includes(set.id))}
-                        value={null}
-                        disabled={busy}
-                        placeholder={t('pol.routing.addRuleSet')}
-                        onChange={(ids) => onAddRuleSets(rule.id, Array.isArray(ids) ? ids : [ids])}
-                      />
-                    </div>
+                    <OrderedRuleSetList
+                      ruleSetIds={rule.ruleSetIds ?? []}
+                      availableRuleSets={ruleSets}
+                      ruleSetById={ruleSetById}
+                      disabled={busy}
+                      emptyText={t('pol.routing.noRuleSetsSelected')}
+                      addPlaceholder={t('pol.routing.addRuleSet')}
+                      missingLabel={() => t('pol.routing.missingRuleSet')}
+                      onAdd={(ids) => onAddRuleSets(rule.id, ids)}
+                      onMove={(from, to) => onMoveRuleSet(rule.id, from, to)}
+                      onRemove={(id) => onRemoveRuleSet(rule.id, id)}
+                    />
                   </Field>
                 </div>
               </OrderRow>

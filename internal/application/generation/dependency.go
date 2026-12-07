@@ -35,24 +35,12 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 	for i := range full.Nodes {
 		full.Nodes[i].Reason = ""
 	}
+	keepGeoName := full.Target.Format == "singbox"
 	for i := range full.Routes {
-		conditions := slices.Clone(full.Routes[i].Conditions)
-		for j := range conditions {
-			condition := &conditions[j]
-			switch condition.Kind {
-			case ConditionRemote:
-				set := hashRuleSet(*condition.Set, true)
-				condition.Set = &set
-			case ConditionGeo:
-				set := hashRuleSet(*condition.Set, full.Target.Format == "singbox")
-				condition.Set = &set
-			}
-		}
-		full.Routes[i].Conditions = conditions
+		full.Routes[i].Conditions = hashConditions(full.Routes[i].Conditions, keepGeoName)
 	}
 	for i := range full.DNSMatches {
-		full.DNSMatches[i].Remote = hashRuleSets(full.DNSMatches[i].Remote, true)
-		full.DNSMatches[i].Geo = hashRuleSets(full.DNSMatches[i].Geo, full.Target.Format == "singbox")
+		full.DNSMatches[i].Conditions = hashConditions(full.DNSMatches[i].Conditions, keepGeoName)
 	}
 	if full.Target.Format != "singbox" {
 		// Only sing-box emits resolver names as DNS server tags. Mihomo and
@@ -76,16 +64,24 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 	return hex.EncodeToString(digest[:]), nil
 }
 
-// hashRuleSets keeps the readable name that targets emit as a provider tag and
+// hashConditions keeps the readable name that targets emit as a provider tag and
 // drops display grouping and revision metadata. Geo sets keep their name only
 // when the target materializes them as named providers (sing-box); Mihomo
 // renders native GeoSite/GeoIP codes, so its Geo names are display-only.
-func hashRuleSets(nodes []resources.RuleSet, keepName bool) []resources.RuleSet {
-	nodes = slices.Clone(nodes)
-	for i := range nodes {
-		nodes[i] = hashRuleSet(nodes[i], keepName)
+func hashConditions(conditions []RouteCondition, keepGeoName bool) []RouteCondition {
+	conditions = slices.Clone(conditions)
+	for i := range conditions {
+		condition := &conditions[i]
+		switch condition.Kind {
+		case ConditionRemote:
+			set := hashRuleSet(*condition.Set, true)
+			condition.Set = &set
+		case ConditionGeo:
+			set := hashRuleSet(*condition.Set, keepGeoName)
+			condition.Set = &set
+		}
 	}
-	return nodes
+	return conditions
 }
 
 func hashRuleSet(node resources.RuleSet, keepName bool) resources.RuleSet {

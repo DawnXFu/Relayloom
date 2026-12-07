@@ -182,7 +182,7 @@ func TestReadableNameRenameInvalidatesOnlyAffectedTargets(t *testing.T) {
 			Resolvers: []resources.DNSResolver{
 				{ID: "res", Name: "Resolver A", Protocol: "tcp", Address: "127.0.0.1:5301", Outbound: &groupRef},
 			},
-			Matches: []resources.DNSMatch{{RuleSetID: remote.ID, ResolverID: "res"}},
+			Matches: []resources.DNSMatch{{RuleSetIDs: []string{remote.ID}, ResolverID: "res"}},
 		},
 	}}))
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{

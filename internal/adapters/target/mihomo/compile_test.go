@@ -217,9 +217,9 @@ func TestMihomoDNS(t *testing.T) {
 	}
 	s.DefaultResolverID = "web"
 	s.DNSMatches = []generation.DNSMatch{
-		{ResolverID: "tcp", Atoms: []resources.RuleAtom{{Kind: "domain", Value: "example"}}},
-		{ResolverID: "tls", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "example"}}},
-		{ResolverID: "root", Atoms: []resources.RuleAtom{{Kind: "suffix", Value: "other.example.net"}}},
+		{ResolverID: "tcp", Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "example"})},
+		{ResolverID: "tls", Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "suffix", Value: "example"})},
+		{ResolverID: "root", Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "suffix", Value: "other.example.net"})},
 	}
 	config := decodeMihomo(t, s)["dns"].(map[string]any)
 	if !reflect.DeepEqual(config["nameserver"], []any{"https://doh.example/dns-query#DIRECT"}) ||

@@ -61,17 +61,17 @@ func TestSingboxGeositeDNSAndGeoIPRejection(t *testing.T) {
 	}
 	s.DefaultResolverID = "root"
 	s.Routes = []generation.Route{{ID: "final", Outbound: direct, Final: true}}
-	s.DNSMatches = []generation.DNSMatch{{ResolverID: "root", Geo: []resources.RuleSet{
-		{ID: "site", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}},
+	s.DNSMatches = []generation.DNSMatch{{ResolverID: "root", Conditions: []generation.RouteCondition{
+		generation.GeoCondition(resources.RuleSet{ID: "site", Geo: &resources.GeoRule{Kind: "geosite", Code: "cn"}}),
 	}}}
 	cfg := decodeSingbox(t, s)
 	rules := cfg["dns"].(map[string]any)["rules"].([]any)
 	if len(rules) != 1 || rules[0].(map[string]any)["rule_set"].([]any)[0] != providerTag("ruleset-site", "site") {
 		t.Fatalf("dns rules: %v", rules)
 	}
-	s.DNSMatches[0].Geo[0].Geo.Kind = "geoip"
+	s.DNSMatches[0].Conditions[0].Set.Geo.Kind = "geoip"
 	wantSingIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
-	s.DNSMatches[0].Geo[0].Geo.Kind = "geosite"
+	s.DNSMatches[0].Conditions[0].Set.Geo.Kind = "geosite"
 	s.Geo.SingboxGeoSiteTemplate = ""
 	wantSingIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
 }

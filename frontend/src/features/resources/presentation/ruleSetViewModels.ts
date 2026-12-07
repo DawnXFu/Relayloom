@@ -53,8 +53,8 @@ export type RuleSetPolicyLike = {
 export type RuleSetDnsPolicyLike = {
   id: string;
   name: string;
-  localDns?: { matches?: { ruleSetId: string }[] | null } | null;
-  subscriptionDns?: { matches?: { ruleSetId: string }[] | null } | null;
+  localDns?: { matches?: { ruleSetIds?: string[] | null; ruleSetId?: string }[] | null } | null;
+  subscriptionDns?: { matches?: { ruleSetIds?: string[] | null; ruleSetId?: string }[] | null } | null;
 };
 
 export type RuleSetConfigLike = {
@@ -125,7 +125,10 @@ export function collectRuleSetUsage(
     const counts = new Map<string, number>();
     for (const definition of [policy.localDns, policy.subscriptionDns]) {
       for (const match of definition?.matches ?? []) {
-        counts.set(match.ruleSetId, (counts.get(match.ruleSetId) ?? 0) + 1);
+        const ids = Array.isArray(match.ruleSetIds) ? match.ruleSetIds : (match.ruleSetId ? [match.ruleSetId] : []);
+        for (const setId of ids) {
+          counts.set(setId, (counts.get(setId) ?? 0) + 1);
+        }
       }
     }
     for (const [setId, matchCount] of counts) {

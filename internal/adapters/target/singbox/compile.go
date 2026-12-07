@@ -309,28 +309,32 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 		add := func(field, value string) {
 			rules = append(rules, map[string]any{field: []string{value}, "action": "route", "server": resolverTags[match.ResolverID]})
 		}
-		for _, atom := range match.Atoms {
-			if !shared.ValidDNSAtom(atom) {
-				report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
-				continue
+		for _, condition := range match.Conditions {
+			switch condition.Kind {
+			case generation.ConditionAtom:
+				atom := *condition.Atom
+				if !shared.ValidDNSAtom(atom) {
+					report("TARGET_DNS_INCOMPATIBLE", match.ResolverID, "dnsPolicyId")
+					continue
+				}
+				add(ruleField(atom.Kind), strings.ToLower(atom.Value))
+			case generation.ConditionRemote:
+				node := *condition.Set
+				tag, available := providerTags[node.ID]
+				if node.RemoteFor("singbox") == nil || !available {
+					report("REMOTE_RULE_INCOMPATIBLE", node.ID, "dnsPolicyId")
+					continue
+				}
+				add("rule_set", tag)
+			case generation.ConditionGeo:
+				node := *condition.Set
+				tag, available := providerTags[node.ID]
+				if node.Geo == nil || node.Geo.Kind != "geosite" || !available {
+					report("TARGET_DNS_INCOMPATIBLE", node.ID, "dnsPolicyId")
+					continue
+				}
+				add("rule_set", tag)
 			}
-			add(ruleField(atom.Kind), strings.ToLower(atom.Value))
-		}
-		for _, node := range match.Remote {
-			tag, available := providerTags[node.ID]
-			if node.RemoteFor("singbox") == nil || !available {
-				report("REMOTE_RULE_INCOMPATIBLE", node.ID, "dnsPolicyId")
-				continue
-			}
-			add("rule_set", tag)
-		}
-		for _, node := range match.Geo {
-			tag, available := providerTags[node.ID]
-			if node.Geo == nil || node.Geo.Kind != "geosite" || !available {
-				report("TARGET_DNS_INCOMPATIBLE", node.ID, "dnsPolicyId")
-				continue
-			}
-			add("rule_set", tag)
 		}
 	}
 	return map[string]any{"servers": servers, "rules": rules, "final": resolverTags[s.DefaultResolverID]}

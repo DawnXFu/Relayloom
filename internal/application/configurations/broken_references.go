@@ -167,16 +167,30 @@ func scanBrokenReferences(config *resources.Configuration, rp *resources.Routing
 				}})
 			}
 		}
-		occurrences := map[resources.DNSMatch]int{}
+		type dnsMatchKey struct {
+			resolverID string
+			ruleSetID  string
+		}
+		occurrences := map[dnsMatchKey]int{}
 		for i := range dp.LocalDNS.Matches {
 			match := &dp.LocalDNS.Matches[i]
-			occurrences[*match]++
-			ref := resources.Ref{Kind: "rule_set", ID: match.RuleSetID}
-			if missing(ref) {
-				itemID := match.ResolverID + "/" + strconv.Itoa(occurrences[*match])
-				visit(referenceEdit{ref, BrokenReferenceLocation{"dns_ruleset", dp.ID, dp.Name, itemID, false}, func(replacement *resources.Ref) {
-					match.RuleSetID = replacement.ID
-				}})
+			for _, id := range match.RuleSetIDs {
+				key := dnsMatchKey{resolverID: match.ResolverID, ruleSetID: id}
+				occurrences[key]++
+				ref := resources.Ref{Kind: "rule_set", ID: id}
+				if missing(ref) {
+					itemID := match.ResolverID + "/" + strconv.Itoa(occurrences[key])
+					if match.ID != "" {
+						itemID = match.ID
+					}
+					visit(referenceEdit{ref, BrokenReferenceLocation{"dns_ruleset", dp.ID, dp.Name, itemID, len(match.RuleSetIDs) > 1}, func(replacement *resources.Ref) {
+						var next *string
+						if replacement != nil {
+							next = &replacement.ID
+						}
+						match.RuleSetIDs = editReferenceList(match.RuleSetIDs, id, next)
+					}})
+				}
 			}
 		}
 	}

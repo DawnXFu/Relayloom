@@ -1320,7 +1320,7 @@ dns:
 			{ID: "local-default", Name: "LocalDefault", Protocol: "udp", Address: "9.9.9.9", Outbound: &directRef},
 			{ID: "local-policy", Name: "LocalPolicy", Protocol: "udp", Address: "9.9.9.11", Outbound: &backupGroupRef},
 		},
-		Matches: []resources.DNSMatch{{RuleSetID: rsManual.ID, ResolverID: "local-policy"}},
+		Matches: []resources.DNSMatch{{RuleSetIDs: []string{rsManual.ID}, ResolverID: "local-policy"}},
 	}
 	dp := requireGenerationResult(t, policies.GetDnsPolicy(ctx, cfg.DnsPolicyRef))
 	dp.Mode = resources.DNSLocal

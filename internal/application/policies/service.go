@@ -229,12 +229,12 @@ func RoutingUsesRuleSet(rp resources.RoutingPolicy, setID string) bool {
 // DnsUsesRuleSet reports whether a DNS policy references the set.
 func DnsUsesRuleSet(dp resources.DnsPolicy, setID string) bool {
 	for _, match := range dp.LocalDNS.Matches {
-		if match.RuleSetID == setID {
+		if slices.Contains(match.RuleSetIDs, setID) {
 			return true
 		}
 	}
 	for _, match := range dp.SubscriptionDNS.Matches {
-		if match.RuleSetID == setID {
+		if slices.Contains(match.RuleSetIDs, setID) {
 			return true
 		}
 	}

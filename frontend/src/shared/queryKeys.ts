@@ -33,6 +33,7 @@ export const queryKeys = {
   tasks: () => ['tasks'] as const,
   detectionResults: (sourceId: string) => ['detection', 'source', sourceId, 'results'] as const,
   builtinPacks: () => ['rule-packs', 'builtin'] as const,
+  builtinDnsPacks: () => ['dns-packs', 'builtin'] as const,
 } as const;
 
 /**

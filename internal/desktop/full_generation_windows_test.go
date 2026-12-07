@@ -122,7 +122,7 @@ func TestFullTargetsCompileWorkspaceProtocolsGroupsRemoteRulesAndDNS(t *testing.
 			{ID: "https", Name: "HTTPS", Protocol: "https", Address: "resolver.fixture.example/dns-query", BootstrapID: "udp", Outbound: &loopback},
 			{ID: "proxied", Name: "Proxied HTTPS", Protocol: "https", Address: "127.0.0.1:8543/dns-query", Outbound: &fixedRef},
 		},
-		Matches: []resources.DNSMatch{{RuleSetID: localSet.ID, ResolverID: "proxied"}},
+		Matches: []resources.DNSMatch{{RuleSetIDs: []string{localSet.ID}, ResolverID: "proxied"}},
 	}
 	dp := requireGenerationResult(t, policies.CreateDnsPolicy(ctx, DnsPolicyDraft{Definition: resources.DnsPolicy{
 		Name: "Full DNS", Mode: resources.DNSLocal, LocalDNS: dns,

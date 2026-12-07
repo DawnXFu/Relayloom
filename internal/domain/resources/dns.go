@@ -1,9 +1,11 @@
 package resources
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
 )
 
 // DNSResolver defines a DNS endpoint and its concrete Outbound within the
@@ -19,8 +21,47 @@ type DNSResolver struct {
 }
 
 type DNSMatch struct {
-	RuleSetID  string `json:"ruleSetId"`
-	ResolverID string `json:"resolverId"`
+	ID         string   `json:"id,omitempty"`
+	RuleSetIDs []string `json:"ruleSetIds"`
+	ResolverID string   `json:"resolverId"`
+}
+
+// UnmarshalJSON accepts both the current ordered ruleSetIds list and legacy
+// single ruleSetId payloads from pre-release local workspaces.
+func (m *DNSMatch) UnmarshalJSON(data []byte) error {
+	type wire struct {
+		ID         string   `json:"id,omitempty"`
+		RuleSetIDs []string `json:"ruleSetIds"`
+		RuleSetID  string   `json:"ruleSetId"`
+		ResolverID string   `json:"resolverId"`
+	}
+	var raw wire
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	m.ID = raw.ID
+	m.ResolverID = raw.ResolverID
+	if len(raw.RuleSetIDs) > 0 {
+		m.RuleSetIDs = raw.RuleSetIDs
+	} else if raw.RuleSetID != "" {
+		m.RuleSetIDs = []string{raw.RuleSetID}
+	} else {
+		m.RuleSetIDs = nil
+	}
+	return nil
+}
+
+// CloneDNSMatches deep-copies matches including their ordered RuleSetIDs slice.
+func CloneDNSMatches(matches []DNSMatch) []DNSMatch {
+	if len(matches) == 0 {
+		return nil
+	}
+	out := make([]DNSMatch, len(matches))
+	for i, match := range matches {
+		match.RuleSetIDs = slices.Clone(match.RuleSetIDs)
+		out[i] = match
+	}
+	return out
 }
 
 type DNSDefinition struct {
@@ -116,6 +157,7 @@ func CloneDNSDefinitionWithNewIDs(def DNSDefinition, allocate func() (string, er
 		if mapped := idMap[m.ResolverID]; mapped != "" {
 			m.ResolverID = mapped
 		}
+		m.RuleSetIDs = slices.Clone(m.RuleSetIDs)
 		cloned.Matches[i] = m
 	}
 	return cloned, idMap, nil
@@ -236,6 +278,7 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 		prevResolvers[item.ID] = item
 	}
 	resolvers := make(map[string]DNSResolver, len(dns.Resolvers))
+	parsedAddresses := make(map[string]*url.URL, len(dns.Resolvers))
 	for index, item := range dns.Resolvers {
 		itemPath := fmt.Sprintf("%s[%d]", path("resolvers"), index)
 		if item.ID == "" || resolvers[item.ID].ID != "" {
@@ -244,7 +287,8 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 		if !validRuleName(item.Name) {
 			return invalidIssue("INVALID_DNS_RESOLVER", itemPath+".name")
 		}
-		if _, result := ParseDNSResolverAddress(item); !result.OK() {
+		parsedURL, result := ParseDNSResolverAddress(item)
+		if !result.OK() {
 			// A missing bootstrap is a bootstrapId problem even though the
 			// parser notices it while resolving the address.
 			field := itemPath + ".address"
@@ -253,6 +297,7 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 			}
 			return withPath(result, field)
 		}
+		parsedAddresses[item.ID] = parsedURL
 		if !validDNSOutboundReq(item.OutboundReq) {
 			return invalidIssue("INVALID_DNS_REQUIREMENT", itemPath+".outboundReq")
 		}
@@ -282,25 +327,43 @@ func validateDNSLayer(dns, previous DNSDefinition, ruleSets map[string]RuleSet, 
 			}
 			seen[next] = true
 		}
+		if item.BootstrapID != "" {
+			if addr := parsedAddresses[item.ID]; addr != nil {
+				if _, ipErr := netip.ParseAddr(addr.Hostname()); ipErr == nil {
+					return invalidIssue("INVALID_DNS_BOOTSTRAP", fmt.Sprintf("%s[%d].bootstrapId", path("resolvers"), index))
+				}
+			}
+		}
 	}
-	prevMatches := make(map[DNSMatch]bool, len(previous.Matches))
+	type matchRefKey struct {
+		resolverID string
+		ruleSetID  string
+	}
+	prevMatches := make(map[matchRefKey]bool, len(previous.Matches))
 	for _, item := range previous.Matches {
-		prevMatches[item] = true
+		for _, rsID := range item.RuleSetIDs {
+			prevMatches[matchRefKey{resolverID: item.ResolverID, ruleSetID: rsID}] = true
+		}
 	}
 	for index, item := range dns.Matches {
 		itemPath := fmt.Sprintf("%s[%d]", path("matches"), index)
 		if resolvers[item.ResolverID].ID == "" {
 			return invalidIssue("INVALID_DNS_RESOLVER", itemPath+".resolverId")
 		}
-		set, ok := ruleSets[item.RuleSetID]
-		if !ok {
-			if prevMatches[item] {
-				continue
-			}
-			return invalidIssue("INVALID_REFERENCE", itemPath+".ruleSetId")
+		if len(item.RuleSetIDs) == 0 {
+			return invalidIssue("INVALID_REFERENCE", itemPath+".ruleSetIds")
 		}
-		if !set.DNSApplicable() {
-			return invalidIssue("DNS_RULE_INAPPLICABLE", itemPath+".ruleSetId")
+		for _, rsID := range item.RuleSetIDs {
+			set, ok := ruleSets[rsID]
+			if !ok {
+				if prevMatches[matchRefKey{resolverID: item.ResolverID, ruleSetID: rsID}] {
+					continue
+				}
+				return invalidIssue("INVALID_REFERENCE", itemPath+".ruleSetIds")
+			}
+			if !set.DNSApplicable() {
+				return invalidIssue("DNS_RULE_INAPPLICABLE", itemPath+".ruleSetIds")
+			}
 		}
 	}
 	return ValidationResult{}

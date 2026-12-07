@@ -1,5 +1,5 @@
-import { Input, Select, Tooltip } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Input, Select, Space, Tooltip } from 'antd';
+import { ImportOutlined, PlusOutlined } from '@ant-design/icons';
 import type {
   DNSMatch,
   DNSResolver,
@@ -7,8 +7,8 @@ import type {
   RuleSet,
 } from '../../bindings/relayloom/internal/domain/resources/models';
 import { t } from '../../shared/i18nCore';
+import { OrderedRuleSetList } from '../../shared/OrderedRuleSetList';
 import { OutboundSelect } from '../../shared/OutboundSelect';
-import { RuleSetSelect } from '../../shared/RuleSetSelect';
 import { OrderRow, SectionGroup } from '../../ui/patterns';
 import { Button, Field, Metadata, Notice, Switch } from '../../ui/primitives';
 import {
@@ -17,6 +17,7 @@ import {
   resolverName,
   resolverSelectOptions,
 } from './dnsSelectors';
+import { dnsAddressNeedsBootstrap, dnsMatchRuleSetIds } from './presentation/dnsViewModels';
 
 /** Policy name, mode switch and the mode hint for the selected layer. */
 export function DnsModeSection({
@@ -140,6 +141,7 @@ export function DnsResolversSection({
   activeResolverById,
   outboundOptions,
   outboundLabel,
+  onOpenPresets,
   onAdd,
   onUpdate,
   onRemove,
@@ -153,6 +155,7 @@ export function DnsResolversSection({
   activeResolverById: ReadonlyMap<string, DNSResolver>;
   outboundOptions: { value: string; label: string }[];
   outboundLabel: (ref?: Ref | null) => string;
+  onOpenPresets: () => void;
   onAdd: () => void;
   onUpdate: (id: string, patch: Partial<DNSResolver>) => void;
   onRemove: (id: string) => void;
@@ -165,74 +168,86 @@ export function DnsResolversSection({
       description={t('pol.dns.resolversDescription')}
       surface="card"
       actions={editable ? (
-        <Button size="sm" icon={<PlusOutlined />} disabled={locked} onClick={onAdd}>
-          {t('pol.dns.addResolver')}
-        </Button>
+        <Space wrap>
+          <Button size="sm" variant="primary" icon={<ImportOutlined />} disabled={locked} onClick={onOpenPresets}>
+            {t('pol.dns.importPresets')}
+          </Button>
+          <Button size="sm" icon={<PlusOutlined />} disabled={locked} onClick={onAdd}>
+            {t('pol.dns.addResolver')}
+          </Button>
+        </Space>
       ) : undefined}
     >
       {!editable && <Notice tone="info" title={t('pol.dns.followReadonly')} />}
       {activeResolvers.length === 0 ? (
         <span className="muted">{t('pol.dns.emptyResolvers')}</span>
       ) : editable ? (
-        activeResolvers.map((resolver, index) => (
-          <OrderRow
-            key={resolver.id || index}
-            index={index}
-            count={activeResolvers.length}
-            onMove={(to) => onMove(index, to)}
-            onRemove={() => onRemove(resolver.id)}
-          >
-            <div className="field-columns">
-              <Field label={t('pol.field.name')}>
-                <Input
-                  value={resolver.name}
-                  disabled={locked}
-                  onChange={(event) => onUpdate(resolver.id, { name: event.target.value })}
-                />
-              </Field>
-              <Field label={t('pol.dns.protocol')}>
-                <Select
-                  value={resolver.protocol}
-                  disabled={locked}
-                  options={protocolOptions}
-                  onChange={(protocol: string) => onUpdate(resolver.id, { protocol })}
-                />
-              </Field>
-              <Field label={t('pol.dns.address')}>
-                <Input
-                  value={resolver.address}
-                  disabled={locked}
-                  spellCheck={false}
-                  placeholder={resolver.protocol === 'https'
-                    ? t('pol.dns.addressPlaceholderHttps')
-                    : t('pol.dns.addressPlaceholderUdp')}
-                  onChange={(event) => onUpdate(resolver.id, { address: event.target.value })}
-                />
-              </Field>
-              <Field label={t('pol.dns.bootstrap')}>
-                <Select
-                  allowClear
-                  value={resolver.bootstrapId || undefined}
-                  disabled={locked}
-                  placeholder={t('pol.dns.bootstrapNone')}
-                  options={bootstrapOptions(resolver, localResolvers)}
-                  onChange={(id?: string) => onUpdate(resolver.id, { bootstrapId: id ?? '' })}
-                />
-              </Field>
-              <Field label={t('pol.field.outbound')}>
-                <OutboundSelect
-                  allowClear
-                  value={resolver.outbound}
-                  options={outboundOptions}
-                  labelForRef={outboundLabel}
-                  disabled={locked}
-                  placeholder={t('cfg.config.binding.pick')}
-                  onChange={(outbound) => onUpdate(resolver.id, { outbound })}
-                />
-              </Field>
-            </div>
-          </OrderRow>
-        ))
+        activeResolvers.map((resolver, index) => {
+          const showBootstrap = dnsAddressNeedsBootstrap(resolver.address) || Boolean(resolver.bootstrapId);
+          return (
+            <OrderRow
+              key={resolver.id || index}
+              index={index}
+              count={activeResolvers.length}
+              disabled={locked}
+              onMove={(to) => onMove(index, to)}
+              onRemove={() => onRemove(resolver.id)}
+            >
+              <div className="field-columns">
+                <Field label={t('pol.field.name')}>
+                  <Input
+                    value={resolver.name}
+                    disabled={locked}
+                    onChange={(event) => onUpdate(resolver.id, { name: event.target.value })}
+                  />
+                </Field>
+                <Field label={t('pol.dns.protocol')}>
+                  <Select
+                    value={resolver.protocol}
+                    disabled={locked}
+                    options={protocolOptions}
+                    onChange={(protocol: string) => onUpdate(resolver.id, { protocol })}
+                  />
+                </Field>
+                <Field label={t('pol.dns.address')}>
+                  <Input
+                    value={resolver.address}
+                    disabled={locked}
+                    spellCheck={false}
+                    placeholder={resolver.protocol === 'https'
+                      ? t('pol.dns.addressPlaceholderHttps')
+                      : t('pol.dns.addressPlaceholderUdp')}
+                    onChange={(event) => onUpdate(resolver.id, { address: event.target.value })}
+                  />
+                </Field>
+                {showBootstrap && (
+                  <Field label={t('pol.dns.bootstrap')}>
+                    <Select
+                      allowClear
+                      value={resolver.bootstrapId || undefined}
+                      disabled={locked}
+                      placeholder={t('pol.dns.bootstrapNone')}
+                      options={bootstrapOptions(resolver, localResolvers)}
+                      onChange={(id?: string) => onUpdate(resolver.id, { bootstrapId: id ?? '' })}
+                    />
+                  </Field>
+                )}
+                <Field label={t('pol.field.outbound')}>
+                  <OutboundSelect
+                    value={resolver.outbound}
+                    options={outboundOptions}
+                    labelForRef={outboundLabel}
+                    disabled={locked}
+                    placeholder={t('cfg.config.binding.pick')}
+                    onChange={(outbound) => {
+                      if (outbound) onUpdate(resolver.id, { outbound });
+                    }}
+                  />
+                </Field>
+              </div>
+            </OrderRow>
+          );
+        })
       ) : (
         activeResolvers.map((resolver, index) => (
           <ResolverSummary
@@ -284,6 +299,9 @@ export function DnsMatchesSection({
   localResolvers,
   onAdd,
   onUpdate,
+  onAddRuleSets,
+  onMoveRuleSet,
+  onRemoveRuleSet,
   onRemove,
   onMove,
 }: {
@@ -299,10 +317,14 @@ export function DnsMatchesSection({
   localResolvers: DNSResolver[];
   onAdd: () => void;
   onUpdate: (index: number, patch: Partial<DNSMatch>) => void;
+  onAddRuleSets: (index: number, ids: string[]) => void;
+  onMoveRuleSet: (index: number, from: number, to: number) => void;
+  onRemoveRuleSet: (index: number, id: string) => void;
   onRemove: (index: number) => void;
   onMove: (from: number, to: number) => void;
 }) {
   const dormantById = new Map(localResolvers.map((item) => [item.id, item]));
+  const applicableNameById = new Map(applicableRuleSets.map((set) => [set.id, set.name]));
   return (
     <SectionGroup
       title={t('pol.dns.matchesSection')}
@@ -327,27 +349,15 @@ export function DnsMatchesSection({
       ) : editable ? (
         activeMatches.map((match, index) => (
           <OrderRow
-            key={`${match.ruleSetId}-${match.resolverId}-${index}`}
+            key={match.id || `match-${index}`}
             index={index}
             count={activeMatches.length}
+            disabled={locked}
+            leading={<span className="muted">{index + 1}</span>}
             onMove={(to) => onMove(index, to)}
             onRemove={() => onRemove(index)}
           >
-            <div className="field-columns">
-              <Field label={t('pol.dns.ruleSet')}>
-                <RuleSetSelect
-                  ruleSets={applicableRuleSets}
-                  missingOptionLabel={(id) => (ruleSetById.has(id)
-                    ? t('pol.dns.inapplicableRuleSet')
-                    : t('pol.dns.missingRuleSet'))}
-                  value={match.ruleSetId || undefined}
-                  disabled={locked}
-                  placeholder={t('pol.dns.ruleSetPlaceholder')}
-                  onChange={(ruleSetId) => onUpdate(index, {
-                    ruleSetId: Array.isArray(ruleSetId) ? (ruleSetId[0] ?? '') : ruleSetId,
-                  })}
-                />
-              </Field>
+            <div className="rule-form">
               <Field label={t('pol.dns.targetResolver')}>
                 <Select
                   value={match.resolverId || undefined}
@@ -357,13 +367,32 @@ export function DnsMatchesSection({
                   onChange={(resolverId: string) => onUpdate(index, { resolverId })}
                 />
               </Field>
+              <Field
+                label={t('pol.field.ruleSets')}
+                hint={t('pol.dns.ruleSetOrderHint')}
+              >
+                <OrderedRuleSetList
+                  ruleSetIds={dnsMatchRuleSetIds(match)}
+                  availableRuleSets={applicableRuleSets}
+                  ruleSetById={applicableNameById}
+                  disabled={locked}
+                  emptyText={t('pol.dns.noRuleSetsSelected')}
+                  addPlaceholder={t('pol.dns.addRuleSet')}
+                  missingLabel={(id) => (ruleSetById.has(id)
+                    ? t('pol.dns.inapplicableRuleSet')
+                    : t('pol.dns.missingRuleSet'))}
+                  onAdd={(ids) => onAddRuleSets(index, ids)}
+                  onMove={(from, to) => onMoveRuleSet(index, from, to)}
+                  onRemove={(id) => onRemoveRuleSet(index, id)}
+                />
+              </Field>
             </div>
           </OrderRow>
         ))
       ) : (
         activeMatches.map((match, index) => (
           <MatchSummary
-            key={`${match.ruleSetId}-${match.resolverId}-${index}`}
+            key={match.id || `readonly-${index}`}
             match={match}
             index={index}
             count={activeMatches.length}
@@ -383,7 +412,7 @@ export function DnsMatchesSection({
           </div>
           {localMatches.map((match, index) => (
             <MatchSummary
-              key={`dormant-${match.ruleSetId}-${index}`}
+              key={`dormant-${match.id || index}`}
               match={match}
               index={index}
               count={localMatches.length}
@@ -443,15 +472,19 @@ function MatchSummary({
   ruleSetById: ReadonlyMap<string, string>;
   resolverById: ReadonlyMap<string, DNSResolver>;
 }) {
+  const ids = dnsMatchRuleSetIds(match);
+  const names = ids.length > 0
+    ? ids.map((id) => ruleSetById.get(id) ?? t('pol.dns.missingRuleSet')).join(t('common.listSeparator'))
+    : t('pol.dns.noRuleSetsSelected');
   return (
-    <OrderRow index={index} count={count} readonly>
+    <OrderRow index={index} count={count} readonly leading={<span className="muted">{index + 1}</span>}>
       <div className="rule-form">
-        <strong>{ruleSetById.get(match.ruleSetId) ?? t('pol.dns.missingRuleSet')}</strong>
-        <Metadata items={[
-          resolverById.has(match.resolverId)
+        <strong>
+          {resolverById.has(match.resolverId)
             ? resolverName(resolverById.get(match.resolverId))
-            : t('pol.common.missingReference'),
-        ]} />
+            : t('pol.common.missingReference')}
+        </strong>
+        <Metadata items={[names]} />
       </div>
     </OrderRow>
   );

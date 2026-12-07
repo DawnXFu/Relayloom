@@ -12,6 +12,7 @@ import { invalidateScopes, queryScope } from '../../shared/queryKeys';
 import { newResolverId } from './dnsSelectors';
 import {
   cloneDnsDefinitionWithNewIDs,
+  dnsMatchRuleSetIds,
   switchDnsMode,
   validateDnsDraft,
 } from './presentation/dnsViewModels';
@@ -53,7 +54,11 @@ export function asDnsDefinition(definition?: DnsDefinitionLike | null): DNSDefin
   return {
     enabled: Boolean(definition?.enabled),
     resolvers: [...(definition?.resolvers ?? [])],
-    matches: [...(definition?.matches ?? [])],
+    matches: (definition?.matches ?? []).map((match) => ({
+      id: match.id ?? '',
+      ruleSetIds: [...dnsMatchRuleSetIds(match)],
+      resolverId: match.resolverId,
+    })),
     defaultResolverId: definition?.defaultResolverId ?? '',
   };
 }
