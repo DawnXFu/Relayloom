@@ -541,6 +541,10 @@ export interface RawRecordSummary {
     "identityConflict"?: boolean;
 }
 
+/**
+ * RefreshState is the RPC shape of a persisted sources.RefreshState. Bindings
+ * and the frontend depend on these names, so the transport keeps its own DTO.
+ */
 export interface RefreshState {
     "state": string;
     "code"?: string;

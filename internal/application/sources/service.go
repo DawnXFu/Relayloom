@@ -1,36 +1,74 @@
-// Package sources holds the source use cases: provider reconciliation and the
-// queries the desktop transport needs to describe a source.
+// Package sources holds the source use cases: import, refresh and the provider
+// reconciliation the desktop transport calls between them. It depends on narrow
+// ports and never imports Wails, SQLite, a subscription adapter or a system API.
 package sources
 
 import (
 	"context"
 	"encoding/json"
+	"sync"
+	"time"
 
 	"relayloom/internal/domain/source"
 )
 
-// EntryRef identifies a stored provider entry taking part in reconciliation.
-type EntryRef struct{ ID string }
-
-// Ports are the persistence capabilities reconciliation needs.
-type Ports interface {
-	ReadSourceGraph(ctx context.Context, sourceID string) ([]byte, error)
-	SourceEntries(ctx context.Context, sourceID string) ([]EntryRef, error)
-	SourceRequestKey(ctx context.Context) ([]byte, error)
-	ReadSourceInput(ctx context.Context, entryID string) ([]byte, error)
+// Dependencies wire one shared use-case instance. The transport supplies the
+// workspace lock, the subscription adapter and the host effects; tests supply
+// fakes.
+type Dependencies struct {
+	Ports     Ports
+	Fetcher   Fetcher
+	Effects   Effects
+	Lock      sync.Locker
+	NewID     func() (string, error)
+	Normalize func(string) string
+	Now       func() time.Time
 }
 
-// Service reconciles a source's stored entries into one identity graph.
+// Service owns the import, refresh and reconciliation rules for one workspace.
+// It holds the pending import token and the per-entry refresh guard, so callers
+// do not reimplement confirmation, expiry or duplicate-refresh behaviour.
 type Service struct {
 	ports     Ports
+	fetcher   Fetcher
+	effects   Effects
+	lock      sync.Locker
 	newID     func() (string, error)
 	normalize func(string) string
+	now       func() time.Time
+
+	importMu  sync.Mutex
+	pending   *pendingImport
+	lastToken string
+	last      Receipt
+
+	refreshMu  sync.Mutex
+	refreshing map[string]bool
+	slots      chan struct{}
 }
 
-// NewService wires the use case. normalize lets the transport supply the
-// Unicode normalization the workspace stores names in.
-func NewService(ports Ports, newID func() (string, error), normalize func(string) string) *Service {
-	return &Service{ports: ports, newID: newID, normalize: normalize}
+// NewService wires the use cases. Normalize and Now fall back to identity and
+// wall-clock time so a caller does not have to supply trivia.
+func NewService(deps Dependencies) *Service {
+	normalize := deps.Normalize
+	if normalize == nil {
+		normalize = func(value string) string { return value }
+	}
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &Service{
+		ports:      deps.Ports,
+		fetcher:    deps.Fetcher,
+		effects:    deps.Effects,
+		lock:       deps.Lock,
+		newID:      deps.NewID,
+		normalize:  normalize,
+		now:        now,
+		refreshing: make(map[string]bool),
+		slots:      make(chan struct{}, RefreshConcurrency),
+	}
 }
 
 // storedSourceInput is the persisted provider payload; only the parsed input
@@ -40,13 +78,14 @@ type storedSourceInput struct {
 }
 
 // Graph recomputes the identity graph of a source after replacing one entry
-// with payload (payload may be empty when an entry is being removed).
+// with payload (payload may be empty when an entry is being removed). Callers
+// that also write must hold the workspace lock.
 func (s *Service) Graph(ctx context.Context, sourceID, replacing string, payload []byte) ([]byte, source.Reconciliation, error) {
 	prior, err := s.readGraph(ctx, sourceID)
 	if err != nil {
 		return nil, source.Reconciliation{}, err
 	}
-	entries, err := s.ports.SourceEntries(ctx, sourceID)
+	entries, err := s.ports.SourceEntries(ctx, sourceID, false)
 	if err != nil {
 		return nil, source.Reconciliation{}, err
 	}
@@ -111,4 +150,10 @@ func (s *Service) readGraph(ctx context.Context, sourceID string) (source.Reconc
 	defer clear(encoded)
 	err = json.Unmarshal(encoded, &graph)
 	return graph, err
+}
+
+func (s *Service) notifyDetection(ctx context.Context, sourceID string, prior, next source.IdentityState) {
+	if s.effects != nil {
+		s.effects.Detection(ctx, sourceID, prior, next)
+	}
 }

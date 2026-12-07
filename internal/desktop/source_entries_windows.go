@@ -11,6 +11,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/adapters/sourceinput"
+	"relayloom/internal/application/sources"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -69,8 +70,8 @@ func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Re
 	if err != nil {
 		return problemKey[EntryStatus]("SOURCE_READ_FAILED", "err.sourceentries.sourceReadFailed", nil)
 	}
-	value.Profile = &profile
-	value.Refresh = RefreshState{State: "pending", LastSuccess: value.Refresh.LastSuccess}
+	value.Profile = &sources.RequestProfile{URL: profile.URL}
+	value.Refresh = refreshStateTo(RefreshState{State: "pending", LastSuccess: value.Refresh.LastSuccess})
 	payload, err := json.Marshal(value)
 	if err != nil {
 		return problemKey[EntryStatus]("INTERNAL_ERROR", "err.sourceentries.internalError", nil)
@@ -84,7 +85,7 @@ func (s *SourceService) UpdateEntry(ctx context.Context, request EntryUpdate) Re
 	}
 	seq := strconv.FormatInt(next, 10)
 	emitSourceDefinition(entry.SourceID, seq)
-	return success(EntryStatus{Revision: seq, Refresh: value.Refresh})
+	return success(EntryStatus{Revision: seq, Refresh: refreshStateFrom(value.Refresh)})
 }
 
 func (s *SourceService) PreviewRemoveEntry(ctx context.Context, request EntryRequest) Result[EntryRemovalPreview] {

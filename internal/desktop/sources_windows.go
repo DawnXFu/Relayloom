@@ -7,12 +7,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"golang.org/x/text/unicode/norm"
 
 	"relayloom/internal/adapters/sourceinput"
+	"relayloom/internal/application/sources"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
@@ -123,45 +124,27 @@ type RawRecordPage struct {
 	SnapshotSeq string             `json:"snapshotSeq"`
 }
 
-type storedSourceInput struct {
-	Input      source.Input
-	Profile    *sourceinput.RequestProfile
-	Validators sourceinput.Validators
-	Metadata   sourceinput.ServiceMetadata
-	Refresh    RefreshState
-	Manual     bool
-}
-
-type pendingImport struct {
-	token   string
-	value   sqlite.SourceEntryImport
-	expires time.Time
-}
+type storedSourceInput = sources.EntryState
 
 // SourceService serves the source pages. Lock ownership is fixed:
 //
-//   - mu guards every field of this struct (pending tokens, the last committed
-//     change, pending removals and deletions). No SourceService field is
-//     guarded by the workspace lock.
-//   - refreshMu guards refreshing and is never held with mu.
+//   - mu guards the pending removal and deletion tokens on this struct. No
+//     SourceService field is guarded by the workspace lock.
+//   - The import and refresh use case owns its pending import token and its
+//     per-entry refresh guard; it takes workspace.mu through its lock port.
 //   - workspace.mu guards workspace views and database sequences only. When a
 //     method needs both, it takes mu first and workspace.mu second; nothing
 //     takes mu while holding workspace.mu.
 type SourceService struct {
 	workspace      *WorkspaceService
 	fetcher        *sourceinput.Fetcher
+	useCase        *sources.Service
 	files          *FileHandles
 	preview        chan struct{}
 	mu             sync.Mutex
-	pending        *pendingImport
 	removal        *pendingEntryRemoval
 	manualRemoval  *pendingManualRemoval
 	sourceDeletion *pendingSourceDeletion
-	lastToken      string
-	last           ImportedSourceChange
-	refreshMu      sync.Mutex
-	refreshing     map[string]bool
-	refreshSlots   chan struct{}
 	stop           context.CancelFunc
 	stopped        chan struct{}
 }
@@ -171,10 +154,19 @@ func NewSourceService(workspace *WorkspaceService) *SourceService {
 }
 
 func newSourceService(workspace *WorkspaceService) *SourceService {
-	return &SourceService{
-		workspace: workspace, fetcher: sourceinput.NewFetcher(), files: &workspace.files, preview: make(chan struct{}, 1),
-		refreshing: make(map[string]bool), refreshSlots: make(chan struct{}, 4),
+	fetcher := sourceinput.NewFetcher()
+	service := &SourceService{
+		workspace: workspace, fetcher: fetcher, files: &workspace.files, preview: make(chan struct{}, 1),
 	}
+	service.useCase = sources.NewService(sources.Dependencies{
+		Ports:     sourcePort{workspace: workspace},
+		Fetcher:   sourceFetchPort{fetcher: fetcher},
+		Effects:   sourceEffects{service: service},
+		Lock:      &workspace.mu,
+		NewID:     allocateConfigurationID,
+		Normalize: norm.NFC.String,
+	})
+	return service
 }
 
 func (s *SourceService) PickImportFile() Result[PickedImportFile] {
@@ -213,60 +205,60 @@ func (s *SourceService) PreviewImport(ctx context.Context, draft ImportDraft) Re
 	default:
 		return problemKey[ImportPreview]("SOURCE_BUSY", "err.sources.sourceBusy", nil)
 	}
-	s.mu.Lock()
-	s.clearImport()
-	s.mu.Unlock()
+	s.useCase.ResetPending()
 
 	settings, key, err := s.importContext(ctx, draft.Kind == "url")
 	if err != nil {
 		return problemKey[ImportPreview]("WORKSPACE_UNAVAILABLE", "err.sources.workspaceUnavailable", nil)
 	}
 	defer clear(key)
-	var value storedSourceInput
+	state := sources.EntryState{}
 	switch draft.Kind {
 	case "text":
-		value.Input = sourceinput.Parse([]byte(draft.Text))
+		state.Input = sourceinput.Parse([]byte(draft.Text))
 	case "file":
 		input, err := s.files.Consume(draft.InputHandle, "source-import")
 		if err != nil {
 			return problemKey[ImportPreview]("FILE_HANDLE_INVALID", "err.sources.fileHandleInvalid", nil)
 		}
 		defer clear(input)
-		value.Input = sourceinput.Parse(input)
+		state.Input = sourceinput.Parse(input)
 	case "url":
 		profile := sourceinput.RequestProfile{URL: strings.TrimSpace(draft.URL)}
 		fetched := s.fetcher.Fetch(ctx, key, profile, sourceinput.Validators{})
-		value = storedSourceInput{Input: fetched.Input, Profile: &profile, Validators: fetched.Validators, Metadata: fetched.Metadata}
+		state = sources.EntryState{
+			Input:   fetched.Input,
+			Profile: &sources.RequestProfile{URL: profile.URL},
+			Validators: sources.Validators{
+				Identity: fetched.Validators.Identity, ETag: fetched.Validators.ETag,
+				LastModified: fetched.Validators.LastModified, HasSnapshot: fetched.Validators.HasSnapshot,
+			},
+			Metadata: sources.ServiceMetadata{
+				Upload: fetched.Metadata.Upload, Download: fetched.Metadata.Download,
+				Total: fetched.Metadata.Total, Expires: fetched.Metadata.Expires,
+			},
+		}
 		if fetched.Code != "" {
-			value.Input.Code = fetched.Code
+			state.Input.Code = fetched.Code
 		}
 	}
-	preview := summarizeImport(value.Input)
-	if !value.Input.Usable {
-		return success(preview)
-	}
-	if value.Profile != nil {
-		now := time.Now().UTC().Format(time.RFC3339Nano)
-		value.Refresh = RefreshState{State: "updated", LastAttempt: now, LastSuccess: now}
-	}
-	token, tokenErr := uuid.NewRandom()
-	sourceID, sourceErr := uuid.NewRandom()
-	entryID, entryErr := uuid.NewRandom()
-	if errors.Join(tokenErr, sourceErr, entryErr) != nil {
-		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.internalError", nil)
-	}
-	payload, err := json.Marshal(value)
+	preview, err := s.useCase.PreviewImport(ctx, sources.PreviewRequest{
+		Name: name, Kind: draft.Kind, Revision: settings.Revision, State: state,
+	})
 	if err != nil {
-		return problemKey[ImportPreview]("INTERNAL_ERROR", "err.sources.importPreviewSaveFailed", nil)
+		return previewProblem[ImportPreview](err)
 	}
-	preview.Token = token.String()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pending = &pendingImport{token: preview.Token, expires: time.Now().Add(5 * time.Minute), value: sqlite.SourceEntryImport{
-		SourceID: sourceID.String(), EntryID: entryID.String(), Name: name, Kind: draft.Kind,
-		Payload: payload, Revision: settings.Revision,
-	}}
-	return success(preview)
+	return success(ImportPreview{
+		Token: preview.Token, Format: preview.Format, CompleteCount: preview.CompleteCount,
+		IssueCount: preview.IssueCount, OtherCount: preview.OtherCount, Code: preview.Code,
+	})
+}
+
+func previewProblem[T any](err error) Result[T] {
+	if errors.Is(err, sources.ErrPreviewSaveFailed) {
+		return problemKey[T]("INTERNAL_ERROR", "err.sources.importPreviewSaveFailed", nil)
+	}
+	return problemKey[T]("INTERNAL_ERROR", "err.sources.internalError", nil)
 }
 
 func validImportDraft(draft ImportDraft) bool {
@@ -298,79 +290,23 @@ func (s *SourceService) importContext(ctx context.Context, withKey bool) (sqlite
 	return settings, key, err
 }
 
-func summarizeImport(input source.Input) ImportPreview {
-	result := ImportPreview{Format: input.Format, Code: input.Code}
-	for _, record := range input.Records {
-		switch record.State {
-		case source.Complete:
-			result.CompleteCount++
-		case source.NonNode:
-			result.OtherCount++
-		default:
-			result.IssueCount++
-		}
-	}
-	return result
-}
-
 func (s *SourceService) CommitImport(ctx context.Context, confirm ImportConfirmation) Result[ImportedSourceChange] {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if confirm.Token != "" && confirm.Token == s.lastToken {
-		s.workspace.mu.Lock()
-		exists, err := s.workspace.workspace.HasSourceEntry(ctx, s.last.EntryID)
-		s.workspace.mu.Unlock()
-		if err != nil {
-			return problemKey[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "err.sources.lastImportVerifyFailed", nil)
-		}
-		if exists {
-			return success(s.last)
-		}
-	}
-	if s.pending == nil || s.pending.token != confirm.Token || !time.Now().Before(s.pending.expires) {
-		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleConfirmation", nil)
-	}
-	value := s.pending.value
-	s.workspace.mu.Lock()
-	var revision int64
-	var related source.Reconciliation
-	var err error
-	value.Graph, related, err = s.sourceGraph(ctx, value.SourceID, value.EntryID, value.Payload)
-	if err == nil {
-		value.Identity = related.State
-		revision, err = s.workspace.workspace.CommitSourceInput(ctx, value)
-		if err == nil {
-			s.workspace.background.EnqueueDetection(ctx, value.SourceID, sourceIdentityDelta{next: related.State})
-		}
-	}
-	s.workspace.mu.Unlock()
-	if conflictError(err) {
-		s.clearImport()
-		return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleWorkspacePreview", nil)
-	}
+	receipt, err := s.useCase.CommitImport(ctx, confirm.Token)
 	if err != nil {
-		s.workspace.upsertActivity(ActivityLogEntry{Time: timestamp(), Level: "error", Category: "source",
-			Title: locales.T("activity.source.importFailed", nil), TitleKey: "activity.source.importFailed",
-			Detail: activityDetail("IMPORT_FAILED"), Code: "IMPORT_FAILED",
-			SubjectID: value.SourceID, Subject: value.Name})
-		return problemKey[ImportedSourceChange]("IMPORT_FAILED", "err.sources.importFailed", nil)
-	}
-	seq := strconv.FormatInt(revision, 10)
-	s.lastToken = confirm.Token
-	s.last = ImportedSourceChange{SourceID: value.SourceID, EntryID: value.EntryID, ChangeSeq: seq}
-	nodes := 0
-	for _, definition := range related.State.Definitions {
-		if definition.Present {
-			nodes++
+		switch {
+		case errors.Is(err, sources.ErrLastImportVerifyFailed):
+			return problemKey[ImportedSourceChange]("WORKSPACE_UNAVAILABLE", "err.sources.lastImportVerifyFailed", nil)
+		case errors.Is(err, sources.ErrStaleWorkspacePreview):
+			return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleWorkspacePreview", nil)
+		case errors.Is(err, sources.ErrStaleConfirmation):
+			return problemKey[ImportedSourceChange]("STALE_CONFIRMATION", "err.sources.staleConfirmation", nil)
+		default:
+			return problemKey[ImportedSourceChange]("IMPORT_FAILED", "err.sources.importFailed", nil)
 		}
 	}
-	imported := activityEntry("info", "source", "activity.source.imported", "activity.source.importedDetail",
-		map[string]string{"count": strconv.Itoa(nodes)})
-	imported.SubjectID, imported.Subject = value.SourceID, value.Name
-	s.workspace.upsertActivity(imported)
-	s.clearImport()
-	emitSourceDefinition(value.SourceID, seq)
-	return success(s.last)
+	return success(ImportedSourceChange{
+		SourceID: receipt.SourceID, EntryID: receipt.EntryID, ChangeSeq: strconv.FormatInt(receipt.Sequence, 10),
+	})
 }
 
 func (s *SourceService) List(ctx context.Context, page PageRequest) Result[SourcePage] {
@@ -510,11 +446,4 @@ func pageLimit(limit int) int {
 		return 0
 	}
 	return limit
-}
-
-func (s *SourceService) clearImport() {
-	if s.pending != nil {
-		clear(s.pending.value.Payload)
-		s.pending = nil
-	}
 }

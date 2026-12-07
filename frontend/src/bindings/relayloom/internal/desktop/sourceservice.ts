@@ -4,10 +4,10 @@
 /**
  * SourceService serves the source pages. Lock ownership is fixed:
  * 
- *   - mu guards every field of this struct (pending tokens, the last committed
- *     change, pending removals and deletions). No SourceService field is
- *     guarded by the workspace lock.
- *   - refreshMu guards refreshing and is never held with mu.
+ *   - mu guards the pending removal and deletion tokens on this struct. No
+ *     SourceService field is guarded by the workspace lock.
+ *   - The import and refresh use case owns its pending import token and its
+ *     per-entry refresh guard; it takes workspace.mu through its lock port.
  *   - workspace.mu guards workspace views and database sequences only. When a
  *     method needs both, it takes mu first and workspace.mu second; nothing
  *     takes mu while holding workspace.mu.

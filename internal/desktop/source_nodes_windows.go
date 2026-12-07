@@ -141,7 +141,7 @@ func (s *SourceService) ListEntries(ctx context.Context, request SourceRequest) 
 			status.State = "static"
 		}
 		rows = append(rows, SourceEntrySummary{ID: entry.ID, Kind: entry.Kind, Manual: input.Manual,
-			Status: EntryStatus{Revision: strconv.FormatInt(settings.Revision, 10), Refresh: status}})
+			Status: EntryStatus{Revision: strconv.FormatInt(settings.Revision, 10), Refresh: refreshStateFrom(status)}})
 	}
 	return success(rows)
 }

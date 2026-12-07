@@ -1,24 +1,21 @@
 package desktop
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"reflect"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"golang.org/x/text/unicode/norm"
 
-	"relayloom/internal/adapters/sourceinput"
 	"relayloom/internal/application/sources"
 	"relayloom/internal/domain/source"
-	"relayloom/internal/infrastructure/sqlite"
 )
 
+// RefreshState is the RPC shape of a persisted sources.RefreshState. Bindings
+// and the frontend depend on these names, so the transport keeps its own DTO.
 type RefreshState struct {
 	State           string `json:"state"`
 	Code            string `json:"code,omitempty"`
@@ -50,6 +47,24 @@ type SourceRefresh struct {
 	Entries []EntryRefresh `json:"entries"`
 }
 
+func refreshStateFrom(value sources.RefreshState) RefreshState {
+	return RefreshState{
+		State: value.State, Code: value.Code, LastAttempt: value.LastAttempt,
+		LastSuccess: value.LastSuccess, Failures: value.Failures, Added: value.Added,
+		Removed: value.Removed, Changed: value.Changed, Conflicts: value.Conflicts,
+		MetadataChanged: value.MetadataChanged,
+	}
+}
+
+func refreshStateTo(value RefreshState) sources.RefreshState {
+	return sources.RefreshState{
+		State: value.State, Code: value.Code, LastAttempt: value.LastAttempt,
+		LastSuccess: value.LastSuccess, Failures: value.Failures, Added: value.Added,
+		Removed: value.Removed, Changed: value.Changed, Conflicts: value.Conflicts,
+		MetadataChanged: value.MetadataChanged,
+	}
+}
+
 func (s *SourceService) readGraph(ctx context.Context, sourceID string) (source.Reconciliation, error) {
 	var graph source.Reconciliation
 	encoded, err := s.workspace.workspace.ReadSourceGraph(ctx, sourceID)
@@ -62,18 +77,56 @@ func (s *SourceService) readGraph(ctx context.Context, sourceID string) (source.
 }
 
 func (s *SourceService) sourceGraph(ctx context.Context, sourceID, replacing string, payload []byte) ([]byte, source.Reconciliation, error) {
-	useCase := sources.NewService(sourcePort{workspace: s.workspace.workspace}, allocateConfigurationID, norm.NFC.String)
-	return useCase.Graph(ctx, sourceID, replacing, payload)
+	return s.useCase.Graph(ctx, sourceID, replacing, payload)
 }
+
 func (s *SourceService) RefreshEntry(ctx context.Context, request EntryRequest) Result[EntryRefresh] {
 	if !validUUID(request.EntryID) {
 		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.invalidInput", nil)
 	}
-	result := s.refreshEntry(ctx, request.EntryID)
-	if result.Error != nil {
-		s.logRefreshFailure(ctx, request.EntryID, result.Error.Code)
+	result, err := s.useCase.RefreshEntry(ctx, request.EntryID)
+	if err != nil {
+		s.logRefreshFailure(ctx, request.EntryID, sources.Code(err))
+		return refreshProblem[EntryRefresh](err)
 	}
-	return result
+	return success(entryRefreshFrom(result))
+}
+
+func entryRefreshFrom(result sources.RefreshResult) EntryRefresh {
+	entry := EntryRefresh{EntryID: result.EntryID, Result: refreshStateFrom(result.Refresh)}
+	if result.Sequence != 0 {
+		entry.ChangeSeq = strconv.FormatInt(result.Sequence, 10)
+	}
+	return entry
+}
+
+// refreshProblem maps one use-case failure onto the existing RPC code and the
+// dictionary key the transport has always rendered for that failure.
+func refreshProblem[T any](err error) Result[T] {
+	switch {
+	case errors.Is(err, sources.ErrSourceBusy):
+		return problemKey[T]("SOURCE_BUSY", "err.sourcerefresh.sourceBusy", nil)
+	case errors.Is(err, sources.ErrRequestCancelled):
+		return problemKey[T]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
+	case errors.Is(err, sources.ErrNotFound):
+		return problemKey[T]("NOT_FOUND", "err.sourcerefresh.notFound", nil)
+	case errors.Is(err, sources.ErrStaticInputUnsupported):
+		return problemKey[T]("INVALID_INPUT", "err.sourcerefresh.staticInputUnsupported", nil)
+	case errors.Is(err, sources.ErrRevisionConflict):
+		return problemKey[T]("REVISION_CONFLICT", "err.sourcerefresh.revisionConflict", nil)
+	case errors.Is(err, sources.ErrEntryReadFailed):
+		return problemKey[T]("SOURCE_READ_FAILED", "err.sourcerefresh.entryReadFailed", nil)
+	case errors.Is(err, sources.ErrAssociationReadFailed):
+		return problemKey[T]("SOURCE_READ_FAILED", "err.sourcerefresh.associationReadFailed", nil)
+	case errors.Is(err, sources.ErrAssociationUpdateFailed):
+		return problemKey[T]("INTERNAL_ERROR", "err.sourcerefresh.associationUpdateFailed", nil)
+	case errors.Is(err, sources.ErrSourceSaveFailed):
+		return problemKey[T]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
+	case errors.Is(err, sources.ErrSourceReadFailed):
+		return problemKey[T]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed", nil)
+	default:
+		return problemKey[T]("INTERNAL_ERROR", "err.sourcerefresh.internalError", nil)
+	}
 }
 
 func (s *SourceService) logRefreshFailure(ctx context.Context, entryID, code string) {
@@ -95,194 +148,15 @@ func (s *SourceService) RefreshSource(ctx context.Context, request SourceRequest
 	if !validUUID(request.SourceID) {
 		return problemKey[SourceRefresh]("INVALID_INPUT", "err.sourcerefresh.sourceIDInvalid", nil)
 	}
-	s.workspace.mu.Lock()
-	list, err := s.workspace.workspace.SourceEntries(ctx, request.SourceID, true)
-	s.workspace.mu.Unlock()
+	results, err := s.useCase.RefreshSource(ctx, request.SourceID)
 	if err != nil {
-		return problemKey[SourceRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.sourceReadFailed", nil)
+		return refreshProblem[SourceRefresh](err)
 	}
-	result := SourceRefresh{Entries: make([]EntryRefresh, 0, len(list))}
-	for _, entry := range list {
-		if ctx.Err() != nil {
-			break
-		}
-		refreshed := s.refreshEntry(ctx, entry.ID)
-		if refreshed.OK {
-			result.Entries = append(result.Entries, *refreshed.Data)
-		} else {
-			s.logRefreshFailure(ctx, entry.ID, refreshed.Error.Code)
-			result.Entries = append(result.Entries, EntryRefresh{
-				EntryID: entry.ID, Result: RefreshState{State: "failed", Code: refreshed.Error.Code},
-			})
-		}
+	entries := make([]EntryRefresh, 0, len(results))
+	for _, result := range results {
+		entries = append(entries, entryRefreshFrom(result))
 	}
-	return success(result)
-}
-
-type refreshSnapshot struct {
-	entry      sqlite.SourceEntryRef
-	input      storedSourceInput
-	digest     [sha256.Size]byte
-	key        []byte
-	generation uint64
-}
-
-func (s *SourceService) loadRefresh(ctx context.Context, entryID string) (refreshSnapshot, error) {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	var snapshot refreshSnapshot
-	entry, err := s.workspace.workspace.SourceEntry(ctx, entryID)
-	if err != nil {
-		return snapshot, err
-	}
-	snapshot.entry = entry
-	snapshot.generation = s.workspace.generation
-	bytes, err := s.workspace.workspace.ReadSourceInput(ctx, entryID)
-	if err != nil {
-		return snapshot, err
-	}
-	defer clear(bytes)
-	snapshot.digest = sha256.Sum256(bytes)
-	if err := json.Unmarshal(bytes, &snapshot.input); err != nil {
-		return snapshot, err
-	}
-	if snapshot.input.Profile != nil {
-		snapshot.key, err = s.workspace.workspace.SourceRequestKey(ctx)
-	}
-	return snapshot, err
-}
-
-func (s *SourceService) refreshEntry(ctx context.Context, entryID string) Result[EntryRefresh] {
-	s.refreshMu.Lock()
-	busy := s.refreshing[entryID]
-	if !busy {
-		s.refreshing[entryID] = true
-	}
-	s.refreshMu.Unlock()
-	if busy {
-		return problemKey[EntryRefresh]("SOURCE_BUSY", "err.sourcerefresh.sourceBusy", nil)
-	}
-	defer func() {
-		s.refreshMu.Lock()
-		delete(s.refreshing, entryID)
-		s.refreshMu.Unlock()
-	}()
-	select {
-	case s.refreshSlots <- struct{}{}:
-		defer func() { <-s.refreshSlots }()
-	case <-ctx.Done():
-		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
-	}
-	snapshot, err := s.loadRefresh(ctx, entryID)
-	if notFoundError(err) {
-		return problemKey[EntryRefresh]("NOT_FOUND", "err.sourcerefresh.notFound", nil)
-	}
-	if err != nil {
-		return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.entryReadFailed", nil)
-	}
-	if snapshot.input.Profile == nil || snapshot.entry.Kind != "url" {
-		return problemKey[EntryRefresh]("INVALID_INPUT", "err.sourcerefresh.staticInputUnsupported", nil)
-	}
-	defer clear(snapshot.key)
-	active := snapshot.input
-	fetched := s.fetcher.Fetch(ctx, snapshot.key, *active.Profile, active.Validators)
-	if ctx.Err() != nil {
-		return problemKey[EntryRefresh]("SOURCE_REQUEST_CANCELLED", "err.sourcerefresh.sourceRequestCancelled", nil)
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	active.Refresh = RefreshState{State: "unchanged", LastAttempt: now, LastSuccess: now}
-	if fetched.Code != "" {
-		active.Refresh.State, active.Refresh.Code = "failed", fetched.Code
-		active.Refresh.LastSuccess = snapshot.input.Refresh.LastSuccess
-		active.Refresh.Failures = min(snapshot.input.Refresh.Failures+1, 10)
-	}
-	if fetched.Unchanged {
-		if !reflect.ValueOf(fetched.Metadata).IsZero() {
-			active.Metadata = mergeMetadata(active.Metadata, fetched.Metadata)
-		}
-	} else if fetched.Input.Usable {
-		active.Input, active.Validators, active.Metadata = fetched.Input, fetched.Validators, fetched.Metadata
-		if !bytes.Equal(active.Input.Raw, snapshot.input.Input.Raw) {
-			active.Refresh.State = "updated"
-		}
-	}
-	active.Refresh.MetadataChanged = !reflect.DeepEqual(active.Metadata, snapshot.input.Metadata)
-	if active.Refresh.MetadataChanged {
-		active.Refresh.State = "updated"
-	}
-	return s.saveRefresh(ctx, snapshot, active)
-}
-
-func (s *SourceService) saveRefresh(ctx context.Context, initial refreshSnapshot, active storedSourceInput) Result[EntryRefresh] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	entry := initial.entry
-	current, err := s.workspace.workspace.ReadSourceInput(ctx, entry.ID)
-	defer clear(current)
-	if err != nil || initial.generation != s.workspace.generation || sha256.Sum256(current) != initial.digest {
-		return problemKey[EntryRefresh]("REVISION_CONFLICT", "err.sourcerefresh.revisionConflict", nil)
-	}
-	var graph []byte
-	var state source.IdentityState
-	var prior source.Reconciliation
-	if active.Refresh.State != "failed" && !bytes.Equal(active.Input.Raw, initial.input.Input.Raw) {
-		prior, err = s.readGraph(ctx, entry.SourceID)
-		if err != nil {
-			return problemKey[EntryRefresh]("SOURCE_READ_FAILED", "err.sourcerefresh.associationReadFailed", nil)
-		}
-		payload, err := json.Marshal(active)
-		if err != nil {
-			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError", nil)
-		}
-		reconciled, result, err := s.sourceGraph(ctx, entry.SourceID, entry.ID, payload)
-		clear(payload)
-		if err != nil {
-			return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.associationUpdateFailed", nil)
-		}
-		graph, state = reconciled, result.State
-		active.Refresh.Added, active.Refresh.Removed = result.Added, result.Removed
-		active.Refresh.Changed, active.Refresh.Conflicts = result.Changed, result.Conflicts
-	}
-	payload, err := json.Marshal(active)
-	if err != nil {
-		return problemKey[EntryRefresh]("INTERNAL_ERROR", "err.sourcerefresh.internalError", nil)
-	}
-	defer clear(payload)
-	seq, err := s.workspace.workspace.CommitSourceRefresh(ctx, sqlite.SourceEntryImport{
-		SourceID: entry.SourceID, EntryID: entry.ID, Payload: payload, Graph: graph, Identity: state,
-	})
-	if err != nil {
-		return problemKey[EntryRefresh]("SOURCE_SAVE_FAILED", "err.sourcerefresh.sourceSaveFailed", nil)
-	}
-	if graph != nil {
-		s.workspace.background.EnqueueDetection(ctx, entry.SourceID, sourceIdentityDelta{prior.State, state})
-	}
-	result := EntryRefresh{EntryID: entry.ID, ChangeSeq: strconv.FormatInt(seq, 10), Result: active.Refresh}
-	subject := s.sourceDisplayName(ctx, entry.SourceID)
-	switch active.Refresh.State {
-	case "failed":
-		failed := activityEntry("warning", "source", "activity.source.refreshFailed", "", nil)
-		failed.Detail, failed.Code = activityDetail(active.Refresh.Code), active.Refresh.Code
-		failed.SubjectID, failed.Subject = entry.SourceID, subject
-		s.workspace.upsertActivity(failed)
-	case "updated":
-		updated := activityEntry("info", "source", "activity.source.updated", "activity.source.updatedDetail", map[string]string{
-			"added": strconv.Itoa(active.Refresh.Added), "removed": strconv.Itoa(active.Refresh.Removed),
-			"changed": strconv.Itoa(active.Refresh.Changed),
-		})
-		updated.SubjectID, updated.Subject = entry.SourceID, subject
-		s.workspace.upsertActivity(updated)
-	default:
-		unchanged := activityEntry("info", "source", "activity.source.unchanged", "activity.source.unchangedDetail", nil)
-		unchanged.SubjectID, unchanged.Subject = entry.SourceID, subject
-		s.workspace.upsertActivity(unchanged)
-	}
-	if app := application.Get(); app != nil {
-		app.Event.Emit("source.refresh.changed", ChangeEvent{
-			Type: "source.refresh.changed", Seq: result.ChangeSeq, SubjectKind: "source", SubjectID: entry.SourceID,
-		})
-	}
-	return success(result)
+	return success(SourceRefresh{Entries: entries})
 }
 
 func (s *SourceService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
@@ -310,76 +184,25 @@ func (s *SourceService) ServiceShutdown() error {
 	return nil
 }
 
-// prepareShutdown stops the refresh loop and drops the import file handles
-// without waiting for the loop to return, so quitting never holds the
-// workspace lock against a refresh that is still reading a source.
+// prepareShutdown stops the refresh loop and drops the pending import without
+// waiting for it, so quitting never holds the workspace lock against a refresh
+// that is still reading a source.
 func (s *SourceService) prepareShutdown() {
 	if s.stop != nil {
 		s.stop()
 	}
-	if s.mu.TryLock() {
-		s.clearImport()
-		s.mu.Unlock()
-	}
+	s.useCase.ClearPending()
 }
 
 func (s *SourceService) refreshDueEntries(ctx context.Context) {
-	s.workspace.mu.Lock()
-	settings, err := s.workspace.workspace.Settings(ctx)
-	runtime, runtimeErr := loadRuntimeSettings(ctx, s.workspace.workspace)
-	list, listErr := s.workspace.workspace.SourceEntries(ctx, "", true)
-	s.workspace.mu.Unlock()
-	if err != nil || listErr != nil || runtimeErr != nil || runtime.AutoRefreshDisabled {
+	due, err := s.useCase.DueEntries(ctx, sources.RefreshConcurrency, time.Now())
+	if err != nil || len(due) == 0 {
 		return
 	}
 	var pending sync.WaitGroup
-	scheduled := 0
-	for _, entry := range list {
-		if ctx.Err() != nil {
-			break
-		}
-		snapshot, err := s.loadRefresh(ctx, entry.ID)
-		clear(snapshot.key)
-		if err != nil || !dueForRefresh(entry.ID, snapshot.input.Refresh, settings.RefreshMinutes, time.Now()) {
-			continue
-		}
-		pending.Go(func() { s.refreshEntry(ctx, entry.ID) })
-		// Limit scheduled work in each pass. Entries that remain due are
-		// picked up by the next tick.
-		scheduled++
-		if scheduled == cap(s.refreshSlots) {
-			break
-		}
+	for _, entryID := range due {
+		entryID := entryID
+		pending.Go(func() { s.useCase.RefreshEntry(ctx, entryID) })
 	}
 	pending.Wait()
-}
-
-func mergeMetadata(current, update sourceinput.ServiceMetadata) sourceinput.ServiceMetadata {
-	if update.Upload != nil {
-		current.Upload = update.Upload
-	}
-	if update.Download != nil {
-		current.Download = update.Download
-	}
-	if update.Total != nil {
-		current.Total = update.Total
-	}
-	if update.Expires != nil {
-		current.Expires = update.Expires
-	}
-	return current
-}
-
-func dueForRefresh(entryID string, status RefreshState, minutes int, now time.Time) bool {
-	last, err := time.Parse(time.RFC3339Nano, status.LastAttempt)
-	if err != nil {
-		return true
-	}
-	minutes = min(minutes, 52560000)
-	delay := time.Duration(minutes) * time.Minute
-	if status.Failures > 0 {
-		delay = min(delay, time.Minute*time.Duration(1<<min(status.Failures, 10)))
-	}
-	digest := sha256.Sum256([]byte(entryID))
-	return !now.Before(last.Add(delay + time.Duration(digest[0]%61)*time.Second))
 }
