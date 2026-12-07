@@ -82,7 +82,7 @@ func (s *ConfigService) prepareShutdown() {
 		s.subscriptionActive = false
 		s.workspace.mu.Unlock()
 	}
-	s.subscriptions.Close()
+	s.subscriptions.Shutdown()
 	if s.stopGeneration != nil {
 		s.stopGeneration()
 	}

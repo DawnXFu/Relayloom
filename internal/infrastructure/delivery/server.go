@@ -30,6 +30,9 @@ var ErrPortConflict = errors.New("delivery: subscription port is already in use"
 // ErrPortDenied reports that the account may not bind the port.
 var ErrPortDenied = errors.New("delivery: subscription port is not permitted")
 
+// ErrServerClosed reports that Bind ran after Shutdown permanently closed the server.
+var ErrServerClosed = errors.New("delivery: subscription server is closed")
+
 // ConflictError is the ErrPortConflict case after the bounded bind retry. It
 // names the process holding the port when the platform can resolve one, so the
 // caller can show the user which program to close instead of a bare "in use".
@@ -72,6 +75,7 @@ type Server struct {
 	http     *http.Server
 	address  string
 	port     int
+	closed   bool
 }
 
 // NewServer returns a delivery server that asks provider for every payload.
@@ -87,6 +91,12 @@ func Endpoint(port int) string {
 // Bind starts serving on the loopback address. Any previous listener is closed
 // first. onStopped, when not nil, runs once if serving ends without Close.
 func (s *Server) Bind(port int, onStopped func()) error {
+	s.mu.Lock()
+	alreadyClosed := s.closed
+	s.mu.Unlock()
+	if alreadyClosed {
+		return ErrServerClosed
+	}
 	address := Endpoint(port)
 	listener, err := listenWithRetry(port)
 	if err != nil {
@@ -98,6 +108,11 @@ func (s *Server) Bind(port int, onStopped func()) error {
 		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
 		ErrorLog: log.New(io.Discard, "", 0)}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = listener.Close()
+		return ErrServerClosed
+	}
 	previousListener, previousServer := s.listener, s.http
 	s.listener, s.http, s.address, s.port = listener, server, address, port
 	s.mu.Unlock()
@@ -125,9 +140,23 @@ func (s *Server) Bind(port int, onStopped func()) error {
 	return nil
 }
 
-// Close stops serving. It is idempotent and safe to call before Bind.
+// Close stops serving without preventing a later Bind (used when moving ports).
+// It is idempotent and safe to call before Bind.
 func (s *Server) Close() {
+	s.close(false)
+}
+
+// Shutdown permanently stops serving and prevents any concurrent or subsequent
+// Bind from installing a new listener.
+func (s *Server) Shutdown() {
+	s.close(true)
+}
+
+func (s *Server) close(permanent bool) {
 	s.mu.Lock()
+	if permanent {
+		s.closed = true
+	}
 	listener, server := s.listener, s.http
 	s.listener, s.http = nil, nil
 	s.mu.Unlock()

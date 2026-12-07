@@ -7,7 +7,12 @@ import (
 )
 
 const DefaultRefreshMinutes = 24 * 60
-const DefaultSubscriptionPort = 47891
+
+// DefaultSubscriptionPort stays in the unassigned 25000-39000 band: above
+// common local proxy/dev ports and below both the 40000-49151 range where
+// Windows HNS/WSL2 reserves 4096-port NAT blocks and the 49152-65535 ephemeral
+// range.
+const DefaultSubscriptionPort = 27891
 
 var ErrRevisionConflict = errors.New("workspace revision conflict")
 

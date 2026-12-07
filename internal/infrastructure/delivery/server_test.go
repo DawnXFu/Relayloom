@@ -174,6 +174,24 @@ func TestServerRebindMovesTheEndpoint(t *testing.T) {
 	}
 }
 
+func TestServerShutdownLatchesAgainstBind(t *testing.T) {
+	server := NewServer(func(context.Context, []byte) ([]byte, string, string) { return []byte("x"), "text/plain", "" })
+	port := freePort(t)
+	if err := server.Bind(port, nil); err != nil {
+		t.Fatal(err)
+	}
+	server.Shutdown()
+	if server.Listening() {
+		t.Fatal("shutdown left listener active")
+	}
+	if err := server.Bind(freePort(t), nil); !errors.Is(err, ErrServerClosed) {
+		t.Fatalf("expected ErrServerClosed after Shutdown, got %v", err)
+	}
+	if server.Listening() {
+		t.Fatal("Bind after Shutdown installed a listener")
+	}
+}
+
 func TestTokensEqualComparesWholeTokens(t *testing.T) {
 	a := make([]byte, 32)
 	b := make([]byte, 32)
