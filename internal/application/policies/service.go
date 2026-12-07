@@ -37,6 +37,9 @@ const (
 	CodeRevisionConflict   = "POLICY_REVISION_CONFLICT"
 	CodeConfirmationNeeded = "POLICY_CONFIRMATION_REQUIRED"
 	CodeInvalidReference   = "POLICY_INVALID_REFERENCE"
+	// CodeOwnerNotFound keeps the transport's "configuration missing" message
+	// distinct from a missing policy.
+	CodeOwnerNotFound = "POLICY_OWNER_CONFIG_NOT_FOUND"
 )
 
 // Error is a use-case failure with its semantic code.
@@ -53,6 +56,8 @@ func failure(code string) *Error { return &Error{Code: code} }
 // Repos is the narrow read/write port set the policy use cases need.
 type Repos interface {
 	Configurations(ctx context.Context) ([]resources.Configuration, error)
+	ConfigurationByID(ctx context.Context, id string) (resources.Configuration, error)
+	SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error)
 	WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCatalog, error)
 	RoutingPolicies(ctx context.Context) ([]resources.RoutingPolicy, error)
 	RoutingPolicy(ctx context.Context, id string) (resources.RoutingPolicy, error)

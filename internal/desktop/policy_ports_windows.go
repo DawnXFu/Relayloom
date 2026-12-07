@@ -18,6 +18,16 @@ func (p policyRepoPort) Configurations(ctx context.Context) ([]resources.Configu
 	return p.workspace.Configurations(ctx)
 }
 
+func (p policyRepoPort) ConfigurationByID(ctx context.Context, id string) (resources.Configuration, error) {
+	got, err := p.workspace.ConfigurationByID(ctx, id)
+	return got, notFound(err)
+}
+
+func (p policyRepoPort) SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error) {
+	saved, err := p.workspace.SaveConfiguration(ctx, config, previous)
+	return saved, conflict(err)
+}
+
 func (p policyRepoPort) WorkspaceCatalog(ctx context.Context) (resources.WorkspaceCatalog, error) {
 	return p.workspace.WorkspaceCatalog(ctx)
 }
