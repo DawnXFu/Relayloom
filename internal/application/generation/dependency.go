@@ -49,6 +49,9 @@ func DependencyHash(full FullSnapshot, config resources.Configuration, issues []
 			full.Resolvers[i].Name = ""
 		}
 	}
+	// FullSnapshot.RuleSetDownloads is a map of resolved overrides. encoding/json
+	// sorts map keys, so the payload — and therefore the hash — is deterministic
+	// regardless of the order the bindings were resolved in.
 	bytes, err := json.Marshal(struct {
 		Version       int
 		OutputVersion int

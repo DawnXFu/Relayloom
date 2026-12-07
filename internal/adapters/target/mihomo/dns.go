@@ -12,9 +12,13 @@ import (
 	"relayloom/internal/domain/source"
 )
 
-func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providers []shared.Provider, providerTags map[string]string, ruleProviders map[string]any, report shared.Report) map[string]any {
+// compileDNS renders Mihomo's DNS block from the shared DNS plan. Resolver role
+// assignment (default, bootstrap pool, proxy-server nameserver) is already
+// resolved centrally; this function only enforces Mihomo's wire restrictions
+// and formats the endpoints.
+func compileDNS(s generation.FullSnapshot, d shared.DNSPlan, out shared.Outbounds, providerTags map[string]string, ruleProviders map[string]any, report shared.Report) map[string]any {
 	endpoints := make(map[string]string, len(s.Resolvers))
-	bootstrap, firstIP := "", ""
+	bootstrap := ""
 	for _, r := range s.Resolvers {
 		item := d.Resolvers[r.ID]
 		if item.Address == nil {
@@ -26,9 +30,6 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 		}
 		endpoints[r.ID] = addr.String() + "#" + out.Tag(r.Outbound)
 		if shared.IPLiteral(addr.Hostname()) {
-			if firstIP == "" || r.ID == d.NodeResolver {
-				firstIP = r.ID
-			}
 			continue
 		}
 		// For TCP (also used by TLS, HTTPS and truncated UDP replies),
@@ -45,25 +46,15 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 		}
 		bootstrap = r.BootstrapID
 	}
-	if bootstrap == "" {
-		bootstrap = firstIP
-	}
 	resolvers := map[string]any{
 		"enable": true, "enhanced-mode": "redir-host", "ipv6": true,
 		"use-hosts": false, "use-system-hosts": false,
-		"nameserver":              []string{endpoints[s.DefaultResolverID]},
-		"default-nameserver":      []string{endpoints[bootstrap]},
-		"proxy-server-nameserver": []string{endpoints[d.NodeResolver]},
+		"nameserver":              []string{endpoints[d.DefaultResolverID]},
+		"default-nameserver":      []string{endpoints[d.BootstrapResolverID]},
+		"proxy-server-nameserver": []string{endpoints[d.NodeResolverID]},
 	}
 	if len(s.DNSMatches) > 0 {
 		resolvers["nameserver-policy"] = dnsPolicy(s.DNSMatches, endpoints, providerTags, ruleProviders, report)
-	}
-	for _, provider := range providers {
-		host := provider.Address.Hostname()
-		mayUseDirect := out.Any(provider.Outbound, func(ref resources.Ref, _ source.Connection) bool { return ref == shared.Direct })
-		if mayUseDirect && !shared.IPLiteral(host) && shared.UsesRemoteDNSMatch(host, s.DNSMatches) {
-			report("REMOTE_RULE_BOOTSTRAP_CYCLE", provider.Set.ID, "rules")
-		}
 	}
 	return resolvers
 }

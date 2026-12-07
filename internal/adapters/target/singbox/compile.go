@@ -99,10 +99,20 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := shared.ResolveOutbounds(s, false, outboundNameOptions, report)
-	dns := shared.ResolveDNS(s, out, func(source.Connection) bool { return true }, report)
-	formats := map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
-	providers := shared.ResolveProviders(s, out, dns, "singbox", formats, report)
+	plan := shared.BuildTargetPlan(s, shared.TargetPlanOptions{
+		Names:       outboundNameOptions,
+		AllowReject: false,
+		DefaultUDP:  func(source.Connection) bool { return true },
+		Providers: shared.ProviderSpec{
+			Target:  "singbox",
+			Formats: singboxProviderFormats,
+			// sing-box materializes Geo entries as remote .srs sets. Its own
+			// resolver registry pins each remote download's domain_resolver, so
+			// it has no DIRECT nameserver-policy loop to guard against.
+			MaterializeGeo: true,
+		},
+	}, report)
+	out, dns, providers := plan.Outbounds, plan.DNS, plan.Providers
 	providerTags := providerNames(providers)
 	resolverTags := resolverNames(s.Resolvers)
 	outbounds := []map[string]any{{"type": "direct", "tag": "DIRECT"}}
@@ -136,16 +146,18 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 			if provider.Outbound != shared.Direct {
 				client["detour"] = out.Tag(provider.Outbound)
 			}
-			if s.DefaultResolverID != "" && !shared.IPLiteral(provider.Address.Hostname()) {
+			if resolver := dns.DownloadResolverFor(provider.Outbound, out); resolver != "" && !shared.IPLiteral(provider.Address.Hostname()) {
 				// Pin a transport so the download cannot enter the DNS
-				// matching rules that may depend on this very rule set.
-				client["domain_resolver"] = resolverTags[s.DefaultResolverID]
+				// matching rules that may depend on this very rule set. A
+				// direct download uses the direct resolver, never a proxied
+				// default resolver that could loop back into those rules.
+				client["domain_resolver"] = resolverTags[resolver]
 			}
 			format, rawURL := "binary", ""
 			if provider.Geo != nil {
 				rawURL = s.Geo.SingboxGeoURL(provider.Geo)
 			} else {
-				format, rawURL = formats[provider.Rule.Format], provider.Rule.URL
+				format, rawURL = singboxProviderFormats[provider.Rule.Format], provider.Rule.URL
 			}
 			sets = append(sets, map[string]any{
 				"type": "remote", "tag": providerTags[node.ID], "format": format,
@@ -159,7 +171,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	}
 	if len(s.Resolvers) > 0 {
 		config["dns"] = compileDNS(s, dns, out, providerTags, resolverTags, report)
-		route["default_domain_resolver"] = resolverTags[dns.NodeResolver]
+		route["default_domain_resolver"] = resolverTags[dns.NodeResolverID]
 	}
 	return config, issues, nil
 }
@@ -281,7 +293,7 @@ func compileRoutes(s generation.FullSnapshot, out shared.Outbounds, providerTags
 	return route
 }
 
-func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, providerTags, resolverTags map[string]string, report shared.Report) map[string]any {
+func compileDNS(s generation.FullSnapshot, d shared.DNSPlan, out shared.Outbounds, providerTags, resolverTags map[string]string, report shared.Report) map[string]any {
 	servers := make([]map[string]any, 0, len(s.Resolvers))
 	for _, r := range s.Resolvers {
 		address := d.Resolvers[r.ID].Address
@@ -337,12 +349,16 @@ func compileDNS(s generation.FullSnapshot, d shared.DNS, out shared.Outbounds, p
 			}
 		}
 	}
-	return map[string]any{"servers": servers, "rules": rules, "final": resolverTags[s.DefaultResolverID]}
+	return map[string]any{"servers": servers, "rules": rules, "final": resolverTags[d.DefaultResolverID]}
 }
 
 // outboundNameOptions keeps every JSON-safe character, including Chinese,
 // spaces and punctuation. Only control runes are removed by the allocator.
 var outboundNameOptions = shared.NameOptions{MaxRunes: 120}
+
+// singboxProviderFormats maps the remote formats sing-box can materialize to
+// their rule-set wire name.
+var singboxProviderFormats = map[string]string{"singbox_source": "source", "singbox_binary": "binary"}
 
 // providerNames allocates readable tags for remote and Geo rule sets. A remote
 // rule-set tag is also its cache key in the per-target cache DB, and entries

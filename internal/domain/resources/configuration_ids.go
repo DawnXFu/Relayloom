@@ -45,6 +45,10 @@ func (c *Configuration) Reconnect(ids map[string]string) {
 		item := &c.ConnectionPreferences[i]
 		item.TargetID, item.NodeID, item.DefinitionID = replace(item.TargetID), replace(item.NodeID), replace(item.DefinitionID)
 	}
+	for i := range c.RuleSetDownloads {
+		item := &c.RuleSetDownloads[i]
+		item.RuleSetID, item.Outbound = replace(item.RuleSetID), replaceRef(item.Outbound)
+	}
 	if s := c.Snapshot; s != nil {
 		if s.Origin != nil {
 			s.Origin.ID = OriginID(replace(string(s.Origin.ID)))

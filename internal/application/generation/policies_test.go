@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"reflect"
 	"testing"
 
 	"relayloom/internal/domain/resources"
@@ -209,4 +210,100 @@ func hashOutputVersion(t *testing.T, snapshot FullSnapshot, version int) string 
 		t.Fatal(err)
 	}
 	return got
+}
+
+func TestResolvePoliciesOwnsRuleSetDownloadOverrides(t *testing.T) {
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	group := resources.Ref{Kind: "group", ID: "grp"}
+	remote := func(id string) resources.RuleSet {
+		return resources.RuleSet{ID: id, Name: id, SourceKind: "remote",
+			Remote: &resources.RemoteRule{URL: "https://rules.example/" + id, Format: "mihomo_text", MatchKind: "domain"}}
+	}
+	legacy := remote("rs-legacy")
+	legacy.DownloadOutbound = &direct
+	overridden := remote("rs-config")
+	overridden.DownloadOutbound = &direct
+	ruleSets := map[string]resources.RuleSet{
+		"rs-config": overridden, "rs-legacy": legacy, "rs-plain": remote("rs-plain"),
+	}
+	cfg := resources.Configuration{
+		ID: "cfg-1", RoutingPolicyRef: "rp-1",
+		Groups: []resources.Group{{ID: "grp", Name: "Auto", Mode: "select", Members: []resources.Ref{{Kind: "node", ID: "n1"}}}},
+		RuleSetDownloads: []resources.RuleSetDownloadBinding{
+			{RuleSetID: "rs-config", Outbound: group},
+			// An unreferenced binding is dormant: it is never validated here.
+			{RuleSetID: "rs-unreferenced", Outbound: resources.Ref{Kind: "group", ID: "gone"}},
+		},
+	}
+	rp := &resources.RoutingPolicy{ID: "rp-1", Mode: resources.RoutingReplace, LocalRules: []resources.RoutingRule{
+		{ID: "route", RuleSetIDs: []string{"rs-config", "rs-legacy", "rs-plain"}, Outbound: direct},
+		{ID: "final", Final: true, Outbound: direct},
+	}}
+	snapshot := Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}}
+	scope := resources.Scope{Groups: []string{"grp"}}
+	full, issues := ResolvePolicies(cfg, rp, nil, ruleSets, snapshot, scope, resources.WorkspaceCatalog{})
+	if len(issues) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", issues)
+	}
+	want := map[string]resources.Ref{"rs-config": group, "rs-legacy": direct}
+	if !reflect.DeepEqual(full.RuleSetDownloads, want) {
+		t.Fatalf("downloads = %+v, want %+v", full.RuleSetDownloads, want)
+	}
+	conditions := full.Routes[0].Conditions
+	if conditions[0].Set.DownloadOutbound == nil || *conditions[0].Set.DownloadOutbound != group {
+		t.Fatalf("configuration binding did not win over the legacy field: %+v", conditions[0].Set.DownloadOutbound)
+	}
+	if conditions[1].Set.DownloadOutbound == nil || *conditions[1].Set.DownloadOutbound != direct {
+		t.Fatalf("legacy fallback lost: %+v", conditions[1].Set.DownloadOutbound)
+	}
+	if conditions[2].Set.DownloadOutbound != nil {
+		t.Fatalf("unbound rule set gained a download path: %+v", conditions[2].Set.DownloadOutbound)
+	}
+
+	// A referenced binding that cannot resolve reports once and blocks only
+	// that set's download.
+	cfg.RuleSetDownloads = append(cfg.RuleSetDownloads, resources.RuleSetDownloadBinding{
+		RuleSetID: "rs-plain", Outbound: resources.Ref{Kind: "group", ID: "gone"},
+	})
+	full, issues = ResolvePolicies(cfg, rp, nil, ruleSets, snapshot, scope, resources.WorkspaceCatalog{})
+	if len(issues) != 1 || issues[0].Code != "BINDING_MISSING" || issues[0].SubjectID != "rs-plain" {
+		t.Fatalf("unexpected diagnostics: %+v", issues)
+	}
+	if ref, bound := full.RuleSetDownloads["rs-plain"]; !bound || ref != (resources.Ref{}) {
+		t.Fatalf("unresolved binding = %+v (bound %t)", ref, bound)
+	}
+}
+
+func TestDependencyHashCoversRuleSetDownloadsDeterministically(t *testing.T) {
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	group := resources.Ref{Kind: "group", ID: "grp"}
+	snapshot := func(downloads map[string]resources.Ref) FullSnapshot {
+		return FullSnapshot{
+			Snapshot:         Snapshot{Target: resources.Target{ID: "t1", Format: "mihomo"}},
+			RuleSetDownloads: downloads,
+		}
+	}
+	hash := func(downloads map[string]resources.Ref) string {
+		t.Helper()
+		got, err := DependencyHash(snapshot(downloads), resources.Configuration{}, nil, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := make(map[string]resources.Ref)
+	first["rs-a"] = group
+	first["rs-b"] = direct
+	second := make(map[string]resources.Ref)
+	second["rs-b"] = direct
+	second["rs-a"] = group
+	if hash(first) != hash(second) {
+		t.Fatal("download map insertion order changed the dependency hash")
+	}
+	if hash(first) == hash(map[string]resources.Ref{"rs-a": group}) {
+		t.Fatal("a dropped download override did not invalidate the artifact")
+	}
+	if hash(first) == hash(map[string]resources.Ref{"rs-a": direct, "rs-b": direct}) {
+		t.Fatal("a changed download override did not invalidate the artifact")
+	}
 }

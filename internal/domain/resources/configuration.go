@@ -15,17 +15,27 @@ type ConnectionPreference struct {
 	DefinitionID string `json:"definitionId"`
 }
 
+// RuleSetDownloadBinding records the configuration-private outbound a remote
+// rule set is downloaded through. Rule sets themselves are workspace-global
+// and read-only here: the same remote set may be downloaded over DIRECT in one
+// configuration and through a proxy group in another.
+type RuleSetDownloadBinding struct {
+	RuleSetID string `json:"ruleSetId"`
+	Outbound  Ref    `json:"outbound"`
+}
+
 type Configuration struct {
-	ID                    string                 `json:"id"`
-	Name                  string                 `json:"name"`
-	Revision              string                 `json:"revision"`
-	Scope                 []Ref                  `json:"scope"`
-	Groups                []Group                `json:"groups"`
-	RoutingPolicyRef      string                 `json:"routingPolicyRef,omitempty"`
-	DnsPolicyRef          string                 `json:"dnsPolicyRef,omitempty"`
-	ConnectionPreferences []ConnectionPreference `json:"connectionPreferences"`
-	Targets               []Target               `json:"targets"`
-	Snapshot              *ConfigurationSnapshot `json:"-"`
+	ID                    string                   `json:"id"`
+	Name                  string                   `json:"name"`
+	Revision              string                   `json:"revision"`
+	Scope                 []Ref                    `json:"scope"`
+	Groups                []Group                  `json:"groups"`
+	RoutingPolicyRef      string                   `json:"routingPolicyRef,omitempty"`
+	DnsPolicyRef          string                   `json:"dnsPolicyRef,omitempty"`
+	ConnectionPreferences []ConnectionPreference   `json:"connectionPreferences"`
+	RuleSetDownloads      []RuleSetDownloadBinding `json:"ruleSetDownloads,omitempty"`
+	Targets               []Target                 `json:"targets"`
+	Snapshot              *ConfigurationSnapshot   `json:"-"`
 }
 
 // ConfigurationOptions describes the persisted aggregate an edit started from.
@@ -93,6 +103,24 @@ func ValidateConfiguration(catalog WorkspaceCatalog, config Configuration, optio
 		if (exists && (definition.Kind != "connection_definition" || definition.Owner != item.NodeID)) ||
 			((!exists || definition.Missing || !slices.Contains(scope.Nodes, item.NodeID)) && !slices.Contains(old.ConnectionPreferences, item)) {
 			return invalidIssue("INVALID_CONNECTION_PREFERENCE", path+".definitionId")
+		}
+	}
+	// Download overrides are configuration-private bindings: each remote rule
+	// set is downloaded through at most one in-scope outbound. An unchanged
+	// historical binding is tolerated after its target disappears, matching
+	// ConnectionPreferences, so a deleted node never blocks an unrelated edit.
+	if len(config.RuleSetDownloads) > 1000 {
+		return invalidIssue("INVALID_INPUT", "ruleSetDownloads")
+	}
+	downloads := make(map[string]bool, len(config.RuleSetDownloads))
+	for index, item := range config.RuleSetDownloads {
+		path := indexedPath("ruleSetDownloads", index)
+		if item.RuleSetID == "" || downloads[item.RuleSetID] {
+			return invalidIssue("INVALID_INPUT", path)
+		}
+		downloads[item.RuleSetID] = true
+		if !ValidDNSOutbound(item.Outbound, scope) && !slices.Contains(old.RuleSetDownloads, item) {
+			return refIssue("INVALID_BINDING", path+".outbound", item.Outbound)
 		}
 	}
 	return ValidationResult{}

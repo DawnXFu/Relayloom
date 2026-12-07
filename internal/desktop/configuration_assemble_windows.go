@@ -75,6 +75,10 @@ func newMihomoAssembly(draft sourceinput.MihomoDraft, name string, origin *resou
 				snapshot.Sources = append(snapshot.Sources, item)
 			}
 		}
+		// Rule-set download overrides are configuration-private. Start from the
+		// saved ones; the rule sets upstream still controls overwrite theirs
+		// below, while user-owned rule sets keep their private owner.
+		next.RuleSetDownloads = slices.Clone(previous.RuleSetDownloads)
 	}
 	return &mihomoAssembly{
 		previous:     previous,
@@ -267,7 +271,10 @@ func (a *mihomoAssembly) reconnectPayload(draft sourceinput.MihomoDraft) ([]reso
 	return saveSets, subRules, subDNS
 }
 
-// reconnectRuleSets rebuilds the rule sets that need persisting.
+// reconnectRuleSets rebuilds the rule sets that need persisting. An upstream
+// download path becomes a configuration-private override instead of staying on
+// the workspace-global rule set, so the same remote set can be downloaded
+// differently by each configuration that references it.
 func (a *mihomoAssembly) reconnectRuleSets(draft sourceinput.MihomoDraft, mapper draftRefMapper) []resources.RuleSet {
 	var saveSets []resources.RuleSet
 	for _, set := range draft.RuleSets {
@@ -275,13 +282,28 @@ func (a *mihomoAssembly) reconnectRuleSets(draft sourceinput.MihomoDraft, mapper
 			continue
 		}
 		set.ID = mapper.mapID(set.ID)
+		a.next.RuleSetDownloads = removeRuleSetDownload(a.next.RuleSetDownloads, set.ID)
 		if set.DownloadOutbound != nil {
-			dl := mapper.mapRef(*set.DownloadOutbound)
-			set.DownloadOutbound = &dl
+			a.next.RuleSetDownloads = append(a.next.RuleSetDownloads, resources.RuleSetDownloadBinding{
+				RuleSetID: set.ID, Outbound: mapper.mapRef(*set.DownloadOutbound),
+			})
+			set.DownloadOutbound = nil
 		}
 		saveSets = append(saveSets, set)
 	}
 	return saveSets
+}
+
+// removeRuleSetDownload drops the binding for one rule set so a rebuilt
+// override never appears twice.
+func removeRuleSetDownload(bindings []resources.RuleSetDownloadBinding, ruleSetID string) []resources.RuleSetDownloadBinding {
+	result := make([]resources.RuleSetDownloadBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if binding.RuleSetID != ruleSetID {
+			result = append(result, binding)
+		}
+	}
+	return result
 }
 
 // reconnectRoutingRules rebuilds the routing rules to persist upstream.
@@ -381,6 +403,11 @@ func (a *mihomoAssembly) mergePreviousScope() []string {
 			continue
 		}
 		keptBindings = append(keptBindings, b)
+	}
+	// A download override for a rule set upstream removed would be a dangling
+	// reference in the refreshed configuration.
+	for _, id := range deleteRuleSetIDs {
+		a.next.RuleSetDownloads = removeRuleSetDownload(a.next.RuleSetDownloads, id)
 	}
 	a.snapshot.Bindings = keptBindings
 	return deleteRuleSetIDs

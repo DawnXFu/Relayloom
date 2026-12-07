@@ -7,6 +7,62 @@ import (
 	"relayloom/internal/domain/resources"
 )
 
+func TestRuleSetDownloadBindingsOfferIndependentRepairs(t *testing.T) {
+	goneGroup := resources.Ref{Kind: "group", ID: "gone-group"}
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	other := resources.Ref{Kind: "builtin", ID: "REJECT"}
+	config := resources.Configuration{
+		ID: "cfg", Name: "Downloaded",
+		RuleSetDownloads: []resources.RuleSetDownloadBinding{
+			{RuleSetID: "live-set", Outbound: goneGroup},
+			{RuleSetID: "gone-set", Outbound: direct},
+			{RuleSetID: "other-set", Outbound: goneGroup},
+		},
+	}
+	sets := map[string]bool{"live-set": true, "other-set": true}
+	got := FindBrokenReferences(config, nil, nil, sets)
+	if len(got) != 2 || got[0].Target != goneGroup || got[0].Count != 2 || got[1].Count != 1 ||
+		got[1].Target != (resources.Ref{Kind: "rule_set", ID: "gone-set"}) {
+		t.Fatalf("broken download groups = %+v", got)
+	}
+	for _, location := range got[0].Locations {
+		if location.Kind != "ruleset_download_outbound" || !location.SafeToRemove || location.ItemID == "" {
+			t.Fatalf("unexpected outbound location: %+v", location)
+		}
+	}
+
+	// Removing the outbound deletes only the overrides; automatic selection
+	// takes over for those rule sets.
+	skipped, changed, routing, dns := ApplyReferenceRepair(&config, nil, nil, sets, goneGroup, nil, nil)
+	if !changed || routing || dns || len(skipped) != 0 {
+		t.Fatalf("removal = changed %t routing %t dns %t skipped %+v", changed, routing, dns, skipped)
+	}
+	if len(config.RuleSetDownloads) != 1 || config.RuleSetDownloads[0].RuleSetID != "gone-set" {
+		t.Fatalf("bindings after removal = %+v", config.RuleSetDownloads)
+	}
+
+	// Removing the rule-set side deletes the entry itself.
+	_, changed, _, _ = ApplyReferenceRepair(&config, nil, nil, sets, resources.Ref{Kind: "rule_set", ID: "gone-set"}, nil, nil)
+	if !changed || len(config.RuleSetDownloads) != 0 {
+		t.Fatalf("bindings after rule-set removal = %+v", config.RuleSetDownloads)
+	}
+
+	// Retargeting onto a rule set that already owns a download path keeps the
+	// existing path and drops the duplicate.
+	config = resources.Configuration{
+		ID: "cfg", Name: "Downloaded",
+		RuleSetDownloads: []resources.RuleSetDownloadBinding{
+			{RuleSetID: "gone-set", Outbound: direct},
+			{RuleSetID: "live-set", Outbound: other},
+		},
+	}
+	_, changed, _, _ = ApplyReferenceRepair(&config, nil, nil, sets, resources.Ref{Kind: "rule_set", ID: "gone-set"}, &resources.Ref{Kind: "rule_set", ID: "live-set"}, nil)
+	want := []resources.RuleSetDownloadBinding{{RuleSetID: "live-set", Outbound: other}}
+	if !changed || !reflect.DeepEqual(config.RuleSetDownloads, want) {
+		t.Fatalf("deduplicated retarget = %+v, want %+v", config.RuleSetDownloads, want)
+	}
+}
+
 func TestBrokenReferenceGraphAndLocationRepair(t *testing.T) {
 	gone := resources.Ref{Kind: "node", ID: "gone"}
 	live := resources.Ref{Kind: "node", ID: "live"}

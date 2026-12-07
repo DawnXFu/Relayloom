@@ -10,8 +10,9 @@ var (
 )
 
 // MergeUpstreamDefinitions applies a fully fetched and parsed subscription to
-// its configuration's private objects (groups, edges, scope, bindings).
-// Workspace-level RoutingPolicy, DnsPolicy, and RuleSets are merged separately.
+// its configuration's private objects (groups, edges, scope, bindings, and
+// rule-set download overrides). Workspace-level RoutingPolicy, DnsPolicy, and
+// RuleSets are merged separately.
 func MergeUpstreamDefinitions(previous, incoming Configuration, at string) (Configuration, error) {
 	if previous.Snapshot == nil || incoming.Snapshot == nil {
 		return Configuration{}, ErrConfigurationSnapshot
@@ -20,6 +21,10 @@ func MergeUpstreamDefinitions(previous, incoming Configuration, at string) (Conf
 	snapshot := *incoming.Snapshot
 	result.Snapshot = &snapshot
 	result.Scope = incoming.Scope
+	// Download overrides are configuration-private and the assembly already
+	// reconciled them with the previous aggregate: a rule set upstream still
+	// controls follows the refresh, an owned one keeps its private owner.
+	result.RuleSetDownloads = incoming.RuleSetDownloads
 	bindings := make(map[Ref]UpstreamBinding, len(snapshot.Bindings))
 	for _, binding := range snapshot.Bindings {
 		bindings[Ref{Kind: binding.Kind, ID: binding.LocalID}] = binding

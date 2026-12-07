@@ -120,10 +120,20 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	report := func(code, id, field string) {
 		issues = append(issues, generation.Diagnostic{Code: code, SubjectID: id, TargetID: s.Target.ID, Field: field})
 	}
-	out := shared.ResolveOutbounds(s, true, outboundNameOptions, report)
-	dns := shared.ResolveDNS(s, out, defaultUDP, report)
-	formats := map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text", "mihomo_mrs": "mrs"}
-	providers := shared.ResolveProviders(s, out, dns, "mihomo", formats, report)
+	plan := shared.BuildTargetPlan(s, shared.TargetPlanOptions{
+		Names:       outboundNameOptions,
+		AllowReject: true,
+		DefaultUDP:  defaultUDP,
+		Providers: shared.ProviderSpec{
+			Target:  "mihomo",
+			Formats: mihomoProviderFormats,
+			// Mihomo renders Geo entries as native GEOSITE/GEOIP rules, and a
+			// DIRECT rule-provider download goes through nameserver-policy, so a
+			// remote DNS match on the same hostname would loop.
+			CheckDirectDNSMatchLoop: true,
+		},
+	}, report)
+	out, dns, providers := plan.Outbounds, plan.DNS, plan.Providers
 	providerTags := remoteProviderTags(providers)
 	proxies := make([]map[string]any, 0, len(s.Nodes))
 	for _, node := range s.Nodes {
@@ -160,7 +170,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		for _, provider := range providers {
 			node := provider.Set
 			tag := providerTags[node.ID]
-			format := formats[provider.Rule.Format]
+			format := mihomoProviderFormats[provider.Rule.Format]
 			behavior := map[string]string{"domain": "domain", "ip": "ipcidr", "mixed": "classical"}[provider.Rule.MatchKind]
 			interval := 86400
 			if node.RefreshSeconds != nil {
@@ -174,7 +184,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 		}
 	}
 	if len(s.Resolvers) > 0 {
-		config["dns"] = compileDNS(s, dns, out, providers, providerTags, ruleProviders, report)
+		config["dns"] = compileDNS(s, dns, out, providerTags, ruleProviders, report)
 	}
 	if len(ruleProviders) > 0 {
 		config["rule-providers"] = ruleProviders
@@ -235,6 +245,10 @@ func defaultUDP(c source.Connection) bool {
 // reserves: commas separate route fields and '#' separates a DNS endpoint from
 // its detour name.
 var outboundNameOptions = shared.NameOptions{Forbidden: ",#&\"", MaxRunes: 120}
+
+// mihomoProviderFormats maps the remote formats Mihomo can materialize to their
+// rule-provider wire name.
+var mihomoProviderFormats = map[string]string{"mihomo_yaml": "yaml", "mihomo_text": "text", "mihomo_mrs": "mrs"}
 
 // remoteProviderTags allocates readable rule-provider names. Commas delimit
 // RULE-SET fields and colons delimit nameserver-policy rule-set keys. Inline

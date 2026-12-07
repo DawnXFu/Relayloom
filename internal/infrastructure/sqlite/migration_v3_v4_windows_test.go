@@ -322,7 +322,7 @@ func TestV3ToV4MigrationManualImportedDualLayerAndRuleSetCollision(t *testing.T)
 	if len(dpImp.LocalDNS.Resolvers) != 1 || len(dpImp.SubscriptionDNS.Resolvers) != 1 {
 		t.Fatalf("imported DnsPolicy lost declared resolvers: %+v", dpImp)
 	}
-	if dpImp.LocalDNS.Matches[0].RuleSetID != remappedSetID || dpImp.SubscriptionDNS.Matches[0].RuleSetID != remappedSetID {
+	if !slices.Equal(dpImp.LocalDNS.Matches[0].RuleSetIDs, []string{remappedSetID}) || !slices.Equal(dpImp.SubscriptionDNS.Matches[0].RuleSetIDs, []string{remappedSetID}) {
 		t.Fatalf("expected both DNS layers to remap matches to %q: %+v", remappedSetID, dpImp)
 	}
 	if result := resources.ValidateDnsPolicy(dpImp, ruleSetsMap, resources.DnsPolicyOptions{}); !result.OK() {

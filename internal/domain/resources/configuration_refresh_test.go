@@ -128,6 +128,7 @@ func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 		Groups:           []Group{{ID: "manual-group", Members: []Ref{missingRef}}, {ID: "deleted-group"}},
 		RoutingPolicyRef: "rp-1",
 		DnsPolicyRef:     "dp-1",
+		RuleSetDownloads: []RuleSetDownloadBinding{{RuleSetID: "old-set", Outbound: Ref{Kind: "node", ID: "old-node"}}},
 		Snapshot: &ConfigurationSnapshot{
 			Bindings: bindings,
 			Edges:    []MemberEdge{{ID: "preserved-edge", GroupID: "manual-group", Target: missingRef}},
@@ -137,6 +138,12 @@ func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 		ID:      "draft",
 		Targets: []Target{{ID: "draft-target"}},
 		Groups:  []Group{{ID: "manual-group"}},
+		// The assembly already reconciled private download overrides: an
+		// upstream-controlled set moved to DIRECT, an owned one keeps its node.
+		RuleSetDownloads: []RuleSetDownloadBinding{
+			{RuleSetID: "new-set", Outbound: Ref{Kind: "builtin", ID: "DIRECT"}},
+			{RuleSetID: "owned-set", Outbound: Ref{Kind: "node", ID: "old-node"}},
+		},
 		Snapshot: &ConfigurationSnapshot{
 			Bindings: bindings,
 			Sources:  []OwnedSource{{ID: "source", Nodes: []OwnedNode{{ID: "old-node", Missing: true}}}},
@@ -145,6 +152,9 @@ func TestSubscriptionRefreshPreservesManualPolicyAndTargets(t *testing.T) {
 	merged, err := MergeUpstreamDefinitions(prior, incoming, "now")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(merged.RuleSetDownloads, incoming.RuleSetDownloads) {
+		t.Fatalf("refresh did not adopt the reconciled download overrides: %+v", merged.RuleSetDownloads)
 	}
 	if merged.ID != prior.ID || !slices.Equal(merged.Targets, prior.Targets) || len(merged.Groups) != 1 ||
 		merged.RoutingPolicyRef != "rp-1" || merged.DnsPolicyRef != "dp-1" ||

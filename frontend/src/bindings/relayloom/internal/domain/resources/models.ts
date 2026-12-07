@@ -10,6 +10,7 @@ export interface Configuration {
     "routingPolicyRef"?: string;
     "dnsPolicyRef"?: string;
     "connectionPreferences": ConnectionPreference[] | null;
+    "ruleSetDownloads"?: RuleSetDownloadBinding[] | null;
     "targets": Target[] | null;
 }
 
@@ -287,8 +288,29 @@ export interface RuleSet {
     "remote"?: RemoteRule | null;
     "remoteVariants"?: RemoteVariants | null;
     "geo"?: GeoRule | null;
+
+    /**
+     * DownloadOutbound is the legacy workspace-global download override. It is
+     * deprecated: new edits store the override on the owning configuration as
+     * Configuration.RuleSetDownloads, so one shared remote rule set can be
+     * downloaded over a different outbound in each configuration. This field
+     * stays readable so existing SQLite workspaces and mihomo imports continue
+     * to decode, and generation still honors it when no configuration-private
+     * binding exists.
+     */
     "downloadOutbound"?: Ref | null;
     "refreshSeconds"?: number | null;
+}
+
+/**
+ * RuleSetDownloadBinding records the configuration-private outbound a remote
+ * rule set is downloaded through. Rule sets themselves are workspace-global
+ * and read-only here: the same remote set may be downloaded over DIRECT in one
+ * configuration and through a proxy group in another.
+ */
+export interface RuleSetDownloadBinding {
+    "ruleSetId": string;
+    "outbound": Ref;
 }
 
 export interface Scope {

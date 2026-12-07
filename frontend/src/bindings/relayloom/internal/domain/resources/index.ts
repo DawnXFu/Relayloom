@@ -29,6 +29,7 @@ export type {
     RulePackMeta,
     RulePackSet,
     RuleSet,
+    RuleSetDownloadBinding,
     Scope,
     Target
 } from "./models.js";

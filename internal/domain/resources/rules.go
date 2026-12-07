@@ -88,6 +88,13 @@ type RuleSet struct {
 	Remote           *RemoteRule     `json:"remote,omitempty"`
 	RemoteVariants   *RemoteVariants `json:"remoteVariants,omitempty"`
 	Geo              *GeoRule        `json:"geo,omitempty"`
+	// DownloadOutbound is the legacy workspace-global download override. It is
+	// deprecated: new edits store the override on the owning configuration as
+	// Configuration.RuleSetDownloads, so one shared remote rule set can be
+	// downloaded over a different outbound in each configuration. This field
+	// stays readable so existing SQLite workspaces and mihomo imports continue
+	// to decode, and generation still honors it when no configuration-private
+	// binding exists.
 	DownloadOutbound *Ref            `json:"downloadOutbound,omitempty"`
 	RefreshSeconds   *int            `json:"refreshSeconds,omitempty"`
 }

@@ -200,6 +200,95 @@ func TestRoutingPolicyModesAndValidation(t *testing.T) {
 	}
 }
 
+func TestRuleSetDownloadBindingsValidateAndReconnect(t *testing.T) {
+	catalog := WorkspaceCatalog{
+		Identities: map[string]Identity{
+			"src-1":  {Kind: "source"},
+			"node-1": {Kind: "proxy_node", Owner: "src-1"},
+		},
+		SourceNodes: map[string][]string{"src-1": {"node-1"}},
+	}
+	direct := Ref{Kind: "builtin", ID: "DIRECT"}
+	reject := Ref{Kind: "builtin", ID: "REJECT"}
+	groupRef := Ref{Kind: "group", ID: "grp-1"}
+	nodeRef := Ref{Kind: "node", ID: "node-1"}
+	cfg := Configuration{
+		ID:    "cfg-1",
+		Name:  "Main",
+		Scope: []Ref{{Kind: "source", ID: "src-1"}},
+		Groups: []Group{
+			{ID: "grp-1", Name: "Auto", Mode: "urltest", Members: []Ref{nodeRef}},
+		},
+		Targets: []Target{{ID: "tgt-1", Format: "mihomo"}},
+		RuleSetDownloads: []RuleSetDownloadBinding{
+			{RuleSetID: "rs-group", Outbound: groupRef},
+			{RuleSetID: "rs-direct", Outbound: direct},
+			{RuleSetID: "rs-node", Outbound: nodeRef},
+		},
+	}
+	if result := ValidateConfiguration(catalog, cfg, ConfigurationOptions{}); !result.OK() {
+		t.Fatalf("expected valid download bindings, got %+v", result)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		item   RuleSetDownloadBinding
+		path   string
+		code   string
+	}{
+		{"reject outbound", RuleSetDownloadBinding{RuleSetID: "rs-reject", Outbound: reject}, "ruleSetDownloads[3].outbound", "INVALID_BINDING"},
+		{"out-of-scope node", RuleSetDownloadBinding{RuleSetID: "rs-gone", Outbound: Ref{Kind: "node", ID: "gone"}}, "ruleSetDownloads[3].outbound", "INVALID_BINDING"},
+		{"empty rule set id", RuleSetDownloadBinding{Outbound: direct}, "ruleSetDownloads[3]", "INVALID_INPUT"},
+		{"duplicate rule set id", RuleSetDownloadBinding{RuleSetID: "rs-direct", Outbound: direct}, "ruleSetDownloads[3]", "INVALID_INPUT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			broken := cfg
+			broken.RuleSetDownloads = append(slices.Clone(cfg.RuleSetDownloads), tc.item)
+			result := ValidateConfiguration(catalog, broken, ConfigurationOptions{})
+			issue, ok := result.First()
+			if !ok || issue.Code != tc.code || issue.Path != tc.path {
+				t.Fatalf("expected %s at %s, got %+v", tc.code, tc.path, result)
+			}
+		})
+	}
+
+	// An unchanged historical binding survives after its outbound disappears,
+	// so deleting a node never blocks an unrelated configuration edit.
+	stale := cfg
+	stale.RuleSetDownloads = append(slices.Clone(cfg.RuleSetDownloads), RuleSetDownloadBinding{RuleSetID: "rs-gone", Outbound: Ref{Kind: "node", ID: "gone"}})
+	if result := ValidateConfiguration(catalog, stale, ConfigurationOptions{}); result.Code() != "INVALID_BINDING" {
+		t.Fatalf("expected a new dangling binding to fail, got %+v", result)
+	}
+	previous := stale
+	previous.Name = "Previous"
+	if result := ValidateConfiguration(catalog, stale, ConfigurationOptions{Previous: &previous}); !result.OK() {
+		t.Fatalf("unchanged historical binding must stay tolerated, got %+v", result)
+	}
+	changed := stale
+	changed.RuleSetDownloads = slices.Clone(stale.RuleSetDownloads)
+	changed.RuleSetDownloads[len(changed.RuleSetDownloads)-1].Outbound = Ref{Kind: "node", ID: "other-gone"}
+	if result := ValidateConfiguration(catalog, changed, ConfigurationOptions{Previous: &previous}); result.Code() != "INVALID_BINDING" {
+		t.Fatalf("a changed binding must be revalidated, got %+v", result)
+	}
+
+	// Bindings are configuration-private: copying remaps the private outbound
+	// while workspace rule-set IDs and builtins keep their identity.
+	copied := cfg
+	copied.RuleSetDownloads = slices.Clone(cfg.RuleSetDownloads)
+	copied.Reconnect(map[string]string{"cfg-1": "cfg-2", "grp-1": "grp-9", "node-1": "node-9"})
+	want := []RuleSetDownloadBinding{
+		{RuleSetID: "rs-group", Outbound: Ref{Kind: "group", ID: "grp-9"}},
+		{RuleSetID: "rs-direct", Outbound: direct},
+		{RuleSetID: "rs-node", Outbound: Ref{Kind: "node", ID: "node-9"}},
+	}
+	if !reflect.DeepEqual(copied.RuleSetDownloads, want) {
+		t.Fatalf("Reconnect rewrote bindings to %+v, want %+v", copied.RuleSetDownloads, want)
+	}
+	if reflect.DeepEqual(cfg.RuleSetDownloads, copied.RuleSetDownloads) {
+		t.Fatal("Reconnect mutated the source configuration's bindings")
+	}
+}
+
 func TestDnsPolicyModesAndValidation(t *testing.T) {
 	ruleSets := map[string]RuleSet{
 		"rs-dom": {ID: "rs-dom", Name: "Domains", SourceKind: "manual", Atoms: []RuleAtom{{Kind: "suffix", Value: "example.com"}}},

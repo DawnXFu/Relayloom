@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -96,6 +97,13 @@ func (s *ConfigService) copyOwnedConfiguration(ctx context.Context, config resou
 		allocate(preference.NodeID)
 		allocate(preference.DefinitionID)
 	}
+	// Download overrides name a private group/node, so their outbound joins the
+	// copy's identity map. The rule sets they point at are workspace-shared and
+	// keep their identity. Clone the slice: Reconnect rewrites it in place.
+	for _, item := range config.RuleSetDownloads {
+		addRef(item.Outbound)
+	}
+	config.RuleSetDownloads = slices.Clone(config.RuleSetDownloads)
 	config.Reconnect(ids)
 	config.Name = strings.TrimSpace(name)
 	if clonedRP != nil {

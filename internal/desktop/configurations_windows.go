@@ -261,6 +261,9 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	}
 	copied.Targets = slices.Clone(old.Targets)
 	copied.ConnectionPreferences = slices.Clone(old.ConnectionPreferences)
+	// This path shares workspace groups and nodes, so refs keep their identity;
+	// the copied configuration only needs its own binding slice.
+	copied.RuleSetDownloads = slices.Clone(old.RuleSetDownloads)
 
 	var clonedRP *resources.RoutingPolicy
 	if old.RoutingPolicyRef != "" {

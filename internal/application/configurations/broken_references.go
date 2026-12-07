@@ -136,6 +136,22 @@ func scanBrokenReferences(config *resources.Configuration, rp *resources.Routing
 			}})
 		}
 	}
+	// Configuration-private download bindings point at a shared workspace rule
+	// set and at a private outbound. Either side may be removed independently:
+	// dropping the rule-set side deletes the override, dropping the outbound
+	// side falls back to automatic download-outbound selection.
+	for _, item := range config.RuleSetDownloads {
+		if item.RuleSetID != "" && missing(resources.Ref{Kind: "rule_set", ID: item.RuleSetID}) {
+			visit(referenceEdit{resources.Ref{Kind: "rule_set", ID: item.RuleSetID}, BrokenReferenceLocation{"ruleset_download_ruleset", config.ID, config.Name, item.RuleSetID, true}, func(replacement *resources.Ref) {
+				config.RuleSetDownloads = editRuleSetDownloadTargets(config.RuleSetDownloads, item.RuleSetID, replacement)
+			}})
+		}
+		if missing(item.Outbound) {
+			visit(referenceEdit{item.Outbound, BrokenReferenceLocation{"ruleset_download_outbound", config.ID, config.Name, item.RuleSetID, true}, func(replacement *resources.Ref) {
+				config.RuleSetDownloads = editRuleSetDownloadOutbound(config.RuleSetDownloads, item.RuleSetID, item.Outbound, replacement)
+			}})
+		}
+	}
 	if rp != nil && (rp.Mode == resources.RoutingReplace || rp.Mode == resources.RoutingOverlay) {
 		for i := range rp.LocalRules {
 			rule := &rp.LocalRules[i]
@@ -212,10 +228,56 @@ func editReferenceList[T comparable](values []T, target T, replacement *T) []T {
 	return result
 }
 
+// editRuleSetDownloadTargets deletes the binding whose rule set disappeared, or
+// retargets it. A rule set keeps at most one download path: when the
+// replacement already owns one, the retargeted duplicate is dropped.
+func editRuleSetDownloadTargets(bindings []resources.RuleSetDownloadBinding, ruleSetID string, replacement *resources.Ref) []resources.RuleSetDownloadBinding {
+	if replacement != nil && slices.ContainsFunc(bindings, func(binding resources.RuleSetDownloadBinding) bool {
+		return binding.RuleSetID == replacement.ID && binding.RuleSetID != ruleSetID
+	}) {
+		return slices.DeleteFunc(slices.Clone(bindings), func(binding resources.RuleSetDownloadBinding) bool {
+			return binding.RuleSetID == ruleSetID
+		})
+	}
+	result := make([]resources.RuleSetDownloadBinding, 0, len(bindings))
+	seen := make(map[string]bool, len(bindings))
+	for _, binding := range bindings {
+		if binding.RuleSetID == ruleSetID {
+			if replacement == nil {
+				continue
+			}
+			binding.RuleSetID = replacement.ID
+		}
+		if seen[binding.RuleSetID] {
+			continue
+		}
+		seen[binding.RuleSetID] = true
+		result = append(result, binding)
+	}
+	return result
+}
+
+// editRuleSetDownloadOutbound deletes the override whose outbound disappeared,
+// or replaces that outbound.
+func editRuleSetDownloadOutbound(bindings []resources.RuleSetDownloadBinding, ruleSetID string, target resources.Ref, replacement *resources.Ref) []resources.RuleSetDownloadBinding {
+	result := make([]resources.RuleSetDownloadBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if binding.RuleSetID == ruleSetID && binding.Outbound == target {
+			if replacement == nil {
+				continue
+			}
+			binding.Outbound = *replacement
+		}
+		result = append(result, binding)
+	}
+	return result
+}
+
 // ApplyReferenceRepair edits the caller's copies and reports the affected
 // policy layers. A fixed selection and its member must be repaired together.
 func ApplyReferenceRepair(config *resources.Configuration, rp *resources.RoutingPolicy, dp *resources.DnsPolicy, ruleSets map[string]bool, target resources.Ref, replacement *resources.Ref, locations []BrokenReferenceLocation, catalogs ...resources.WorkspaceCatalog) (skipped []BrokenReferenceLocation, changed, routing, dns bool) {
 	config.Groups = slices.Clone(config.Groups)
+	config.RuleSetDownloads = slices.Clone(config.RuleSetDownloads)
 	if rp != nil {
 		rp.LocalRules = slices.Clone(rp.LocalRules)
 	}
