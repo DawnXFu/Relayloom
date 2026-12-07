@@ -81,6 +81,15 @@ func (p configurationDraftPort) SaveConfiguration(ctx context.Context, config re
 	return p.workspace.SaveConfiguration(ctx, config, previous)
 }
 
+func (p configurationDraftPort) CommitConfigurationImport(ctx context.Context, commit configurations.ConfigurationImportCommit) (resources.Configuration, error) {
+	committed, err := p.workspace.CommitConfigurationImport(ctx, sqlite.ConfigurationImportCommit{
+		Configuration: commit.Configuration,
+		RoutingPolicy: commit.RoutingPolicy,
+		DnsPolicy:     commit.DnsPolicy,
+	})
+	return committed.Configuration, err
+}
+
 func (p configurationDraftPort) DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error) {
 	return p.workspace.DeleteConfiguration(ctx, id, expectedSeq)
 }

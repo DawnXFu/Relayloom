@@ -148,7 +148,7 @@ func probeActivityValue(result detection.Result) (string, string) {
 // detectionOutcome folds the final task state and every probe result into the
 // single grouped log row created when the task was queued.
 func detectionOutcome(ctx context.Context, w *sqlite.Workspace, task detectionapp.Task, definitions []detection.Definition) ActivityLogEntry {
-	results, _ := w.DetectionResults(ctx, detectionFingerprints(definitions))
+	results, _ := w.DetectionResults(ctx, detectionapp.Fingerprints(definitions))
 	names := detectionDefinitionNames(ctx, w, definitions)
 	items := make([]ActivityLogDetail, 0, len(results))
 	pass, fail, unknown := 0, 0, 0

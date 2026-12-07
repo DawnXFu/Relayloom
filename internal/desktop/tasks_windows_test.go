@@ -34,6 +34,15 @@ func (p syntheticProbe) ProbeBatch(ctx context.Context, targets []detectionapp.P
 	return ""
 }
 
+// TestDetectionReasonCodesMatchTheKernelGate keeps the persisted task reason and
+// the RPC failure on the same code. The use case owns the stored reason and the
+// kernel owns the refusal code, so only a test can link the two layers.
+func TestDetectionReasonCodesMatchTheKernelGate(t *testing.T) {
+	if detectionapp.CodeBusy != kernel.BusyCode {
+		t.Fatalf("task reason %q does not match the kernel gate code %q", detectionapp.CodeBusy, kernel.BusyCode)
+	}
+}
+
 func TestDetectionAutoImportAndRefreshDelta(t *testing.T) {
 	ctx := t.Context()
 	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
@@ -140,7 +149,7 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 				t.Fatal("completed request idempotency lost")
 			}
 		}
-		if result := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID})); result.State != item.final || result.Progress != 1 {
+		if result := findTask(t, ctx, tasks, task.ID); result.State != item.final || result.Progress != 1 {
 			t.Fatalf("task did not finish: %v", result)
 		}
 		summary := requireGenerationResult(t, tasks.GetDetectionSummary(ctx, scope))
@@ -196,25 +205,6 @@ func TestDetectionLeavesGenerationUnchangedAndIgnoresOldFingerprint(t *testing.T
 	}
 }
 
-func TestDetectionBatchTimeout(t *testing.T) {
-	cases := []struct {
-		configured, expected time.Duration
-		total                int
-	}{
-		{30 * time.Second, 30 * time.Second, 1},
-		{30 * time.Second, 45 * time.Second, 3},
-		{30 * time.Second, 10 * time.Minute, 100},
-		{50 * time.Millisecond, 50 * time.Millisecond, 100},
-		{time.Minute, time.Minute, 100},
-	}
-	for _, item := range cases {
-		service := &TasksService{taskTimeout: item.configured}
-		if got := service.batchTimeout(item.total); got != item.expected {
-			t.Fatalf("batchTimeout(%d) with %v = %v, want %v", item.total, item.configured, got, item.expected)
-		}
-	}
-}
-
 func TestDetectionMissingKernelPersistsEveryResult(t *testing.T) {
 	ctx := t.Context()
 	w, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
@@ -233,7 +223,7 @@ func TestDetectionMissingKernelPersistsEveryResult(t *testing.T) {
 	task := (*queue)[0]
 	tasks.runner = probe.Runner{}
 	tasks.runNext(ctx)
-	finished := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID}))
+	finished := findTask(t, ctx, tasks, task.ID)
 	if finished.State != "failed" || finished.Reason != "KERNEL_NOT_CONFIGURED" || finished.Progress != finished.Total {
 		t.Fatalf("missing kernel was not recorded on the task: %+v", finished)
 	}
@@ -256,10 +246,9 @@ func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := NewWorkspaceService(w)
-	tasks, sources := NewTasksService(host), NewSourceService(host)
+	tasks, sources := newTasksService(host, 50*time.Millisecond), NewSourceService(host)
 	defer tasks.ServiceShutdown()
 	created := requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{Name: "Restart", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021"}))
-	tasks.taskTimeout = 50 * time.Millisecond
 	tasks.runner = syntheticProbe(func(ctx context.Context, _ source.Connection, _ detection.Endpoint) detection.Result {
 		<-ctx.Done()
 		return detection.Result{TCPState: detection.Indeterminate}
@@ -295,7 +284,7 @@ func TestDetectionDeadlineAndInterruptedRestart(t *testing.T) {
 	}
 	defer tasks.ServiceShutdown()
 	for _, id := range []string{running.ID, queued.ID} {
-		task := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: id}))
+		task := findTask(t, ctx, tasks, id)
 		if task.State != "interrupted" || task.Reason != "TASK_INTERRUPTED" {
 			t.Fatalf("unfinished task restored incorrectly: %v", task)
 		}
@@ -379,7 +368,24 @@ func TestDetectionReservationRejectsBusyAndRunsSerially(t *testing.T) {
 	if host.gate.Busy() {
 		t.Fatal("finished task retained the kernel reservation")
 	}
-	if final := requireGenerationResult(t, tasks.getTask(ctx, GroupRequest{ID: task.ID})); final.State != "succeeded" || final.Progress != 2 {
+	if final := findTask(t, ctx, tasks, task.ID); final.State != "succeeded" || final.Progress != 2 {
 		t.Fatalf("serial task result: %+v", final)
 	}
+}
+
+// findTask reads one task back through the queue's list, the same store read
+// the RPC list performs.
+func findTask(t *testing.T, ctx context.Context, service *TasksService, id string) detectionapp.Task {
+	t.Helper()
+	tasks, failed := service.tasks.List(ctx, "", 0)
+	if failed != nil {
+		t.Fatalf("list tasks: %v", failed)
+	}
+	for _, task := range tasks {
+		if task.ID == id {
+			return task
+		}
+	}
+	t.Fatalf("task %s not found", id)
+	return detectionapp.Task{}
 }

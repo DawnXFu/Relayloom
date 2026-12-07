@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"relayloom/internal/domain/detection"
+	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -63,7 +65,8 @@ func TestPrepareShutdownReleasesThePortBeforeDraining(t *testing.T) {
 // so a quit during detection left the probe holding the kernel gate until its
 // thirty second timeout, and the next start refused to begin.
 func TestPrepareShutdownCancelsTheActiveTask(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
 		t.Fatal(err)
@@ -71,22 +74,42 @@ func TestPrepareShutdownCancelsTheActiveTask(t *testing.T) {
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
-	tasks := NewTasksService(host)
-	cancelled := false
-	tasks.claimActive("task-running", func() { cancelled = true })
+	tasks, sources := NewTasksService(host), NewSourceService(host)
+	requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
+		Name: "Shutdown", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021",
+	}))
+	entered := make(chan struct{})
+	tasks.runner = syntheticProbe(func(ctx context.Context, _ source.Connection, _ detection.Endpoint) detection.Result {
+		close(entered)
+		<-ctx.Done()
+		return detection.Result{TCPState: detection.Indeterminate}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tasks.runNext(ctx)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe never started")
+	}
 	tasks.prepareShutdown()
-	if !cancelled {
-		t.Fatal("prepareShutdown did not cancel the active task")
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("prepareShutdown did not cancel the active probe")
 	}
 }
 
 // TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld covers the quit that
-// arrived during a settings save. The earlier shutdown reached the cancel
+// arrived during a settings save. An earlier shutdown reached the cancel
 // handle through workspace.mu.TryLock, so a concurrent holder made it skip the
 // cancel and left the probe running with the kernel gate until its timeout. The
 // cancel handle now lives behind a leaf mutex and is always reachable.
 func TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
 		t.Fatal(err)
@@ -94,9 +117,28 @@ func TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld(t *testing.T) {
 	defer workspace.Close()
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
-	tasks := NewTasksService(host)
-	cancelled := false
-	tasks.claimActive("task-running", func() { cancelled = true })
+	tasks, sources := NewTasksService(host), NewSourceService(host)
+	requireGenerationResult(t, sources.CreateManualDefinition(ctx, ManualDefinitionDraft{
+		Name: "Shutdown", URI: "ss://aes-128-gcm:fixture@127.0.0.1:8021",
+	}))
+	entered := make(chan struct{})
+	cancelled := make(chan struct{})
+	tasks.runner = syntheticProbe(func(ctx context.Context, _ source.Connection, _ detection.Endpoint) detection.Result {
+		close(entered)
+		<-ctx.Done()
+		close(cancelled)
+		return detection.Result{TCPState: detection.Indeterminate}
+	})
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		tasks.runNext(ctx)
+	}()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe never started")
+	}
 
 	host.mu.Lock()
 	done := make(chan struct{})
@@ -107,18 +149,17 @@ func TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld(t *testing.T) {
 	// Wait for the cancel to land before releasing the workspace lock. A
 	// prepareShutdown that needs workspace.mu for the cancel blocks here and
 	// trips the timeout instead of passing on a race.
-	deadline := time.After(2 * time.Second)
-	for !cancelled {
-		select {
-		case <-deadline:
-			host.mu.Unlock()
-			<-done
-			t.Fatal("prepareShutdown did not cancel the active task while workspace.mu was held")
-		case <-time.After(5 * time.Millisecond):
-		}
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		host.mu.Unlock()
+		<-done
+		<-runDone
+		t.Fatal("prepareShutdown did not cancel the active task while workspace.mu was held")
 	}
 	host.mu.Unlock()
 	<-done
+	<-runDone
 }
 
 // TestPrepareShutdownRefusesToRebindAfterClose covers the rebind that raced the

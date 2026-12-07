@@ -1,35 +1,65 @@
-package desktop
+package detection
 
 import (
 	"context"
 	"encoding/json"
 	"slices"
 
-	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/resources"
 	"relayloom/internal/domain/source"
 )
 
-func validDetectionScope(scope DetectionScope) bool {
-	switch scope.Scope {
-	case "all":
-		return scope.SubjectID == ""
-	case "definition", "node", "source":
-		return validUUID(scope.SubjectID)
+// Results reports the stored probe results of the definitions the scope
+// currently resolves. A definition whose connection moved keeps no result: the
+// fingerprint filter drops the stale row.
+func (s *Service) Results(ctx context.Context, scope Scope) ([]detection.Result, *Failure) {
+	if !validScope(scope) {
+		return nil, failure(FailureInvalidScope)
 	}
-	return false
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	_, results, err := s.currentResults(ctx, scope)
+	if err != nil {
+		return nil, failure(FailureResultRead)
+	}
+	return results, nil
 }
 
-func readDetectionDefinitions(ctx context.Context, host *WorkspaceService, scope DetectionScope, connections bool) ([]detection.Definition, map[string]source.Connection, error) {
-	workspace := host.workspace
-	catalog, err := workspace.WorkspaceCatalog(ctx)
+// Summary counts the current definition status across every endpoint.
+func (s *Service) Summary(ctx context.Context, scope Scope) (detection.Summary, *Failure) {
+	if !validScope(scope) {
+		return detection.Summary{}, failure(FailureInvalidScope)
+	}
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	definitions, results, err := s.currentResults(ctx, scope)
+	if err != nil {
+		return detection.Summary{}, failure(FailureResultRead)
+	}
+	return detection.Summarize(definitions, results), nil
+}
+
+func (s *Service) currentResults(ctx context.Context, scope Scope) ([]detection.Definition, []detection.Result, error) {
+	items, _, err := s.definitions(ctx, scope, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	results, err := s.ports.Results(ctx, Fingerprints(items))
+	return items, results, err
+}
+
+// definitions resolves the probe definitions one scope covers. connections
+// additionally reads the connection payload of every stored node a task will
+// probe, so a queued task carries everything it needs to run after a restart.
+func (s *Service) definitions(ctx context.Context, scope Scope, connections bool) ([]detection.Definition, map[string]source.Connection, error) {
+	catalog, err := s.ports.WorkspaceCatalog(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
 	definitions := []detection.Definition{}
 	params := make(map[string]source.Connection)
-	configs, err := workspace.Configurations(ctx)
+	configs, err := s.ports.Configurations(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -42,7 +72,7 @@ func readDetectionDefinitions(ctx context.Context, host *WorkspaceService, scope
 		}
 	}
 	for _, owner := range detectionOwners(catalog, scope) {
-		if err := appendGraphDefinitions(ctx, host, &definitions, params, owner, scope, connections); err != nil {
+		if err := s.appendGraphDefinitions(ctx, &definitions, params, owner, scope, connections); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -51,7 +81,7 @@ func readDetectionDefinitions(ctx context.Context, host *WorkspaceService, scope
 
 // detectionOwners lists the sources whose reconciliation graphs hold the
 // definitions a scope can see.
-func detectionOwners(catalog resources.WorkspaceCatalog, scope DetectionScope) []string {
+func detectionOwners(catalog resources.WorkspaceCatalog, scope Scope) []string {
 	sourceID := scope.SubjectID
 	switch scope.Scope {
 	case "definition":
@@ -77,7 +107,7 @@ func detectionOwners(catalog resources.WorkspaceCatalog, scope DetectionScope) [
 
 // inDetectionScope reports whether one reconciled definition belongs to the
 // requested scope.
-func inDetectionScope(scope DetectionScope, sourceID, nodeID, definitionID string) bool {
+func inDetectionScope(scope Scope, sourceID, nodeID, definitionID string) bool {
 	switch scope.Scope {
 	case "source":
 		return sourceID == scope.SubjectID
@@ -91,7 +121,7 @@ func inDetectionScope(scope DetectionScope, sourceID, nodeID, definitionID strin
 
 // appendSnapshotDefinitions adds the definitions a configuration snapshot
 // resolves for the scope.
-func appendSnapshotDefinitions(definitions *[]detection.Definition, params map[string]source.Connection, owner resources.OwnedSource, scope DetectionScope, connections bool) {
+func appendSnapshotDefinitions(definitions *[]detection.Definition, params map[string]source.Connection, owner resources.OwnedSource, scope Scope, connections bool) {
 	if owner.Suppressed || scope.Scope == "source" && (owner.Missing || string(owner.ID) != scope.SubjectID) {
 		return
 	}
@@ -110,8 +140,8 @@ func appendSnapshotDefinitions(definitions *[]detection.Definition, params map[s
 
 // appendGraphDefinitions adds the definitions one stored reconciliation graph
 // still holds, reading their connections when the caller needs them.
-func appendGraphDefinitions(ctx context.Context, host *WorkspaceService, definitions *[]detection.Definition, params map[string]source.Connection, owner string, scope DetectionScope, connections bool) error {
-	raw, err := host.workspace.ReadSourceGraph(ctx, owner)
+func (s *Service) appendGraphDefinitions(ctx context.Context, definitions *[]detection.Definition, params map[string]source.Connection, owner string, scope Scope, connections bool) error {
+	raw, err := s.ports.ReadSourceGraph(ctx, owner)
 	if err != nil {
 		return err
 	}
@@ -128,21 +158,19 @@ func appendGraphDefinitions(ctx context.Context, host *WorkspaceService, definit
 	if !connections || len(wantNodes) == 0 {
 		return nil
 	}
-	nodes := make(map[string]generation.Node)
-	if _, err := host.config().readTargetNodes(ctx, owner, wantNodes, nodes); err != nil {
+	nodes, err := s.ports.Connections(ctx, owner, wantNodes)
+	if err != nil {
 		return err
 	}
 	for _, node := range nodes {
-		for _, def := range node.Definitions {
-			params[def.ID] = def.Connection
-		}
+		params[node.DefinitionID] = node.Connection
 	}
 	return nil
 }
 
 // appendGraphState adds the present definitions of one source anchor and
 // returns the node IDs whose connections the caller still needs.
-func appendGraphState(definitions *[]detection.Definition, state source.IdentityState, owner string, scope DetectionScope) []string {
+func appendGraphState(definitions *[]detection.Definition, state source.IdentityState, owner string, scope Scope) []string {
 	var wantNodes []string
 	for _, def := range state.Definitions {
 		if !def.Present || !inDetectionScope(scope, owner, def.NodeID, def.ID) {
@@ -154,43 +182,9 @@ func appendGraphState(definitions *[]detection.Definition, state source.Identity
 	return wantNodes
 }
 
-func (s *TasksService) ListDetectionResults(ctx context.Context, scope DetectionScope) Result[[]detection.Result] {
-	if !validDetectionScope(scope) {
-		return problemKey[[]detection.Result]("INVALID_INPUT", "err.detectionresults.invalidInput", nil)
-	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	_, results, err := s.currentResults(ctx, scope)
-	if err != nil {
-		return problemKey[[]detection.Result]("DETECTION_READ_FAILED", "err.detectionresults.detectionReadFailed", nil)
-	}
-	return success(results)
-}
-
-func (s *TasksService) GetDetectionSummary(ctx context.Context, scope DetectionScope) Result[detection.Summary] {
-	if !validDetectionScope(scope) {
-		return problemKey[detection.Summary]("INVALID_INPUT", "err.detectionresults.invalidInput", nil)
-	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	definitions, results, err := s.currentResults(ctx, scope)
-	if err != nil {
-		return problemKey[detection.Summary]("DETECTION_READ_FAILED", "err.detectionresults.detectionReadFailed", nil)
-	}
-	return success(detection.Summarize(definitions, results))
-}
-
-func (s *TasksService) currentResults(ctx context.Context, scope DetectionScope) ([]detection.Definition, []detection.Result, error) {
-	items, _, err := readDetectionDefinitions(ctx, s.workspace, scope, false)
-	if err != nil {
-		return nil, nil, err
-	}
-	w := s.workspace.workspace
-	results, err := w.DetectionResults(ctx, detectionFingerprints(items))
-	return items, results, err
-}
-
-func detectionFingerprints(items []detection.Definition) map[string]string {
+// Fingerprints indexes the current definition fingerprint of every definition,
+// so a result read only keeps rows that still describe the workspace.
+func Fingerprints(items []detection.Definition) map[string]string {
 	fingerprints := make(map[string]string, len(items))
 	for _, item := range items {
 		fingerprints[item.DefinitionID] = item.Fingerprint

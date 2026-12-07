@@ -2,20 +2,22 @@ package desktop
 
 import (
 	"context"
-	"slices"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"relayloom/internal/adapters/probe"
 	detectionapp "relayloom/internal/application/detection"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
-	"relayloom/internal/infrastructure/kernel"
 	"relayloom/locales"
 )
+
+// The three request shapes below are the public RPC contract, so they carry no
+// doc comment: the Wails generator copies one into the committed TypeScript
+// bindings, and the bindings must stay byte-identical across this refactor.
 
 type DetectionScope struct {
 	Scope     string `json:"scope"`
@@ -32,351 +34,239 @@ type RetryDetectionRequest struct {
 	RequestID string `json:"requestId"`
 }
 
+// sourceIdentityDelta is the identity state a source commit replaced, handed to
+// the detection queue so it can probe exactly the definitions that moved.
 type sourceIdentityDelta struct{ prior, next source.IdentityState }
 
 type TasksService struct {
-	workspace      *WorkspaceService
-	gate           *kernel.Gate
-	runner         detectionapp.ProbeRunner
-	wakeup         chan struct{}
-	stopped        chan struct{}
-	pendingID      string
-	releasePending func()
-	// lifecycle guards the cancel handles and the running task id. It is a leaf
-	// mutex: nothing may take workspace.mu while holding it, so shutdown can
-	// stop the active probe even when a caller is holding workspace.mu.
-	lifecycle    sync.Mutex
-	stop         context.CancelFunc
-	activeID     string
-	cancelActive context.CancelFunc
-	taskTimeout  time.Duration
+	workspace *WorkspaceService
+	tasks     *detectionapp.Service
+	// runner overrides the kernel-backed probe the worker builds. Tests set it;
+	// production leaves it nil so the worker resolves the bundled kernel.
+	runner detectionapp.ProbeRunner
 }
 
+// NewTasksService wires the queue over one workspace and starts answering the
+// source and restore hooks the workspace calls.
 func NewTasksService(workspace *WorkspaceService) *TasksService {
-	s := &TasksService{workspace: workspace, gate: &workspace.gate, wakeup: make(chan struct{}, 1), taskTimeout: 30 * time.Second}
-	workspace.background.detection = s.enqueueAutomatic
-	workspace.background.interrupt = func(ctx context.Context) {
-		if _, release := s.takePending(); release != nil {
-			release()
-		}
-		if cancel := s.activeCancel(); cancel != nil {
-			cancel()
-		}
-		_ = s.recoverInterrupted(ctx)
-		s.wake()
+	return newTasksService(workspace, detectionapp.DefaultTaskTimeout)
+}
+
+// newTasksService wires the queue with an explicit batch timeout. The queue
+// itself — planning, task states, execution, cancellation and result reads —
+// lives in application/detection; this service keeps the RPC shapes, the
+// kernel-backed probe the host alone can build, and the activity rows. A
+// production build uses the default timeout; a test that must observe a
+// deadline builds a short one.
+func newTasksService(workspace *WorkspaceService, timeout time.Duration) *TasksService {
+	s := &TasksService{workspace: workspace}
+	s.tasks = detectionapp.New(detectionapp.Dependencies{
+		Ports:       detectionPort{workspace: workspace},
+		Gate:        &workspace.gate,
+		Effects:     detectionEffects{service: s},
+		Runner:      s.probeRunner,
+		Lock:        &workspace.mu,
+		NewID:       func() (string, error) { id, err := uuid.NewRandom(); return id.String(), err },
+		Now:         time.Now,
+		TaskTimeout: timeout,
+	})
+	workspace.background.detection = func(ctx context.Context, sourceID string, delta sourceIdentityDelta) {
+		s.tasks.EnqueueAutomatic(ctx, sourceID, delta.prior, delta.next)
 	}
+	workspace.background.interrupt = s.tasks.Interrupt
 	return s
 }
 
-// activeCancel returns the running probe's cancel handle without needing the
-// workspace mutex.
-func (s *TasksService) activeCancel() context.CancelFunc {
-	_, cancel := s.activeTask()
-	return cancel
+// probeRunner builds the kernel-backed probe for one task. The stager reads the
+// data directory and the trusted binary digest, so it stays on the host; the
+// use case only sees the runner port.
+func (s *TasksService) probeRunner(ctx context.Context, timeout time.Duration) (detectionapp.ProbeRunner, error) {
+	if s.runner != nil {
+		return s.runner, nil
+	}
+	runtime, err := loadRuntimeSettings(ctx, s.workspace.workspace)
+	if err != nil {
+		return nil, err
+	}
+	adapterID, validator := runtime.validator(s.workspace.dataDir)
+	return probe.Runner{
+		Stager:  newKernelStager(validator),
+		Adapter: probe.AdapterForID(adapterID),
+		Timeout: timeout,
+	}, nil
 }
 
+// ServiceStartup recovers the tasks a previous process left pending and starts
+// the worker loop.
 func (s *TasksService) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
-	s.workspace.mu.Lock()
-	err := s.recoverInterrupted(ctx)
-	s.workspace.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	workerCtx, stop := context.WithCancel(ctx)
-	s.stopped = make(chan struct{})
-	s.lifecycle.Lock()
-	s.stop = stop
-	s.lifecycle.Unlock()
-	go func() {
-		defer close(s.stopped)
-		for workerCtx.Err() == nil {
-			if s.runNext(workerCtx) {
-				continue
-			}
-			select {
-			case <-workerCtx.Done():
-				return
-			case <-s.wakeup:
-			}
-		}
-	}()
-	return nil
+	return s.tasks.Start(ctx)
 }
 
 func (s *TasksService) ServiceShutdown() error {
-	s.prepareShutdown()
-	waitShutdown(s.stopped, 2*time.Second)
+	s.tasks.Shutdown()
+	s.tasks.Wait(2 * time.Second)
 	return nil
 }
 
-// prepareShutdown interrupts the queued and running detection without waiting
-// for the worker to notice. A probe started here can hold the kernel gate for
-// the whole task timeout, so quitting cancels it before Wails drains services
-// instead of leaving a kernel child process behind for the relaunch to find.
-//
-// Cancelling must not depend on the workspace mutex: quitting can happen while
-// another goroutine holds it, and a skipped cancel leaves the kernel child
-// running until its timeout. The cancel handles live behind the leaf lifecycle
-// mutex, so they are reachable whatever workspace.mu is doing; only the queued
-// reservation, which lives in workspace state, needs the workspace lock.
-func (s *TasksService) prepareShutdown() {
-	s.lifecycle.Lock()
-	if s.stop != nil {
-		s.stop()
-	}
-	cancel := s.cancelActive
-	s.lifecycle.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if s.workspace.mu.TryLock() {
-		if _, release := s.takePending(); release != nil {
-			release()
-		}
-		s.workspace.mu.Unlock()
-	}
-}
+// prepareShutdown stops the queue and the running probe without waiting for the
+// worker loop. Quitting calls it before the Wails drain so a relaunch cannot
+// find the previous process still holding the kernel reservation.
+func (s *TasksService) prepareShutdown() { s.tasks.Shutdown() }
 
-func (s *TasksService) recoverInterrupted(ctx context.Context) error {
-	w := s.workspace.workspace
-	for _, state := range []string{"queued", "running"} {
-		tasks, err := w.ListDetectionTasks(ctx, state, 256)
-		if err != nil {
-			return err
-		}
-		for _, task := range tasks {
-			task.State, task.Reason, task.FinishedAt = "interrupted", "TASK_INTERRUPTED", timestamp()
-			if err := w.UpdateDetectionTask(ctx, task, state); err != nil {
-				return err
-			}
-			scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
-			params := map[string]string{"reason": activityDetail("TASK_INTERRUPTED")}
-			s.workspace.upsertActivity(ActivityLogEntry{
-				GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-				Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
-				DetailKey: "activity.detection.interrupted", Params: params,
-				Detail: locales.T("activity.detection.interrupted", params), Code: "TASK_INTERRUPTED",
-				SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
-			})
-			s.emitTask(ctx, task)
-		}
-	}
-	return nil
-}
-
-func (s *TasksService) wake() {
-	select {
-	case s.wakeup <- struct{}{}:
-	default:
-	}
-}
+// runNext runs at most one queued task. The worker loop and the detection tests
+// use it to drive the queue without a service lifetime.
+func (s *TasksService) runNext(ctx context.Context) bool { return s.tasks.RunNext(ctx) }
 
 func (s *TasksService) List(ctx context.Context, query DetectionTaskList) Result[[]detectionapp.Task] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	w := s.workspace.workspace
-	tasks, err := w.ListDetectionTasks(ctx, query.State, query.Limit)
-	if err != nil {
-		return problemKey[[]detectionapp.Task]("TASK_READ_FAILED", "err.tasks.taskReadFailed", nil)
+	tasks, failed := s.tasks.List(ctx, query.State, query.Limit)
+	if failed != nil {
+		return detectionFailure[[]detectionapp.Task](failed)
 	}
 	return success(tasks)
 }
 
-func (s *TasksService) getTask(ctx context.Context, request GroupRequest) Result[detectionapp.Task] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	task, _, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
-	if err != nil {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
-	}
-	return success(task)
-}
-
 func (s *TasksService) Cancel(ctx context.Context, request GroupRequest) Result[detectionapp.Task] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	w := s.workspace.workspace
-	task, _, err := w.ReadDetectionTask(ctx, request.ID, false)
-	if err != nil {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
+	task, failed := s.tasks.Cancel(ctx, request.ID)
+	if failed != nil {
+		return detectionFailure[detectionapp.Task](failed)
 	}
-	previous := task.State
-	if previous != "queued" && previous != "running" {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.invalidInput", nil)
-	}
-	task.State, task.Reason, task.FinishedAt = "cancelled", "TASK_CANCELLED", timestamp()
-	if err := w.UpdateDetectionTask(ctx, task, previous); err != nil {
-		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed", nil)
-	}
-	if release := s.takePendingFor(task.ID); release != nil {
-		release()
-	}
-	if id, cancel := s.activeTask(); id == task.ID && cancel != nil {
-		cancel()
-	}
-	scope := DetectionScope{Scope: task.Scope, SubjectID: task.SubjectID}
-	s.workspace.upsertActivity(ActivityLogEntry{
-		GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-		Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
-		DetailKey: "activity.detection.cancelledDetail", Detail: locales.T("activity.detection.cancelledDetail", nil),
-		Code:      "TASK_CANCELLED",
-		SubjectID: task.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
-	})
-	s.emitTask(ctx, task)
 	return success(task)
 }
 
 func (s *TasksService) StartDetection(ctx context.Context, request detectionapp.Request) Result[detectionapp.Task] {
-	if s.gate.Busy() {
-		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
+	task, failed := s.tasks.Enqueue(ctx, request)
+	if failed != nil {
+		return detectionFailure[detectionapp.Task](failed)
 	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	return s.enqueue(ctx, request, nil)
-}
-
-func (s *TasksService) RetryEligibleTask(ctx context.Context, request RetryDetectionRequest) Result[detectionapp.Task] {
-	if s.gate.Busy() {
-		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
-	}
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	task, inputs, err := s.workspace.workspace.ReadDetectionTask(ctx, request.ID, false)
-	if err != nil {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.notFound", nil)
-	}
-	if task.State != "failed" && task.State != "cancelled" && task.State != "interrupted" {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.retryUnavailable", nil)
-	}
-	inputs.Request.RequestID = request.RequestID
-	return s.enqueue(ctx, inputs.Request, nil)
-}
-
-func (s *TasksService) enqueueAutomatic(ctx context.Context, sourceID string, delta sourceIdentityDelta) {
-	prior := make(map[string]string)
-	for _, item := range delta.prior.Definitions {
-		if item.Present {
-			prior[item.ID] = item.Fingerprint
-		}
-	}
-	changed := make(map[string]bool)
-	for _, item := range delta.next.Definitions {
-		if item.Present && prior[item.ID] != item.Fingerprint {
-			changed[item.ID] = true
-		}
-	}
-	if len(changed) == 0 {
-		return
-	}
-	id, err := uuid.NewRandom()
-	if err != nil {
-		return
-	}
-	request := detectionapp.Request{Scope: "source", SubjectID: sourceID, RequestID: id.String()}
-	result := s.enqueue(ctx, request, changed)
-	if result.Error == nil || result.Error.Code != kernel.BusyCode {
-		return
-	}
-	w := s.workspace.workspace
-	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: "source", SubjectID: sourceID, State: "failed",
-		Reason: kernel.BusyCode, Diagnostics: []string{kernel.BusyCode}, FinishedAt: timestamp()}
-	if w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request}) == nil {
-		scope := DetectionScope{Scope: "source", SubjectID: sourceID}
-		params := map[string]string{"reason": activityDetail(kernel.BusyCode)}
-		s.workspace.upsertActivity(ActivityLogEntry{
-			GroupKey: "detection:" + task.ID, Time: timestamp(), Level: "warning", Category: "detection",
-			Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
-			DetailKey: "activity.detection.skipped", Params: params,
-			Detail: locales.T("activity.detection.skipped", params), Code: kernel.BusyCode,
-			SubjectID: sourceID, Subject: detectionSubjectName(ctx, w, scope),
-		})
-		s.emitTask(ctx, task)
-	}
-}
-
-func (s *TasksService) enqueue(ctx context.Context, request detectionapp.Request, limitDefinitions map[string]bool) Result[detectionapp.Task] {
-	release, ok := s.gate.TryLock()
-	if !ok {
-		return problemKey[detectionapp.Task](kernel.BusyCode, "err.kernel.busy", nil)
-	}
-	defer func() {
-		if release != nil {
-			release()
-		}
-	}()
-	scope := DetectionScope{Scope: request.Scope, SubjectID: request.SubjectID}
-	if !validDetectionScope(scope) || len(request.RequestID) == 0 || len(request.RequestID) > 128 || len(request.EndpointIDs) > 16 ||
-		strings.ContainsFunc(request.RequestID, func(c rune) bool { return c < 33 || c > 126 }) {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.scopeOrRequestInvalid", nil)
-	}
-	w := s.workspace.workspace
-	old, prior, err := w.ReadDetectionTask(ctx, request.RequestID, true)
-	if err == nil {
-		if prior.Request.Scope != request.Scope || prior.Request.SubjectID != request.SubjectID || !slices.Equal(prior.Request.EndpointIDs, request.EndpointIDs) {
-			return problemKey[detectionapp.Task]("REVISION_CONFLICT", "err.tasks.revisionConflict", nil)
-		}
-		return success(old)
-	}
-	if !notFoundError(err) {
-		return problemKey[detectionapp.Task]("TASK_READ_FAILED", "err.tasks.existingRequestReadFailed", nil)
-	}
-	runtime, err := loadRuntimeSettings(ctx, w)
-	if err != nil {
-		return problemKey[detectionapp.Task]("WORKSPACE_UNAVAILABLE", "err.tasks.workspaceUnavailable", nil)
-	}
-	endpoints, ok := requestedEndpoints(runtime, request.EndpointIDs)
-	if !ok {
-		return problemKey[detectionapp.Task]("INVALID_INPUT", "err.tasks.endpointInvalid", nil)
-	}
-	definitions, _, err := readDetectionDefinitions(ctx, s.workspace, scope, false)
-	if err != nil {
-		return problemKey[detectionapp.Task]("SOURCE_READ_FAILED", "err.tasks.sourceReadFailed", nil)
-	}
-	if limitDefinitions != nil {
-		definitions = slices.DeleteFunc(definitions, func(d detection.Definition) bool { return !limitDefinitions[d.DefinitionID] })
-	}
-	if len(definitions) == 0 {
-		return problemKey[detectionapp.Task]("NOT_FOUND", "err.tasks.noDetectableDefinition", nil)
-	}
-	total := len(definitions) * len(endpoints)
-	if total > 32000 {
-		return problemKey[detectionapp.Task]("LIMIT_EXCEEDED", "err.tasks.limitExceeded", nil)
-	}
-	id, err := uuid.NewRandom()
-	if err != nil {
-		return problemKey[detectionapp.Task]("INTERNAL_ERROR", "err.tasks.internalError", nil)
-	}
-	task := detectionapp.Task{ID: id.String(), Kind: "detection", Scope: request.Scope, SubjectID: request.SubjectID, State: "queued", Total: total, Diagnostics: []string{}}
-	if err := w.PutDetectionTask(ctx, task, detectionapp.Inputs{Request: request, Definitions: definitions, Endpoints: endpoints}); err != nil {
-		return problemKey[detectionapp.Task]("TASK_SAVE_FAILED", "err.tasks.queueUnavailable", nil)
-	}
-	s.reservePending(task.ID, release)
-	release = nil // the worker or queued cancellation now owns the reservation
-	params := map[string]string{"total": strconv.Itoa(total)}
-	s.workspace.upsertActivity(ActivityLogEntry{
-		GroupKey: "detection:" + task.ID, Time: timestamp(), StartedAt: timestamp(),
-		Level: "info", Category: "detection", Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
-		DetailKey: "activity.detection.queued", Params: params, Detail: locales.T("activity.detection.queued", params),
-		SubjectID: request.SubjectID, Subject: detectionSubjectName(ctx, w, scope),
-	})
-	s.emitTask(ctx, task)
-	s.wake()
 	return success(task)
 }
 
-// requestedEndpoints always returns the one effective endpoint. Legacy callers
-// may still send "default" (or an empty list); any other ID is rejected.
-func requestedEndpoints(runtime runtimeSettings, ids []string) ([]detection.Endpoint, bool) {
-	for _, id := range ids {
-		if id != "" && id != defaultEndpointID {
-			return nil, false
-		}
+func (s *TasksService) RetryEligibleTask(ctx context.Context, request RetryDetectionRequest) Result[detectionapp.Task] {
+	task, failed := s.tasks.Retry(ctx, request.ID, request.RequestID)
+	if failed != nil {
+		return detectionFailure[detectionapp.Task](failed)
 	}
-	return []detection.Endpoint{runtime.detectionEndpoint()}, true
+	return success(task)
 }
 
-func timestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func (s *TasksService) ListDetectionResults(ctx context.Context, scope DetectionScope) Result[[]detection.Result] {
+	results, failed := s.tasks.Results(ctx, detectionScope(scope))
+	if failed != nil {
+		return detectionFailure[[]detection.Result](failed)
+	}
+	return success(results)
+}
 
+func (s *TasksService) GetDetectionSummary(ctx context.Context, scope DetectionScope) Result[detection.Summary] {
+	summary, failed := s.tasks.Summary(ctx, detectionScope(scope))
+	if failed != nil {
+		return detectionFailure[detection.Summary](failed)
+	}
+	return success(summary)
+}
+
+// detectionScope maps the RPC scope onto the use-case scope.
+func detectionScope(scope DetectionScope) detectionapp.Scope {
+	return detectionapp.Scope{Scope: scope.Scope, SubjectID: scope.SubjectID}
+}
+
+// detectionFailure maps one detection refusal onto the RPC code, dictionary key
+// and conflict shape the transport has always returned. The use case names the
+// theme; this file owns the user-facing text.
+func detectionFailure[T any](failed *detectionapp.Failure) Result[T] {
+	switch failed.Kind {
+	case detectionapp.FailureBusy:
+		return problemKey[T]("KERNEL_BUSY", "err.kernel.busy", nil)
+	case detectionapp.FailureInvalidRequest:
+		return problemKey[T]("INVALID_INPUT", "err.tasks.scopeOrRequestInvalid", nil)
+	case detectionapp.FailureRevisionConflict:
+		return problemKey[T]("REVISION_CONFLICT", "err.tasks.revisionConflict", nil)
+	case detectionapp.FailureRequestRead:
+		return problemKey[T]("TASK_READ_FAILED", "err.tasks.existingRequestReadFailed", nil)
+	case detectionapp.FailureTaskList:
+		return problemKey[T]("TASK_READ_FAILED", "err.tasks.taskReadFailed", nil)
+	case detectionapp.FailureTaskSave:
+		return problemKey[T]("TASK_SAVE_FAILED", "err.tasks.queueUnavailable", nil)
+	case detectionapp.FailureTaskUpdate:
+		return problemKey[T]("TASK_SAVE_FAILED", "err.tasks.taskSaveFailed", nil)
+	case detectionapp.FailureTaskNotFound:
+		return problemKey[T]("NOT_FOUND", "err.tasks.notFound", nil)
+	case detectionapp.FailureCancelState:
+		return problemKey[T]("INVALID_INPUT", "err.tasks.invalidInput", nil)
+	case detectionapp.FailureRetryState:
+		return problemKey[T]("INVALID_INPUT", "err.tasks.retryUnavailable", nil)
+	case detectionapp.FailureWorkspace:
+		return problemKey[T]("WORKSPACE_UNAVAILABLE", "err.tasks.workspaceUnavailable", nil)
+	case detectionapp.FailureEndpoint:
+		return problemKey[T]("INVALID_INPUT", "err.tasks.endpointInvalid", nil)
+	case detectionapp.FailureSourceRead:
+		return problemKey[T]("SOURCE_READ_FAILED", "err.tasks.sourceReadFailed", nil)
+	case detectionapp.FailureNoDefinition:
+		return problemKey[T]("NOT_FOUND", "err.tasks.noDetectableDefinition", nil)
+	case detectionapp.FailureLimit:
+		return problemKey[T]("LIMIT_EXCEEDED", "err.tasks.limitExceeded", nil)
+	case detectionapp.FailureInvalidScope:
+		return problemKey[T]("INVALID_INPUT", "err.detectionresults.invalidInput", nil)
+	case detectionapp.FailureResultRead:
+		return problemKey[T]("DETECTION_READ_FAILED", "err.detectionresults.detectionReadFailed", nil)
+	default:
+		return problemKey[T]("INTERNAL_ERROR", "err.tasks.internalError", nil)
+	}
+}
+
+// detectionEffects renders the host side of one task change: the grouped
+// activity row the activity page shows and the two change events the frontend
+// refreshes on. The use case decides when each runs; this type only performs it
+// and never takes the workspace lock the use case may already hold.
+type detectionEffects struct{ service *TasksService }
+
+func (e detectionEffects) TaskChanged(ctx context.Context, change detectionapp.Change) {
+	scope := DetectionScope{Scope: change.Task.Scope, SubjectID: change.Task.SubjectID}
+	workspace := e.service.workspace
+	subject := func() string { return detectionSubjectName(ctx, workspace.workspace, scope) }
+	switch change.Stage {
+	case detectionapp.StageQueued:
+		params := map[string]string{"total": strconv.Itoa(change.Task.Total)}
+		workspace.upsertActivity(ActivityLogEntry{
+			GroupKey: "detection:" + change.Task.ID, Time: timestamp(), StartedAt: timestamp(),
+			Level: "info", Category: "detection", Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+			DetailKey: "activity.detection.queued", Params: params, Detail: locales.T("activity.detection.queued", params),
+			SubjectID: change.Task.SubjectID, Subject: subject(),
+		})
+	case detectionapp.StageSkipped:
+		params := map[string]string{"reason": activityDetail(change.Task.Reason)}
+		workspace.upsertActivity(ActivityLogEntry{
+			GroupKey: "detection:" + change.Task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+			Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+			DetailKey: "activity.detection.skipped", Params: params,
+			Detail: locales.T("activity.detection.skipped", params), Code: change.Task.Reason,
+			SubjectID: change.Task.SubjectID, Subject: subject(),
+		})
+	case detectionapp.StageCancelled:
+		workspace.upsertActivity(ActivityLogEntry{
+			GroupKey: "detection:" + change.Task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+			Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+			DetailKey: "activity.detection.cancelledDetail", Detail: locales.T("activity.detection.cancelledDetail", nil),
+			Code:      change.Task.Reason,
+			SubjectID: change.Task.SubjectID, Subject: subject(),
+		})
+	case detectionapp.StageInterrupted:
+		params := map[string]string{"reason": activityDetail(change.Task.Reason)}
+		workspace.upsertActivity(ActivityLogEntry{
+			GroupKey: "detection:" + change.Task.ID, Time: timestamp(), Level: "warning", Category: "detection",
+			Title: detectionActivityTitle(scope), TitleKey: detectionActivityTitleKey(scope),
+			DetailKey: "activity.detection.interrupted", Params: params,
+			Detail: locales.T("activity.detection.interrupted", params), Code: change.Task.Reason,
+			SubjectID: change.Task.SubjectID, Subject: subject(),
+		})
+	case detectionapp.StageFinished:
+		workspace.upsertActivity(detectionOutcome(ctx, workspace.workspace, change.Task, change.Definitions))
+	case detectionapp.StageStarted, detectionapp.StageProgress:
+	}
+	e.service.emitTask(ctx, change.Task)
+}
+
+// emitTask publishes the two change events a task transition wakes the UI with.
 func (s *TasksService) emitTask(ctx context.Context, task detectionapp.Task) {
 	if app := application.Get(); app != nil {
 		settings, _ := s.workspace.workspace.Settings(ctx)

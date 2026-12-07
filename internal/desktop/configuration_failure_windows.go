@@ -24,6 +24,8 @@ func configurationFailure[T any](failed *configurations.Failure) Result[T] {
 		return problemKey[T]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
 	case configurations.FailureConfigRead:
 		return problemKey[T]("RESOURCE_READ_FAILED", "err.configurations.configReadFailed", nil)
+	case configurations.FailureConfigResourceRead:
+		return problemKey[T]("RESOURCE_READ_FAILED", "err.configurations.configResourceReadFailed", nil)
 	case configurations.FailureResourceRead:
 		return problemKey[T]("RESOURCE_READ_FAILED", "err.configurations.resourceReadFailed", nil)
 	case configurations.FailureOutboundsRead:

@@ -26,7 +26,9 @@ type fakeDraftPorts struct {
 	revision    int64
 	saveErr     error
 	deleteErr   error
+	catalogErr  error
 	saved       []savedDefinition
+	committed   []configurations.ConfigurationImportCommit
 	deleted     []string
 	deleteSeen  int64
 	nextSavedID string
@@ -51,6 +53,9 @@ func (p *fakeDraftPorts) Configurations(context.Context) ([]resources.Configurat
 }
 
 func (p *fakeDraftPorts) WorkspaceCatalog(context.Context) (resources.WorkspaceCatalog, error) {
+	if p.catalogErr != nil {
+		return resources.WorkspaceCatalog{}, p.catalogErr
+	}
 	return p.catalog, nil
 }
 
@@ -99,6 +104,17 @@ func (p *fakeDraftPorts) SaveConfiguration(_ context.Context, config resources.C
 	config.Revision = p.nextSavedID
 	p.configs[config.ID] = config
 	p.saved = append(p.saved, savedDefinition{config: config, previous: previous})
+	return config, nil
+}
+
+func (p *fakeDraftPorts) CommitConfigurationImport(_ context.Context, commit configurations.ConfigurationImportCommit) (resources.Configuration, error) {
+	if p.saveErr != nil {
+		return resources.Configuration{}, p.saveErr
+	}
+	p.committed = append(p.committed, commit)
+	config := commit.Configuration
+	config.Revision = p.nextSavedID
+	p.configs[config.ID] = config
 	return config, nil
 }
 

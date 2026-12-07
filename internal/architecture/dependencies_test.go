@@ -51,6 +51,32 @@ func listPackages(t *testing.T, patterns ...string) []listedPackage {
 	return packages
 }
 
+// TestApplicationAvoidsHostFrameworks keeps the reusable backend free of the
+// Wails transport and of the host packages that would drag a desktop runtime
+// into a headless assembly. TestCoreDependencyDirection already forbids the
+// local layers; this pins the external framework too, so a future host can
+// assemble the use cases without importing the Windows application shell.
+func TestApplicationAvoidsHostFrameworks(t *testing.T) {
+	forbidden := []string{
+		"github.com/wailsapp/",
+		"relayloom/internal/desktop",
+		"relayloom/internal/infrastructure",
+		"relayloom/internal/adapters",
+	}
+	for _, pkg := range listPackages(t) {
+		if !strings.HasPrefix(pkg.ImportPath, "relayloom/internal/application") {
+			continue
+		}
+		for _, dependency := range pkg.Imports {
+			for _, prefix := range forbidden {
+				if strings.HasPrefix(dependency, prefix) {
+					t.Errorf("%s imports %s, but the reusable backend must assemble without a host", pkg.ImportPath, dependency)
+				}
+			}
+		}
+	}
+}
+
 // TestCoreDependencyDirection keeps domain and application free of I/O: they
 // may reach only each other and the pure standard library. os, os/exec and
 // io/fs are I/O packages even though they are not in the net/database families,
@@ -152,11 +178,14 @@ func goEnvWithoutTargetFlags() []string {
 	return env
 }
 
-// TestSQLiteRepositoryCompilesForCandidateHosts pins the workspace boundary:
-// the SQLite repository must build with no Windows host present so a future
-// Linux, macOS or Android host can assemble it unchanged. Compiling proves the
-// package dependencies are portable; it is not a native run.
-func TestSQLiteRepositoryCompilesForCandidateHosts(t *testing.T) {
+// TestReusableBackendCompilesForCandidateHosts pins the reusable backend
+// boundary: the domain, the use cases, the adapters and the SQLite repository
+// must build with no Windows host present, so a future Linux, macOS or Android
+// host can assemble them unchanged. The desktop package is Windows-only, so a
+// successful build is the independent-assembly check the entry point needs;
+// compiling proves the package dependencies are portable, it is not a native
+// run.
+func TestReusableBackendCompilesForCandidateHosts(t *testing.T) {
 	targets := []struct {
 		goos   string
 		goarch string
@@ -168,7 +197,9 @@ func TestSQLiteRepositoryCompilesForCandidateHosts(t *testing.T) {
 	for _, target := range targets {
 		t.Run(target.goos+"_"+target.goarch, func(t *testing.T) {
 			t.Parallel()
-			cmd := exec.Command("go", "build", "-mod=readonly", "./internal/infrastructure/sqlite")
+			cmd := exec.Command("go", "build", "-mod=readonly",
+				"./internal/domain/...", "./internal/application/...", "./internal/adapters/...",
+				"./internal/infrastructure/sqlite")
 			cmd.Dir = "../.."
 			cmd.Env = append(goEnvWithoutTargetFlags(),
 				"GOOS="+target.goos,

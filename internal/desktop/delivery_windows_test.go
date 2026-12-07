@@ -187,12 +187,33 @@ func TestExportAndSubscriptionShareOnePublishedArtifact(t *testing.T) {
 	}
 }
 
+// servedURL names the URL the delivery readers poll. A rotation replaces it in
+// place, so every reader follows the credential the workspace currently serves
+// instead of polling a revoked one for the whole window.
+type servedURL struct {
+	mu   sync.RWMutex
+	link string
+}
+
+func (u *servedURL) store(link string) {
+	u.mu.Lock()
+	u.link = link
+	u.mu.Unlock()
+}
+
+func (u *servedURL) load() string {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+	return u.link
+}
+
 // startDeliveryReaders drives loopback reads from several goroutines until the
 // returned stop function runs. Every answered read must carry the complete
 // artifact: a reader must never see half of a publication or half of a rotated
-// credential. It reports how many reads were served, so the caller can prove
-// the window under test actually overlapped reads.
-func startDeliveryReaders(t *testing.T, ctx context.Context, fixture *deliveryFixture, link string, want []byte) (func(), <-chan string, *atomic.Int64) {
+// credential. A 404 is allowed because a rotation or a removal can revoke the
+// URL between the load and the request. It reports how many reads were served,
+// so the caller can prove the window under test actually overlapped reads.
+func startDeliveryReaders(t *testing.T, ctx context.Context, fixture *deliveryFixture, link *servedURL, want []byte) (func(), <-chan string, *atomic.Int64) {
 	t.Helper()
 	stop := make(chan struct{})
 	failures := make(chan string, 4)
@@ -208,7 +229,7 @@ func startDeliveryReaders(t *testing.T, ctx context.Context, fixture *deliveryFi
 					return
 				default:
 				}
-				code, _, body, err := fixture.tryGet(ctx, link)
+				code, _, body, err := fixture.tryGet(ctx, link.load())
 				switch {
 				case err != nil:
 					failures <- fmt.Sprintf("read failed: %v", err)
@@ -239,8 +260,16 @@ func startDeliveryReaders(t *testing.T, ctx context.Context, fixture *deliveryFi
 // change under test overlaps real reads instead of passing on an empty window.
 func waitServed(t *testing.T, served *atomic.Int64) {
 	t.Helper()
+	waitServedAbove(t, served, 0)
+}
+
+// waitServedAbove blocks until one more read than from completed. A caller that
+// stores a fresh URL first and then waits for from+1 proves the read it
+// observed targeted the URL that was current before the next change.
+func waitServedAbove(t *testing.T, served *atomic.Int64, from int64) {
+	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
-	for served.Load() == 0 {
+	for served.Load() <= from {
 		if time.Now().After(deadline) {
 			t.Fatal("readers did not complete a read before the change")
 		}
@@ -258,15 +287,18 @@ func TestSubscriptionReadsStayWholeWhileCredentialsRotate(t *testing.T) {
 	fixture := newDeliveryFixture(t, ctx, "mihomo")
 	target := fixture.config.Targets[0]
 	req := GroupRequest{ID: target.ID}
-	link := fixture.authorize(t, ctx, target.ID)
-	_, published := fixture.get(t, ctx, link, http.StatusOK)
+	link := &servedURL{}
+	link.store(fixture.authorize(t, ctx, target.ID))
+	_, published := fixture.get(t, ctx, link.load(), http.StatusOK)
 
 	stopRotating, rotationFailures, rotatedReads := startDeliveryReaders(t, ctx, fixture, link, published)
-	waitServed(t, rotatedReads)
 	for range 4 {
+		// Wait for a read against the URL that is about to be revoked, so every
+		// rotation races a real 200-byte read instead of a 404 poll.
+		waitServedAbove(t, rotatedReads, rotatedReads.Load())
 		requireGenerationResult(t, fixture.configs.ResetSubscriptionCredential(ctx, req))
-		link = *requireGenerationResult(t, fixture.configs.GetSubscriptionURL(ctx, req))
-		if _, _, _, err := fixture.tryGet(ctx, link); err != nil {
+		link.store(*requireGenerationResult(t, fixture.configs.GetSubscriptionURL(ctx, req)))
+		if _, _, _, err := fixture.tryGet(ctx, link.load()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,7 +324,7 @@ func TestSubscriptionReadsStayWholeWhileCredentialsRotate(t *testing.T) {
 			t.Fatalf("%s: no read completed while the workspace changed", name)
 		}
 	}
-	fixture.get(t, ctx, link, http.StatusNotFound)
+	fixture.get(t, ctx, link.load(), http.StatusNotFound)
 	if result := fixture.configs.exportArtifactToPath(ctx, ArtifactExport{
 		TargetID: target.ID, ExpectedDigest: strings.Repeat("0", 64), ConfirmSecrets: true,
 	}, filepath.Join(t.TempDir(), "removed.yaml")); result.OK || result.Error.Code != "ARTIFACT_MISSING" {

@@ -18,6 +18,9 @@ type DraftPorts interface {
 	RoutingPolicies(ctx context.Context) ([]resources.RoutingPolicy, error)
 	Revision(ctx context.Context) (int64, error)
 	SaveConfiguration(ctx context.Context, config resources.Configuration, previous *resources.Configuration) (resources.Configuration, error)
+	// CommitConfigurationImport writes a configuration together with the
+	// private policies a copy cloned with it, as one transaction.
+	CommitConfigurationImport(ctx context.Context, commit ConfigurationImportCommit) (resources.Configuration, error)
 	DeleteConfiguration(ctx context.Context, id string, expectedSeq int64) (string, error)
 }
 
@@ -28,6 +31,7 @@ type FailureKind string
 
 const (
 	FailureConfigRead           FailureKind = "config-read"
+	FailureConfigResourceRead   FailureKind = "config-resource-read"
 	FailureResourceRead         FailureKind = "resource-read"
 	FailureOutboundsRead        FailureKind = "outbounds-read"
 	FailureImpactCompute        FailureKind = "impact-compute"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,7 +18,6 @@ import (
 	"relayloom/internal/application/generationruntime"
 	"relayloom/internal/domain/resources"
 	deliveryserver "relayloom/internal/infrastructure/delivery"
-	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
 
@@ -211,6 +209,11 @@ func (s *ConfigService) Create(ctx context.Context, draft ConfigDraft) Result[re
 }
 
 func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[resources.Configuration] {
+	// The transport keeps the request preconditions — the stored read, the
+	// revision the caller saw and the name rule the snapshot branch has always
+	// applied; the identity remap and the atomic policy clone live in the
+	// definition lifecycle. No doc comment above: the Wails generator copies one
+	// into the committed bindings.
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	old, err := s.configuration(ctx, request.ID)
@@ -223,99 +226,17 @@ func (s *ConfigService) Copy(ctx context.Context, request GroupEdit) Result[reso
 	if old.Revision != request.ExpectedRevision {
 		return problemKey[resources.Configuration]("REVISION_CONFLICT", "err.configurations.revisionConflict", nil)
 	}
-	if old.Snapshot != nil {
-		return s.copyOwnedConfiguration(ctx, *old, request.Name)
+	// The legacy shape has never validated the requested name, so only the
+	// snapshot branch keeps the check the transport always made.
+	if old.Snapshot != nil && !validSourceName(strings.TrimSpace(request.Name)) {
+		return invalidConfigurationChange("INVALID_INPUT")
 	}
-	catalog, err := s.workspace.workspace.WorkspaceCatalog(ctx)
-	if err != nil {
-		return problemKey[resources.Configuration]("RESOURCE_READ_FAILED", "err.configurations.configResourceReadFailed", nil)
+	saved, failed := s.drafts.Copy(ctx, *old, request.Name, timestamp())
+	if failed != nil {
+		return configurationFailure[resources.Configuration](failed)
 	}
-	id, err := uuid.NewRandom()
-	if err != nil {
-		return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.internalError", nil)
-	}
-	copied := *old
-	copied.ID, copied.Name = id.String(), request.Name
-	copied.Scope = slices.Clone(old.Scope)
-	copied.Groups = slices.Clone(old.Groups)
-	for i := range copied.Groups {
-		copied.Groups[i].Members = slices.Clone(copied.Groups[i].Members)
-		if copied.Groups[i].Selected != nil {
-			sel := *copied.Groups[i].Selected
-			copied.Groups[i].Selected = &sel
-		}
-	}
-	copied.Targets = slices.Clone(old.Targets)
-	copied.ConnectionPreferences = slices.Clone(old.ConnectionPreferences)
-	// This path shares workspace groups and nodes, so refs keep their identity;
-	// the copied configuration only needs its own binding slice.
-	copied.RuleSetDownloads = slices.Clone(old.RuleSetDownloads)
-
-	var clonedRP *resources.RoutingPolicy
-	if old.RoutingPolicyRef != "" {
-		if rp, err := s.workspace.workspace.RoutingPolicy(ctx, old.RoutingPolicyRef); err == nil {
-			cp := rp
-			cp.ID = uuid.NewString()
-			cp.ConfigID = copied.ID
-			cp.Revision = ""
-			cp.UpdatedAt = timestamp()
-			cp.LocalRules = cloneRoutingRules(rp.LocalRules)
-			cp.SubscriptionRules = cloneRoutingRules(rp.SubscriptionRules)
-			if rp.Origin != nil {
-				o := *rp.Origin
-				cp.Origin = &o
-			}
-			copied.RoutingPolicyRef = cp.ID
-			clonedRP = &cp
-		}
-	}
-	var clonedDP *resources.DnsPolicy
-	if old.DnsPolicyRef != "" {
-		if dp, err := s.workspace.workspace.DnsPolicy(ctx, old.DnsPolicyRef); err == nil {
-			cp := dp
-			cp.ID = uuid.NewString()
-			cp.ConfigID = copied.ID
-			cp.Revision = ""
-			cp.UpdatedAt = timestamp()
-			cp.LocalDNS = cloneDNSDefinition(dp.LocalDNS)
-			cp.SubscriptionDNS = cloneDNSDefinition(dp.SubscriptionDNS)
-			if dp.Origin != nil {
-				o := *dp.Origin
-				cp.Origin = &o
-			}
-			copied.DnsPolicyRef = cp.ID
-			clonedDP = &cp
-		}
-	}
-
-	targetIDs := make(map[string]string, len(copied.Targets))
-	for i := range copied.Targets {
-		tid, err := uuid.NewRandom()
-		if err != nil {
-			return problemKey[resources.Configuration]("INTERNAL_ERROR", "err.configurations.targetIDAllocateFailed", nil)
-		}
-		targetIDs[copied.Targets[i].ID] = tid.String()
-		copied.Targets[i].ID = tid.String()
-	}
-	for i := range copied.ConnectionPreferences {
-		copied.ConnectionPreferences[i].TargetID = targetIDs[copied.ConnectionPreferences[i].TargetID]
-	}
-	if result := resources.ValidateConfiguration(catalog, copied, resources.ConfigurationOptions{Previous: &copied}); !result.OK() {
-		return validationProblem[resources.Configuration](result)
-	}
-	if clonedRP == nil && clonedDP == nil {
-		return s.persist(ctx, copied, nil)
-	}
-	committed, err := s.workspace.workspace.CommitConfigurationImport(ctx, sqlite.ConfigurationImportCommit{
-		Configuration: copied,
-		RoutingPolicy: clonedRP,
-		DnsPolicy:     clonedDP,
-	})
-	if err != nil {
-		return problemKey[resources.Configuration]("CONFIG_SAVE_FAILED", "err.configurations.configWriteFailed", nil)
-	}
-	emitResourceDefinition("configuration", committed.Configuration.ID, committed.Configuration.Revision)
-	return success(committed.Configuration)
+	emitResourceDefinition("configuration", saved.ID, saved.Revision)
+	return success(saved)
 }
 
 func (s *ConfigService) Update(ctx context.Context, draft ConfigDraft) Result[resources.Configuration] {

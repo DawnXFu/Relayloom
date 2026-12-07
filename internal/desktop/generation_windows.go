@@ -9,7 +9,6 @@ import (
 	"relayloom/internal/adapters/target/uri"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
-	"relayloom/internal/domain/source"
 )
 
 // preflightTarget returns only diagnostic codes and selection identities.
@@ -55,10 +54,6 @@ func (s *ConfigService) resolveURI(ctx context.Context, config resources.Configu
 	return s.generationService.Nodes(ctx, config, target, previous, s.generationService.Compiler(target.Format).Compatible)
 }
 
-func (s *ConfigService) resolveNodes(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string, compatible func(source.Connection) bool) (generation.Snapshot, []generation.Diagnostic, error) {
-	return s.generationService.Nodes(ctx, config, target, previous, compatible)
-}
-
 // compileTarget resolves and renders the workspace snapshot. Preflight uses it
 // for preflight and tests. The generation runtime also applies a size limit
 // before publication.
@@ -72,10 +67,6 @@ var targetCompilers = generation.NewCompilerRegistry(
 	singbox.Compiler{},
 	uri.Compiler{},
 )
-
-func (s *ConfigService) resolveTarget(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.FullSnapshot, []generation.Diagnostic, error) {
-	return s.generationService.Target(ctx, config, target, previous)
-}
 
 func projectConfigurationMembers(config resources.Configuration, target resources.Target) (resources.Configuration, []generation.Diagnostic) {
 	return generation.ProjectMembers(config, target)

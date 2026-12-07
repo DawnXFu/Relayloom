@@ -203,6 +203,9 @@ func (s *Service) ReadExport(ctx context.Context, request ExportRequest) (Export
 	}
 	state, err := s.ports.PublishedState(ctx, request.TargetID)
 	if err != nil || len(state.Artifact) == 0 {
+		// A failed decode can still have filled the artifact field before it
+		// reported the error, so the bytes are wiped on the refusal path too.
+		clear(state.Artifact)
 		return Export{}, failure(FailureArtifactMissing)
 	}
 	sum := sha256.Sum256(state.Artifact)
