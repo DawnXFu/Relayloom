@@ -192,17 +192,16 @@ func TestServerShutdownLatchesAgainstBind(t *testing.T) {
 	}
 }
 
-func TestTokensEqualComparesWholeTokens(t *testing.T) {
-	a := make([]byte, 32)
-	b := make([]byte, 32)
-	if !TokensEqual(a, b) {
-		t.Fatal("identical tokens differ")
+func TestURLMatchesTheRouteAServerServes(t *testing.T) {
+	ctx := t.Context()
+	secret := make([]byte, 32)
+	secret[0] = 11
+	_, port := newBoundServer(t, (&stubProvider{token: secret, content: []byte("x"), media: "text/plain"}).provide)
+	link := URL(port, secret)
+	if want := "http://" + Endpoint(port) + "/s/" + base64.RawURLEncoding.EncodeToString(secret); link != want {
+		t.Fatalf("URL = %q, want %q", link, want)
 	}
-	b[31] = 1
-	if TokensEqual(a, b) {
-		t.Fatal("different tokens match")
-	}
-	if TokensEqual(a, a[:31]) {
-		t.Fatal("truncated token matches")
+	if status, _, body := call(t, ctx, http.MethodGet, link); status != http.StatusOK || string(body) != "x" {
+		t.Fatalf("URL was not servable: %d %q", status, body)
 	}
 }

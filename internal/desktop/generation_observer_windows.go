@@ -64,27 +64,3 @@ func (o generationObserver) Published(publication generationruntime.Publication)
 	event.Type = "diagnostics.changed"
 	app.Event.Emit(event.Type, event)
 }
-
-// targetFormatLabel names one output format in the activity row. Product names
-// such as "Mihomo YAML" stay untranslated; only the node-list format has a
-// dictionary entry.
-func targetFormatLabel(format string) string {
-	switch format {
-	case "mihomo":
-		return "Mihomo YAML"
-	case "singbox":
-		return "sing-box JSON"
-	case "uri_base64":
-		return locales.T("delivery.formatNodes", nil)
-	}
-	return format
-}
-
-// targetFormatLabelKey carries the dictionary key for the labels that
-// translate; product names such as "Mihomo YAML" stay as they are.
-func targetFormatLabelKey(format string) string {
-	if format == "uri_base64" {
-		return "delivery.formatNodes"
-	}
-	return ""
-}

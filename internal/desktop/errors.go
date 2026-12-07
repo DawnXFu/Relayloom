@@ -10,6 +10,7 @@ import (
 	"errors"
 
 	"relayloom/internal/application/configurations"
+	"relayloom/internal/application/delivery"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/application/policies"
 	"relayloom/internal/infrastructure/sqlite"
@@ -118,4 +119,31 @@ func rejectionResult[T any](rejection *configurations.Rejection) Result[T] {
 		return validationProblem[T](*rejection.Validation)
 	}
 	return validationCodeProblem[T](rejection.Code)
+}
+
+// deliveryFailure maps one delivery refusal onto the RPC code, dictionary key
+// and conflict shape the transport has always returned. The use case names the
+// theme; this file owns the user-facing text.
+func deliveryFailure[T any](failed *delivery.Failure) Result[T] {
+	switch failed.Kind {
+	case delivery.FailureConfirmation:
+		return problemKey[T]("CONFIRMATION_REQUIRED", "err.export.confirmationRequired", nil)
+	case delivery.FailureArtifactMissing:
+		return problemKey[T]("ARTIFACT_MISSING", "err.export.artifactMissing", nil)
+	case delivery.FailureDigest:
+		return problemKey[T]("REVISION_CONFLICT", "err.export.revisionConflict", nil)
+	case delivery.FailureInvalidTarget:
+		return problemKey[T]("INVALID_INPUT", "err.subscription.invalidInput", nil)
+	case delivery.FailureRead:
+		return problemKey[T]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryReadFailed", nil)
+	case delivery.FailureSave:
+		return problemKey[T]("DELIVERY_UNAVAILABLE", "err.subscription.deliverySaveFailed", nil)
+	case delivery.FailureUpdating:
+		return configurationConflict[T]("CONFIGURATION_UPDATING", "")
+	default:
+		// FailureInternal, and a served refusal that never reaches the transport
+		// (the listener answers it as not-found): report the generic internal
+		// failure instead of inventing a message.
+		return problemKey[T]("INTERNAL_ERROR", "err.subscription.internalError", nil)
+	}
 }

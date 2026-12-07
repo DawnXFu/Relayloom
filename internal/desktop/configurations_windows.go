@@ -14,10 +14,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/application/configurations"
+	"relayloom/internal/application/delivery"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/application/generationruntime"
 	"relayloom/internal/domain/resources"
-	"relayloom/internal/infrastructure/delivery"
+	deliveryserver "relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
 	"relayloom/locales"
 )
@@ -47,8 +48,12 @@ type ConfigService struct {
 	refreshingConfigs map[string]*configurationRefresh
 	// subscriptions owns the loopback delivery endpoint; subscriptionMu guards
 	// the credentials it serves independently of the workspace mutex.
-	subscriptions  *delivery.Server
+	subscriptions  *deliveryserver.Server
 	subscriptionMu sync.RWMutex
+	// artifactDelivery owns artifact selection, digest verification and the
+	// subscription credential lifecycle. It reads the same published state the
+	// generation runtime writes.
+	artifactDelivery *delivery.Service
 	// subscriptionActive and subscriptionPort are guarded by workspace.mu: they
 	// are workspace state, read by the diagnostic collector under that lock.
 	subscriptionPort   int
@@ -83,7 +88,8 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 		allocateConfigurationID,
 		func(id string) bool { return s.refreshingConfigs[id] != nil },
 	)
-	s.subscriptions = delivery.NewServer(s.subscriptionContent)
+	s.subscriptions = deliveryserver.NewServer(s.subscriptionContent)
+	s.artifactDelivery = delivery.New(deliveryPorts{workspace: workspace.workspace}, s.refreshInFlight)
 	s.generationService = generation.NewService(generationPort{workspace: workspace.workspace}, targetCompilers)
 	s.generationRuntime = generationruntime.New(
 		generationRuntimePorts{host: workspace},

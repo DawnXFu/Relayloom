@@ -2,15 +2,13 @@ package desktop
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"strconv"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"relayloom/internal/infrastructure/delivery"
+	"relayloom/internal/application/delivery"
+	deliveryserver "relayloom/internal/infrastructure/delivery"
 )
 
 type SubscriptionChange struct {
@@ -27,9 +25,9 @@ type SubscriptionStatus struct {
 func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request GroupRequest) Result[SubscriptionStatus] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	entry, err := s.workspace.workspace.Subscription(ctx, request.ID)
+	entry, failed := s.artifactDelivery.Credential(ctx, request.ID)
 	defer clear(entry.Token)
-	if err != nil {
+	if failed != nil {
 		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable", nil)
 	}
 	status := s.deliveryStatus()
@@ -43,66 +41,55 @@ func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request Group
 func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupRequest) Result[string] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	entry, err := s.workspace.workspace.Subscription(ctx, request.ID)
+	entry, failed := s.artifactDelivery.Credential(ctx, request.ID)
 	defer clear(entry.Token)
-	if err != nil || !entry.Enabled || !s.subscriptions.Listening() {
+	// A read failure, a disabled subscription and a closed listener all mean the
+	// same thing to the user: there is no URL to hand out right now.
+	if failed != nil || !entry.Enabled || !s.subscriptions.Listening() {
 		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryOffline", nil)
 	}
-	return success("http://" + delivery.Endpoint(s.subscriptionPort) + "/s/" + base64.RawURLEncoding.EncodeToString(entry.Token))
+	return success(deliveryserver.URL(s.subscriptionPort, entry.Token))
 }
 
 func (s *ConfigService) SetSubscriptionEnabled(ctx context.Context, request SubscriptionChange) Result[bool] {
-	return s.changeSubscription(ctx, request.ID, &request.Enabled, false)
+	return s.changeSubscription(ctx, delivery.Change{TargetID: request.ID, Enabled: &request.Enabled})
 }
 
 func (s *ConfigService) ResetSubscriptionCredential(ctx context.Context, request GroupRequest) Result[bool] {
-	return s.changeSubscription(ctx, request.ID, nil, true)
+	return s.changeSubscription(ctx, delivery.Change{TargetID: request.ID, Rotate: true})
 }
 
-func (s *ConfigService) changeSubscription(ctx context.Context, id string, enabled *bool, rotate bool) Result[bool] {
-	if !validUUID(id) {
-		return problemKey[bool]("INVALID_INPUT", "err.subscription.invalidInput", nil)
-	}
+// changeSubscription runs one credential change under the two guards it owes.
+// The workspace mutex orders it against every other workspace write; the
+// subscription guard keeps an in-flight HTTP read from serving a half-rotated
+// credential. The guard is a leaf lock: nothing taken while holding it acquires
+// the workspace mutex, so the order below cannot invert.
+func (s *ConfigService) changeSubscription(ctx context.Context, change delivery.Change) Result[bool] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	workspace := s.workspace.workspace
-	if len(s.refreshingConfigs) != 0 {
-		owner, err := workspace.TargetOwner(ctx, id)
-		if err != nil {
-			return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryReadFailed", nil)
-		}
-		if s.refreshingConfigs[owner] != nil {
-			return configurationConflict[bool]("CONFIGURATION_UPDATING", "")
-		}
-	}
-	// Hold the subscription guard while the credential changes so an in-flight
-	// HTTP read never serves a half-rotated token. It is a leaf lock: nothing
-	// taken while holding it acquires the workspace mutex.
 	s.subscriptionMu.Lock()
 	defer s.subscriptionMu.Unlock()
-	entry, err := workspace.Subscription(ctx, id)
-	if err != nil {
-		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryReadFailed", nil)
+	revision, failed := s.artifactDelivery.Change(ctx, change)
+	if failed != nil {
+		return deliveryFailure[bool](failed)
 	}
-	defer clear(entry.Token)
-	if enabled != nil {
-		entry.Enabled = *enabled
-	}
-	if rotate || len(entry.Token) == 0 {
-		token := make([]byte, 32)
-		defer clear(token)
-		if _, err := rand.Read(token); err != nil {
-			return problemKey[bool]("INTERNAL_ERROR", "err.subscription.internalError", nil)
-		}
-		entry.Token = token
-	}
-	digest := sha256.Sum256(entry.Token)
-	if err := workspace.SaveSubscription(ctx, id, entry, digest[:]); err != nil {
-		return problemKey[bool]("DELIVERY_UNAVAILABLE", "err.subscription.deliverySaveFailed", nil)
-	}
-	settings, _ := workspace.Settings(ctx)
-	emitDelivery(strconv.FormatInt(settings.Revision, 10), id)
+	emitDelivery(strconv.FormatInt(revision, 10), change.TargetID)
 	return success(true)
+}
+
+// refreshInFlight reports whether the configuration owning a target is being
+// refreshed. The registry is transport state — it is not migrated into the use
+// case, which only learns that a credential change must wait. It is read under
+// the workspace mutex the caller already holds.
+func (s *ConfigService) refreshInFlight(ctx context.Context, targetID string) (bool, error) {
+	if len(s.refreshingConfigs) == 0 {
+		return false, nil
+	}
+	owner, err := s.workspace.workspace.TargetOwner(ctx, targetID)
+	if err != nil {
+		return false, err
+	}
+	return s.refreshingConfigs[owner] != nil, nil
 }
 
 func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[SubscriptionStatus] {
@@ -172,7 +159,7 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 		s.subscriptionIssue = subscriptionIssueFor(err)
 		params := map[string]string{"port": strconv.Itoa(port), "reason": activityDetail(s.subscriptionIssue)}
 		detailKey := "activity.subscription.startFailedDetail"
-		var conflict *delivery.ConflictError
+		var conflict *deliveryserver.ConflictError
 		if errors.As(err, &conflict) && conflict.Owner != "" {
 			params["owner"] = conflict.Owner
 			detailKey = "activity.subscription.startFailedOwner"
@@ -193,9 +180,9 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 // different problems with different remedies, so they keep separate codes.
 func subscriptionIssueFor(err error) string {
 	switch {
-	case errors.Is(err, delivery.ErrPortDenied):
+	case errors.Is(err, deliveryserver.ErrPortDenied):
 		return "SUBSCRIPTION_PORT_DENIED"
-	case errors.Is(err, delivery.ErrPortConflict):
+	case errors.Is(err, deliveryserver.ErrPortConflict):
 		return "SUBSCRIPTION_PORT_CONFLICT"
 	}
 	return "DELIVERY_UNAVAILABLE"
@@ -233,28 +220,9 @@ func emitDelivery(seq, id string) {
 func (s *ConfigService) subscriptionContent(ctx context.Context, secret []byte) ([]byte, string, string) {
 	s.subscriptionMu.RLock()
 	defer s.subscriptionMu.RUnlock()
-	workspace := s.workspace.workspace
-	digest := sha256.Sum256(secret)
-	id, err := workspace.SubscriptionTarget(ctx, digest[:])
-	if err != nil || id == "" {
+	artifact, failed := s.artifactDelivery.Serve(ctx, secret)
+	if failed != nil {
 		return nil, "", ""
 	}
-	entry, err := workspace.Subscription(ctx, id)
-	defer clear(entry.Token)
-	if err != nil || !entry.Enabled || !delivery.TokensEqual(entry.Token, secret) {
-		return nil, "", ""
-	}
-	format, configName, err := workspace.TargetDescriptor(ctx, id)
-	if err != nil {
-		return nil, "", ""
-	}
-	style, found := deliveryFormatFor(format)
-	if !found {
-		return nil, "", ""
-	}
-	state, err := workspace.GenerationState(ctx, id)
-	if err != nil {
-		return nil, "", ""
-	}
-	return state.Artifact, style.media, exportFilename(configName, style.extension)
+	return artifact.Content, artifact.Media, artifact.Filename
 }

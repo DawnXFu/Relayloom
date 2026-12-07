@@ -8,7 +8,6 @@ package delivery
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -86,6 +85,13 @@ func NewServer(provider Provider) *Server {
 // Endpoint is the loopback host:port a client uses to reach a bound port.
 func Endpoint(port int) string {
 	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
+
+// URL is the address one client reads a subscription from. The route prefix and
+// the bearer encoding live here, beside the request validation that accepts
+// them, so a URL the desktop shows always matches what a bound server serves.
+func URL(port int, token []byte) string {
+	return "http://" + Endpoint(port) + "/s/" + base64.RawURLEncoding.EncodeToString(token)
 }
 
 // Bind starts serving on the loopback address. Any previous listener is closed
@@ -219,11 +225,6 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, address string) {
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(content)
 	}
-}
-
-// TokensEqual compares two bearer tokens without leaking timing information.
-func TokensEqual(stored, presented []byte) bool {
-	return subtle.ConstantTimeCompare(stored, presented) == 1
 }
 
 func contentDisposition(raw string) string {

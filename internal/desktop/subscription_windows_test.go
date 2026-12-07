@@ -13,9 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"relayloom/internal/application/delivery"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
-	"relayloom/internal/infrastructure/delivery"
+	deliveryserver "relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -107,9 +108,12 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 		if link != urls[target.ID] {
 			t.Fatal("URL changed across restart")
 		}
-		delivery, _ := deliveryFormatFor(target.Format)
+		style, ok := delivery.FormatFor(target.Format)
+		if !ok {
+			t.Fatalf("%s has no delivery format", target.Format)
+		}
 		state := requireGenerationResult(t, configs.GetArtifactStatus(ctx, req))
-		file := filepath.Join(t.TempDir(), "relayloom"+delivery.extension)
+		file := filepath.Join(t.TempDir(), "relayloom"+style.Extension)
 		_ = requireGenerationResult(t, configs.exportArtifactToPath(ctx, ArtifactExport{TargetID: target.ID, ExpectedDigest: state.Digest, ConfirmSecrets: true}, file))
 		exported, err := os.ReadFile(file)
 		if err != nil {
@@ -117,7 +121,7 @@ func TestAllFormatsDeliverAfterReopenAndPortConflict(t *testing.T) {
 		}
 		data, headers := request(http.MethodGet, link, 200)
 		head, headHeaders := request(http.MethodHead, link, 200)
-		if !bytes.Equal(exported, data) || len(head) != 0 || headers.Get("Content-Type") != delivery.media || headHeaders.Get("Content-Length") != headers.Get("Content-Length") || headers.Get("Cache-Control") != "no-store" {
+		if !bytes.Equal(exported, data) || len(head) != 0 || headers.Get("Content-Type") != style.Media || headHeaders.Get("Content-Length") != headers.Get("Content-Length") || headers.Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s delivery parity broken", target.Format)
 		}
 		_ = requireGenerationResult(t, configs.SetSubscriptionEnabled(ctx, SubscriptionChange{ID: target.ID, Enabled: false}))
@@ -198,7 +202,7 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 	service.subscriptionActive = true
 	service.bindSubscriptions(port, "0")
 	defer service.subscriptions.Close()
-	base := "http://" + delivery.Endpoint(port)
+	base := "http://" + deliveryserver.Endpoint(port)
 	request := func(method, url string, status int) ([]byte, http.Header) {
 		t.Helper()
 		in, err := http.NewRequestWithContext(ctx, method, url, nil)
