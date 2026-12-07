@@ -305,16 +305,20 @@ func (s *Service) SaveRuleSet(ctx context.Context, definition resources.RuleSet,
 }
 
 // SetRuleSetCategory assigns a category to every listed rule set and returns the
-// sets that actually changed, in request order.
+// sets that actually changed, in request order. Each set is committed on its own,
+// so a refusal part way through the batch keeps the sets written before it and
+// still reports them together with the failure: the caller must announce those
+// sets even though the call fails, or the stored change stays invisible until
+// the next read.
 func (s *Service) SetRuleSetCategory(ctx context.Context, ids []string, category string) ([]resources.RuleSet, *Error) {
 	saved := make([]resources.RuleSet, 0, len(ids))
 	for _, id := range ids {
 		prior, err := s.repos.RuleSetByID(ctx, id)
 		switch {
 		case errors.Is(err, ErrNotFound):
-			return nil, failure(CodeNotFound)
+			return saved, failure(CodeNotFound)
 		case err != nil:
-			return nil, failure(CodeReadFailed)
+			return saved, failure(CodeReadFailed)
 		}
 		if prior.Category == category {
 			continue
@@ -322,14 +326,14 @@ func (s *Service) SetRuleSetCategory(ctx context.Context, ids []string, category
 		next := prior
 		next.Category = category
 		if result := resources.ValidateRuleSet(next); !result.OK() {
-			return nil, Validation(result)
+			return saved, Validation(result)
 		}
 		stored, err := s.repos.SaveRuleSet(ctx, next, &prior)
 		if err != nil {
 			if errors.Is(err, ErrRevisionConflict) {
-				return nil, failure(CodeRevisionConflict)
+				return saved, failure(CodeRevisionConflict)
 			}
-			return nil, failure(CodeSaveFailed)
+			return saved, failure(CodeSaveFailed)
 		}
 		saved = append(saved, stored)
 	}

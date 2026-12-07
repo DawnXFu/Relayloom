@@ -101,6 +101,10 @@ type PolicyService struct {
 	workspace   *WorkspaceService
 	importFiles *FileHandles
 	pending     map[string]*pendingPolicyDelete
+	// emitDefinition is the event sink for definition changes. It is a field so
+	// a test can record the notifications a call produced; a nil value falls
+	// back to the Wails emitter, which is a no-op outside a running app.
+	emitDefinition func(kind, id, seq string)
 }
 
 func NewPolicyService(workspace *WorkspaceService) *PolicyService {
@@ -113,6 +117,16 @@ func newPolicyService(workspace *WorkspaceService) *PolicyService {
 		importFiles: &workspace.files,
 		pending:     make(map[string]*pendingPolicyDelete),
 	}
+}
+
+// notifyDefinition announces one stored definition change. Tests replace
+// emitDefinition to observe what a call published without a running app.
+func (s *PolicyService) notifyDefinition(kind, id, seq string) {
+	if s.emitDefinition != nil {
+		s.emitDefinition(kind, id, seq)
+		return
+	}
+	emitResourceDefinition(kind, id, seq)
 }
 
 // maxPendingDeletes bounds how many unconsumed delete-confirmation tokens a
@@ -463,11 +477,14 @@ func (s *PolicyService) SetRuleSetCategory(ctx context.Context, request RuleSetC
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
 	saved, failure := s.policyService().SetRuleSetCategory(ctx, request.RuleSetIDs, category)
+	// The batch commits set by set, so a refusal part way through leaves the
+	// earlier sets stored. Announce them before reporting the failure: the call
+	// still fails, but the frontend must not keep showing the old categories.
+	for _, set := range saved {
+		s.notifyDefinition("rule_set", set.ID, set.Revision)
+	}
 	if failure != nil {
 		return policyFailure[int](failure)
-	}
-	for _, set := range saved {
-		emitResourceDefinition("rule_set", set.ID, set.Revision)
 	}
 	return success(len(saved))
 }

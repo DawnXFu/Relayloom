@@ -21,11 +21,14 @@ type fakeRepos struct {
 	saveRouting error
 	saveDns     error
 	saveSet     error
-	saveConfig  error
-	deleteErr   error
-	savedConfig []resources.Configuration
-	deleted     []string
-	sequence    int
+	// saveSetRefuse rejects one specific rule-set write, so a batch can fail
+	// after its earlier members already committed.
+	saveSetRefuse func(resources.RuleSet) error
+	saveConfig    error
+	deleteErr     error
+	savedConfig   []resources.Configuration
+	deleted       []string
+	sequence      int
 }
 
 func newFakeRepos() *fakeRepos {
@@ -175,6 +178,11 @@ func (r *fakeRepos) RuleSetByID(_ context.Context, id string) (resources.RuleSet
 func (r *fakeRepos) SaveRuleSet(_ context.Context, set resources.RuleSet, _ *resources.RuleSet) (resources.RuleSet, error) {
 	if r.saveSet != nil {
 		return resources.RuleSet{}, r.saveSet
+	}
+	if r.saveSetRefuse != nil {
+		if err := r.saveSetRefuse(set); err != nil {
+			return resources.RuleSet{}, err
+		}
 	}
 	set.Revision = fmt.Sprintf("rs-%d", r.next())
 	r.ruleSets[set.ID] = set
@@ -382,6 +390,54 @@ func TestSaveRuleSetPreservesBuiltinKeyAndCategoryOnUpdate(t *testing.T) {
 	changed, failure := service.SetRuleSetCategory(t.Context(), []string{"rs-1", "rs-2"}, "Cat")
 	if failure != nil || len(changed) != 1 || changed[0].ID != "rs-1" {
 		t.Fatalf("category change reported the wrong sets: %+v %+v", changed, failure)
+	}
+}
+
+func TestSetRuleSetCategoryKeepsCommittedSetsWhenALaterWriteFails(t *testing.T) {
+	repos := newFakeRepos()
+	repos.ruleSets["rs-1"] = resources.RuleSet{ID: "rs-1", Name: "One", SourceKind: "manual", Category: "old", Revision: "rs-1"}
+	repos.ruleSets["rs-2"] = resources.RuleSet{ID: "rs-2", Name: "Two", SourceKind: "manual", Category: "old", Revision: "rs-2"}
+	repos.saveSetRefuse = func(set resources.RuleSet) error {
+		if set.ID == "rs-2" {
+			return errors.New("synthetic write failure")
+		}
+		return nil
+	}
+	service := newPolicyService(repos)
+
+	changed, failure := service.SetRuleSetCategory(t.Context(), []string{"rs-1", "rs-2"}, "Cat")
+	if failure == nil || failure.Code != policies.CodeSaveFailed {
+		t.Fatalf("mid-batch write failure was not reported: %+v", failure)
+	}
+	if len(changed) != 1 || changed[0].ID != "rs-1" || changed[0].Category != "Cat" {
+		t.Fatalf("committed set was dropped from the partial result: %+v", changed)
+	}
+	if repos.ruleSets["rs-1"].Category != "Cat" {
+		t.Fatalf("first set was not stored before the failure: %+v", repos.ruleSets["rs-1"])
+	}
+	if repos.ruleSets["rs-2"].Category != "old" {
+		t.Fatalf("refused set was written anyway: %+v", repos.ruleSets["rs-2"])
+	}
+}
+
+func TestSetRuleSetCategoryReportsNothingWhenTheFirstSetFails(t *testing.T) {
+	repos := newFakeRepos()
+	repos.ruleSets["rs-1"] = resources.RuleSet{ID: "rs-1", Name: "One", SourceKind: "manual", Category: "old", Revision: "rs-1"}
+	repos.ruleSets["rs-2"] = resources.RuleSet{ID: "rs-2", Name: "Two", SourceKind: "manual", Category: "old", Revision: "rs-2"}
+	repos.saveSetRefuse = func(resources.RuleSet) error { return policies.ErrRevisionConflict }
+	service := newPolicyService(repos)
+
+	changed, failure := service.SetRuleSetCategory(t.Context(), []string{"rs-1", "rs-2"}, "Cat")
+	if failure == nil || failure.Code != policies.CodeRevisionConflict {
+		t.Fatalf("first-set conflict was not reported: %+v", failure)
+	}
+	if len(changed) != 0 {
+		t.Fatalf("a batch that stored nothing reported changes: %+v", changed)
+	}
+	for _, id := range []string{"rs-1", "rs-2"} {
+		if repos.ruleSets[id].Category != "old" {
+			t.Fatalf("set %s changed after a refused first write: %+v", id, repos.ruleSets[id])
+		}
 	}
 }
 
