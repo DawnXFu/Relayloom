@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Checkbox, Space } from 'antd';
-import { ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { App, Checkbox, Space, Tooltip } from 'antd';
+import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Configuration, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
@@ -11,7 +11,10 @@ import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys'
 import { useAction, useWorkbench } from '../../shared/workbench';
 import { ConfirmImpactModal, DataState, SectionGroup } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button } from '../../ui/primitives';
+import { Button, Pill } from '../../ui/primitives';
+import { capabilityLabel, clientApps, clientName, DELIVERY_CLIENTS, formatOptionLabel } from './deliveryClients';
+import type { DeliveryClientDef, DeliveryClientId } from './deliveryClients';
+import { ClientAppIcon } from './presentation/ClientAppIcon';
 import { buildDeliveryTargetView, buildDiagnosticView } from './presentation/configurationViewModels';
 import type { DiagnosticLike } from './presentation/configurationViewModels';
 import { DeliveryTargetCard } from './presentation/DeliveryTargetCard';
@@ -32,7 +35,6 @@ export function CompositionDeliverySection({
   onTargetsChange,
   onDiscard,
   onSave,
-  onGenerate,
 }: {
   cfg: Configuration;
   view: Configuration;
@@ -43,14 +45,56 @@ export function CompositionDeliverySection({
   onTargetsChange: (formats: string[]) => void;
   onDiscard: () => void;
   onSave: () => void;
-  onGenerate: () => void;
+  onGenerate?: () => void;
 }) {
   const wb = useWorkbench();
   const names = useResourceNames();
+  const { message } = App.useApp();
+  const [copiedClientId, setCopiedClientId] = useState<DeliveryClientId>();
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
   );
-  const targetIds = new Set((cfg.targets ?? []).map((item) => item.id));
+  const targets = cfg.targets ?? [];
+  const subQueries = useQueries({
+    queries: targets.map((target) => ({
+      queryKey: queryKeys.subscription(target.id),
+      queryFn: () => read(ConfigService.GetSubscriptionStatus({ id: target.id })),
+    })),
+  });
+  const subEnabledByTargetId = new Map<string, boolean>();
+  targets.forEach((target, idx) => {
+    subEnabledByTargetId.set(target.id, subQueries[idx]?.data?.state === 'enabled');
+  });
+  const targetByFormat = new Map(targets.map((target) => [target.format, target]));
+  const activeClients = DELIVERY_CLIENTS.flatMap((client) => {
+    const target = targetByFormat.get(client.format);
+    if (!target) return [];
+    return [{
+      client,
+      targetId: target.id,
+      enabled: subEnabledByTargetId.get(target.id) ?? false,
+    }];
+  });
+
+  async function handleQuickCopy(client: DeliveryClientDef, targetId: string, enabled: boolean) {
+    if (!enabled) {
+      void message.info(t('cfg.client.copyNeedEnableDetail'));
+      return;
+    }
+    try {
+      const url = await read(ConfigService.GetSubscriptionURL({ id: targetId }));
+      await navigator.clipboard.writeText(url);
+      setCopiedClientId(client.id);
+      void message.success(t('cfg.client.copied', { client: clientName(client) }));
+      setTimeout(() => {
+        setCopiedClientId((current) => (current === client.id ? undefined : current));
+      }, 1600);
+    } catch {
+      void message.error(t('ui.address.copyFailed'));
+    }
+  }
+
+  const targetIds = new Set(targets.map((item) => item.id));
   const unattached = diagnostics
     .filter((item) => !item.targetId || !targetIds.has(item.targetId))
     .map((item) => buildDiagnosticView(item, names, cfg.id));
@@ -71,29 +115,21 @@ export function CompositionDeliverySection({
               await read(ConfigService.RefreshConfiguration({ configId: cfg.id }));
             })}
           >
-            {t('cfg.config.action.refreshGenerate')}
+            {t('cfg.config.action.refreshUpstream')}
           </Button>
-        ) : (
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<ThunderboltOutlined />}
-            loading={busy}
-            disabled={changed || busy}
-            onClick={onGenerate}
-          >
-            {t('cfg.config.action.generate')}
-          </Button>
-        )
+        ) : undefined
       }
     >
       {action.notice}
       <div className="rl-delivery-formats-bar">
-        <span className="rl-delivery-formats-label">{t('cfg.config.field.formats')}</span>
+        <span className="rl-delivery-formats-label">{t('cfg.config.field.clients')}</span>
         <Checkbox.Group
           value={(view.targets ?? []).map((item) => item.format)}
           disabled={busy}
-          options={Object.entries(TargetBadgeFormats).map(([value, label]) => ({ value, label }))}
+          options={Object.keys(TargetBadgeFormats).map((value) => ({
+            value,
+            label: formatOptionLabel(value),
+          }))}
           onChange={(selectedFormats) => onTargetsChange(selectedFormats.map(String))}
         />
         {changed && (
@@ -107,6 +143,45 @@ export function CompositionDeliverySection({
           </Space>
         )}
       </div>
+
+      {activeClients.length > 0 && (
+        <div className="rl-delivery-client-shelf" aria-label={t('cfg.detail.delivery.quickCopy')}>
+          {activeClients.map(({ client, targetId, enabled }) => {
+            const name = clientName(client);
+            const apps = clientApps(client);
+            const cap = capabilityLabel(client.capability);
+            const isCopied = copiedClientId === client.id;
+            const tip = enabled
+              ? t('cfg.client.tileTooltipReady', { client: name, apps, capability: cap })
+              : t('cfg.client.tileTooltipPaused', { client: name, apps, capability: cap });
+            return (
+              <Tooltip key={client.id} title={tip}>
+                <button
+                  type="button"
+                  className={[
+                    'rl-delivery-client-card',
+                    enabled ? 'rl-client-tile-live' : 'rl-client-tile-paused',
+                    isCopied ? 'rl-client-tile-copied' : '',
+                  ].filter(Boolean).join(' ')}
+                  onClick={() => { void handleQuickCopy(client, targetId, enabled); }}
+                >
+                  <ClientAppIcon client={client.id} size={26} />
+                  <span className="rl-delivery-client-card-info">
+                    <span className="rl-delivery-client-card-head">
+                      <span className="rl-delivery-client-card-name">{name}</span>
+                      <Pill tone={client.capability === 'full' ? 'accent' : 'muted'}>{cap}</Pill>
+                    </span>
+                    <span className="rl-delivery-client-card-apps">{apps}</span>
+                  </span>
+                  <span className="rl-delivery-client-card-copy" aria-hidden="true">
+                    {isCopied ? <CheckOutlined /> : <CopyOutlined />}
+                  </span>
+                </button>
+              </Tooltip>
+            );
+          })}
+        </div>
+      )}
       <DataState
         empty={(cfg.targets ?? []).length === 0}
         text={t('cfg.config.targets.none')}

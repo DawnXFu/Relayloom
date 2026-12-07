@@ -2,7 +2,9 @@ import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { NavigationIntent } from '../../../shared/navigation';
 import { t } from '../../../shared/i18nCore';
 import { AddressChip } from '../../../ui/patterns';
-import { Button, IconButton, StatusPill, Switch } from '../../../ui/primitives';
+import { Button, IconButton, Pill, StatusPill, Switch } from '../../../ui/primitives';
+import { capabilityLabel, clientName, clientsForFormat } from '../deliveryClients';
+import { ClientAppIcon } from './ClientAppIcon';
 import { DiagnosticRow } from './DiagnosticRow';
 import type { DeliveryTargetView } from './configurationViewModels';
 
@@ -23,13 +25,39 @@ export function DeliveryTargetCard({
   onRotateCredential: () => void;
   onNavigateRepair?: (intent: NavigationIntent) => void;
 }) {
+  const matchedClients = clientsForFormat(view.format);
+  const capability = matchedClients[0]?.capability;
+
   return (
     <article className="rl-delivery-card">
       <div className="rl-delivery-row">
         <div className="rl-delivery-ident">
-          <strong className="rl-delivery-format">{view.formatLabel}</strong>
-          <StatusPill tone={view.artifactTone} text={view.artifactText} />
-          {view.lastSuccessText && <span className="rl-muted">{view.lastSuccessText}</span>}
+          {matchedClients.length > 0 && (
+            <span className="rl-delivery-client-icons" aria-hidden="true">
+              {matchedClients.map((client) => (
+                <ClientAppIcon key={client.id} client={client.id} size={20} />
+              ))}
+            </span>
+          )}
+          <div className="rl-delivery-ident-text">
+            <div className="rl-delivery-ident-head">
+              <strong className="rl-delivery-format">
+                {matchedClients.length > 0
+                  ? matchedClients.map((client) => clientName(client)).join(' / ')
+                  : view.formatLabel}
+              </strong>
+              {capability && (
+                <Pill tone={capability === 'full' ? 'accent' : 'muted'}>
+                  {capabilityLabel(capability)}
+                </Pill>
+              )}
+              <StatusPill tone={view.artifactTone} text={view.artifactText} />
+            </div>
+            <div className="rl-delivery-ident-meta">
+              <span className="rl-muted">{view.formatLabel}</span>
+              {view.lastSuccessText && <span className="rl-muted">· {view.lastSuccessText}</span>}
+            </div>
+          </div>
         </div>
 
         <div className="rl-delivery-address-wrap">

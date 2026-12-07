@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Checkbox, Input, Radio, Space } from 'antd';
+import { App, Checkbox, Input, Radio, Space } from 'antd';
 import { ImportOutlined } from '@ant-design/icons';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService, PolicyService } from '../../bindings/relayloom/internal/desktop';
@@ -19,8 +19,10 @@ import { ConfigurationImportModal } from './ConfigImports';
 import { createEmptyConfig, standardPresetRoutingPolicy } from './configHelpers';
 import type { ConfigPreset } from './configHelpers';
 import { ConfigurationCard } from './presentation/ConfigurationCard';
+import type { ClientDeliveryTile } from './presentation/ConfigurationCard';
 import { buildConfigurationSummary } from './presentation/configurationViewModels';
 import type { ArtifactLike } from './presentation/configurationViewModels';
+import { clientName, DELIVERY_CLIENTS, formatOptionLabel } from './deliveryClients';
 import { TargetBadgeFormats } from './targetFormats';
 
 export function NodeConfigurations() {
@@ -164,15 +166,22 @@ export function NodeConfigurations() {
               refreshing={refreshingId === cfg.id}
               busy={action.busy}
               onManage={() => openConfig(cfg.id)}
-              onRefreshOrGenerate={(isRemote) => {
+              onToggleSubscription={(enabled) => {
+                const targets = cfg.targets ?? [];
+                if (targets.length === 0) return;
+                action.run(async () => {
+                  await Promise.all(
+                    targets.map((target) =>
+                      read(ConfigService.SetSubscriptionEnabled({ id: target.id, enabled })),
+                    ),
+                  );
+                });
+              }}
+              onRefreshRemote={() => {
                 setRefreshingId(cfg.id);
                 action.run(async () => {
                   try {
-                    if (isRemote) {
-                      await read(ConfigService.RefreshConfiguration({ configId: cfg.id }));
-                    } else {
-                      await read(ConfigService.Update({ definition: cfg, expectedRevision: cfg.revision }));
-                    }
+                    await read(ConfigService.RefreshConfiguration({ configId: cfg.id }));
                   } finally {
                     setRefreshingId(undefined);
                   }
@@ -202,7 +211,7 @@ export function NodeConfigurations() {
         <DetailModal
           title={t('cfg.config.create')}
           width={540}
-          initial={{ name: '', preset: 'standard' as ConfigPreset, formats: ['mihomo', 'singbox'] as string[] }}
+          initial={{ name: '', preset: 'standard' as ConfigPreset, formats: ['mihomo', 'singbox', 'uri_base64'] as string[] }}
           close={() => setCreate(false)}
           save={async (value) => {
             const definition = createEmptyConfig(value.name.trim(), value.formats, value.preset);
@@ -233,10 +242,13 @@ export function NodeConfigurations() {
                   <Radio value="blank">{t('cfg.config.preset.blank')}</Radio>
                 </Radio.Group>
               </Field>
-              <Field label={t('cfg.config.field.formats')}>
+              <Field label={t('cfg.config.field.clients')}>
                 <Checkbox.Group
                   value={value.formats}
-                  options={Object.entries(TargetBadgeFormats).map(([format, label]) => ({ value: format, label }))}
+                  options={Object.keys(TargetBadgeFormats).map((format) => ({
+                    value: format,
+                    label: formatOptionLabel(format),
+                  }))}
                   onChange={(selectedFormats) => set({ ...value, formats: selectedFormats.map(String) })}
                 />
               </Field>
@@ -274,7 +286,8 @@ function ConfigurationCardItem({
   refreshing,
   busy,
   onManage,
-  onRefreshOrGenerate,
+  onToggleSubscription,
+  onRefreshRemote,
   onCopy,
   onDelete,
 }: {
@@ -282,10 +295,12 @@ function ConfigurationCardItem({
   refreshing: boolean;
   busy: boolean;
   onManage: () => void;
-  onRefreshOrGenerate: (isRemote: boolean) => void;
+  onToggleSubscription: (enabled: boolean) => void;
+  onRefreshRemote: () => void;
   onCopy: () => void;
   onDelete: () => void;
 }) {
+  const { message } = App.useApp();
   const tree = useQuery({
     queryKey: queryKeys.configurationTree(cfg.id),
     queryFn: () => read(ConfigService.GetConfigurationTree({ configId: cfg.id })),
@@ -299,21 +314,30 @@ function ConfigurationCardItem({
       queryFn: () => read(ConfigService.GetArtifactStatus({ id: target.id })),
     })),
   });
+  const subscriptionQueries = useQueries({
+    queries: targets.map((target) => ({
+      queryKey: queryKeys.subscription(target.id),
+      queryFn: () => read(ConfigService.GetSubscriptionStatus({ id: target.id })),
+    })),
+  });
 
   const artifactMap: Record<string, ArtifactLike | undefined> = {};
+  const subStateByTargetId: Record<string, string | undefined> = {};
   targets.forEach((target, index) => {
     const item = artifactQueries[index];
-    if (!item) return;
-    if (item.isError) {
-      artifactMap[target.id] = { readError: true };
-    } else if (item.data) {
-      artifactMap[target.id] = {
-        state: item.data.state,
-        digest: item.data.digest,
-        lastSuccess: item.data.lastSuccess,
-        diagnostics: item.data.diagnostics,
-      };
+    if (item) {
+      if (item.isError) {
+        artifactMap[target.id] = { readError: true };
+      } else if (item.data) {
+        artifactMap[target.id] = {
+          state: item.data.state,
+          digest: item.data.digest,
+          lastSuccess: item.data.lastSuccess,
+          diagnostics: item.data.diagnostics,
+        };
+      }
     }
+    subStateByTargetId[target.id] = subscriptionQueries[index]?.data?.state;
   });
 
   const routingPolicy = cfg.routingPolicyRef
@@ -331,13 +355,51 @@ function ConfigurationCardItem({
     dnsPolicy,
   );
 
+  const targetByFormat = new Map(targets.map((target) => [target.format, target]));
+  const healthByTargetId = new Map(summary.targets.map((item) => [item.id, item]));
+  const clientTiles: ClientDeliveryTile[] = DELIVERY_CLIENTS.flatMap((client) => {
+    const target = targetByFormat.get(client.format);
+    if (!target) return [];
+    return [{
+      client,
+      targetId: target.id,
+      health: healthByTargetId.get(target.id),
+      subscriptionEnabled: subStateByTargetId[target.id] === 'enabled',
+    }];
+  });
+
+  const subscriptionEnabled = targets.some((target) => subStateByTargetId[target.id] === 'enabled');
+  const subscriptionDisabled = targets.length === 0
+    || (targets.length > 0 && targets.every((target) => subStateByTargetId[target.id] === 'unavailable'));
+
+  async function handleCopyClientUrl(tile: ClientDeliveryTile): Promise<boolean> {
+    if (!tile.subscriptionEnabled) {
+      void message.info(t('cfg.client.copyNeedEnable'));
+      return false;
+    }
+    try {
+      const url = await read(ConfigService.GetSubscriptionURL({ id: tile.targetId }));
+      await navigator.clipboard.writeText(url);
+      void message.success(t('cfg.client.copied', { client: clientName(tile.client) }));
+      return true;
+    } catch {
+      void message.error(t('ui.address.copyFailed'));
+      return false;
+    }
+  }
+
   return (
     <ConfigurationCard
       summary={summary}
+      clientTiles={clientTiles}
+      subscriptionEnabled={subscriptionEnabled}
+      subscriptionDisabled={subscriptionDisabled}
       refreshing={refreshing}
       busy={busy}
       onManage={onManage}
-      onRefreshOrGenerate={() => onRefreshOrGenerate(summary.isRemote)}
+      onToggleSubscription={onToggleSubscription}
+      onCopyClientUrl={handleCopyClientUrl}
+      onRefreshRemote={onRefreshRemote}
       onCopy={onCopy}
       onDelete={onDelete}
     />
