@@ -338,6 +338,30 @@ func TestEffectiveScopeAndBindingPreviewShareOneExpansion(t *testing.T) {
 	}
 }
 
+func TestNormalizeTargetIDsIsSharedAndKeepsOrder(t *testing.T) {
+	previous := &resources.Configuration{Targets: []resources.Target{{ID: "t1", Format: "mihomo"}}}
+	targets := []resources.Target{{ID: "t1", Format: "mihomo"}, {Format: "singbox"}, {Format: "uri_base64"}}
+	next := 0
+	if err := configurations.NormalizeTargetIDs(targets, previous, func() (string, error) {
+		next++
+		return fmt.Sprintf("new-%d", next), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if targets[0].ID != "t1" || targets[1].ID != "new-1" || targets[2].ID != "new-2" ||
+		targets[0].Format != "mihomo" || targets[1].Format != "singbox" || targets[2].Format != "uri_base64" {
+		t.Fatalf("shared normalization changed identity or order: %+v", targets)
+	}
+	if err := configurations.NormalizeTargetIDs([]resources.Target{{ID: "unknown", Format: "mihomo"}}, previous,
+		func() (string, error) { return "", nil }); !errors.Is(err, configurations.ErrInvalidTargetIdentity) {
+		t.Fatalf("unknown target was accepted: %v", err)
+	}
+	if err := configurations.NormalizeTargetIDs([]resources.Target{{Format: "mihomo"}}, previous,
+		func() (string, error) { return "", errors.New("no identity") }); !errors.Is(err, configurations.ErrTargetIdentityAllocate) {
+		t.Fatalf("allocation failure was not reported: %v", err)
+	}
+}
+
 func TestStoredReadFailureIsNotNotFound(t *testing.T) {
 	ports := newFakeDraftPorts()
 	ports.configs["cfg-1"] = resources.Configuration{ID: "cfg-1", Name: "Stored", Revision: "5"}

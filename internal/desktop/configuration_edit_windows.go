@@ -2,10 +2,12 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/google/uuid"
 
+	"relayloom/internal/application/configurations"
 	"relayloom/internal/domain/resources"
 )
 
@@ -265,14 +267,15 @@ func applyTargets(next, current *resources.Configuration, request ConfigurationC
 }
 
 func normalizeTargets(targets []resources.Target, previous *resources.Configuration) string {
-	for i := range targets {
-		if targets[i].ID == "" {
-			targets[i].ID = uuid.NewString()
-		} else if previous == nil || !slices.Contains(previous.Targets, targets[i]) {
-			return "INVALID_TARGET"
-		}
+	err := configurations.NormalizeTargetIDs(targets, previous, func() (string, error) { return uuid.NewString(), nil })
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, configurations.ErrInvalidTargetIdentity):
+		return "INVALID_TARGET"
+	default:
+		return "INTERNAL_ERROR"
 	}
-	return ""
 }
 
 func takeoverRequired() Result[resources.Configuration] {

@@ -220,19 +220,11 @@ func (s *DraftService) bindPolicies(ctx context.Context, config, old *resources.
 // normalizeTargets refuses a target the stored configuration never had and
 // mints identities for the targets the draft adds, keeping the draft order.
 func (s *DraftService) normalizeTargets(config, old *resources.Configuration) *Failure {
-	for index := range config.Targets {
-		target := &config.Targets[index]
-		if target.ID != "" {
-			if old == nil || !slices.Contains(old.Targets, *target) {
-				return failure(FailureInvalidTarget, "INVALID_TARGET")
-			}
-			continue
+	if err := NormalizeTargetIDs(config.Targets, old, s.newID); err != nil {
+		if errors.Is(err, ErrInvalidTargetIdentity) {
+			return failure(FailureInvalidTarget, "INVALID_TARGET")
 		}
-		id, err := s.newID()
-		if err != nil {
-			return failure(FailureTargetAllocate, "INTERNAL_ERROR")
-		}
-		target.ID = id
+		return failure(FailureTargetAllocate, "INTERNAL_ERROR")
 	}
 	return nil
 }
