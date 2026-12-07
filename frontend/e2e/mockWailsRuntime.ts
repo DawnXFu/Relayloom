@@ -327,7 +327,7 @@ function impact(items: { id: string; revision?: string }[], { id, expectedRevisi
   const routingPolicyIds = routes.filter(({ localRules, subscriptionRules }) => [...localRules ?? [], ...subscriptionRules ?? []]
     .some((rule) => rule.ruleSetIds?.includes(id))).map((entry) => entry.id);
   const dnsPolicyIds = dns.filter(({ localDns, subscriptionDns }) => [...localDns.matches ?? [], ...subscriptionDns.matches ?? []]
-    .some((match) => match.ruleSetId === id)).map((entry) => entry.id);
+    .some((match) => match.ruleSetIds?.includes(id))).map((entry) => entry.id);
   return { revision: item.revision, token: `impact-${id}-${item.revision}`, expiresAt: new Date(Date.now() + 60000).toISOString(),
     usage: referenced, referencingIds: referenced.map(({ configId }) => configId),
     routingPolicyIds, dnsPolicyIds, configurationIds: referenced.map(({ configId }) => configId),
