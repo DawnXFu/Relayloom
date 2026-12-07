@@ -255,6 +255,28 @@ try {
     await waitScheme('light');
   });
 
+  await test('Subscription port · retry waits for the edited port to be saved', async () => {
+    await nav('设置');
+    const row = '本机订阅服务';
+    const retry = '重试监听';
+    await click('input[role="spinbutton"]', '', '.setting-row', row);
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+    await waitText('保存设置');
+    const retryDisabled = () => element('button:disabled', retry, '.setting-row', row);
+    assert.ok(await retryDisabled(), 'Retry must not bind the saved port while the input shows a different port.');
+    await waitText('请先保存设置以应用新端口。');
+    await click('button', '保存设置');
+    await waitGone('请先保存设置以应用新端口。');
+    await click('button', retry, '.setting-row', row);
+    await nav('配置');
+    await nav('设置');
+    await eventually(() => browser.evaluate(() =>
+      [...document.querySelectorAll('.setting-row')].some((row) =>
+        row.innerText.includes('本机订阅服务') && row.querySelector('input')?.value === '17892')),
+    'saved subscription port survives leaving settings');
+  });
+
   await test('i18n · Chinese → English → Chinese, without raw keys', async () => {
     await nav('设置');
     await settingsLanguage('界面语言', 'English');

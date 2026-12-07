@@ -102,6 +102,7 @@ export function WorkspaceSettingsPanel() {
   const [quitCard, setQuitCard] = useState<ConfirmCard>();
   const draft = useSettingsDraft(settings.data);
   const value = draft.value;
+  const portChanged = value?.subscriptionPort !== settings.data?.subscriptionPort;
 
   const quit = () => wb.guard(() => {
     setQuitCard({
@@ -172,6 +173,8 @@ export function WorkspaceSettingsPanel() {
               update={draft.update}
               delivery={delivery}
               actionBusy={action.busy}
+              portChanged={portChanged}
+              saving={draft.saving}
               onRebind={() => action.run(async () => {
                 const next = await read(ConfigService.RebindSubscriptionServer());
                 client.setQueryData(deliveryKey, next);

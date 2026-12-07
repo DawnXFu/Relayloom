@@ -98,15 +98,17 @@ export function GeneralSettingsSection({ value, update, children }: {
 }
 
 /** Subscription refresh cadence, subscription-server binding and detection target. */
-export function SubscriptionSettingsSection({ value, update, delivery, actionBusy, onRebind, targets, activeTargetId, onManageTargets }: {
+export function SubscriptionSettingsSection({ value, update, delivery, actionBusy, portChanged, saving, onRebind, targets, activeTargetId, onManageTargets }: {
   value: SettingsUpdate;
   update: (next: SettingsUpdate) => void;
   delivery: {
     isPending: boolean;
     error: unknown;
-    data?: { state?: string; diagnostic?: { reason?: string } | null };
+    data?: { port?: number; state?: string; diagnostic?: { reason?: string } | null };
   };
   actionBusy: boolean;
+  portChanged: boolean;
+  saving: boolean;
   onRebind: () => void;
   targets: DetectionTarget[];
   activeTargetId: string;
@@ -114,6 +116,7 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
 }) {
   const refreshPreset = refreshPresets.some((item) => item.value === value.refreshMinutes)
     ? value.refreshMinutes : 'custom';
+  const statusMatchesPort = !portChanged && delivery.data?.port === value.subscriptionPort;
   return (
     <SectionGroup title={t('settings.subscription.title')} surface="card">
       <SettingRow label={t('settings.refresh.label')} description={t('settings.refresh.description')}>
@@ -148,27 +151,29 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
           <StatusPill tone="error" text={t('settings.subscriptionServer.readFailed')} />
         ) : (
           <>
-            <StatusPill
+            {statusMatchesPort && <StatusPill
               tone={delivery.data?.state === 'enabled' ? 'success' : 'warning'}
               text={delivery.data?.state === 'enabled'
                 ? t('settings.subscriptionServer.listening')
                 : t('settings.subscriptionServer.unavailable')}
-            />
+            />}
             <InputNumber
               min={1024}
               max={65535}
               precision={0}
               className="w-110"
+              disabled={saving}
               value={value.subscriptionPort}
               onChange={(next) => { if (next !== null) update({ ...value, subscriptionPort: next }); }}
             />
-            <Button size="sm" loading={actionBusy} onClick={onRebind}>
+            <Button size="sm" loading={actionBusy} disabled={portChanged || saving} onClick={onRebind}>
               {t('settings.subscriptionServer.rebind')}
             </Button>
           </>
         )}
       </SettingRow>
-      {delivery.data?.diagnostic && (
+      {portChanged && <Notice tone="info" title={t('settings.subscriptionServer.savePort')} />}
+      {statusMatchesPort && delivery.data?.diagnostic && (
         <Notice tone="warning" title={delivery.data.diagnostic.reason} />
       )}
       <SettingRow label={t('settings.detection.label')} description={t('settings.detection.description')}>
