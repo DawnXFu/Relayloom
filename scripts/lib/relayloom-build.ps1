@@ -361,6 +361,15 @@ function Publish-IntoEmptyDirectory([string]$Stage, [string]$Destination) {
     }
 }
 
+# Replaces the previous release inside a directory that cannot be renamed: the
+# caller has already checked that every file there is this flow's own output.
+function Publish-ReplacingOwnArtifacts([string]$Stage, [string]$Destination, [string[]]$Prior) {
+    foreach ($name in $Prior) {
+        Remove-Item -LiteralPath (Join-Path $Destination $name) -Force -Recurse
+    }
+    Publish-IntoEmptyDirectory $Stage $Destination
+}
+
 # Promotes a fully assembled staging directory into place, refusing to replace a
 # directory that holds files this flow never wrote. Artifacts this flow produces
 # (an older relayloom zip or MSIX from a previous release) are replaced, so
@@ -392,18 +401,28 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
             Publish-IntoEmptyDirectory $Stage $Destination
             return
         }
+        $owned = @($existing | ForEach-Object Name)
     }
     $prior = Join-Path $script:RelayloomBuildRoot ('prior-' + [guid]::NewGuid().ToString('N'))
     if (Test-Path -LiteralPath $Destination) {
         try {
             Move-Item -LiteralPath $Destination -Destination $prior
         } catch {
-            $hint = @(
-                "Could not set the previous contents of $Destination aside; the directory is held open.",
-                'Close the Explorer window or shell whose working directory is that folder, then retry.',
-                ''
-            ) -join [Environment]::NewLine
-            throw ($hint + [Environment]::NewLine + $_)
+            # The swap needs the directory itself renameable, which fails while
+            # another process sits in it. Everything left in there is this flow's
+            # own reproducible output, so replacing the files in place is safe.
+            try {
+                Publish-ReplacingOwnArtifacts $Stage $Destination $owned
+                Write-Warning "Replaced the previous release file by file in $Destination (the directory is held open)."
+            } catch {
+                $hint = @(
+                    "Could not replace the previous release in $Destination.",
+                    'Close Relayloom if it is running from that folder, and close the Explorer window or shell whose working directory is that folder, then retry.',
+                    ''
+                ) -join [Environment]::NewLine
+                throw ($hint + [Environment]::NewLine + $_)
+            }
+            return
         }
     }
     try {
