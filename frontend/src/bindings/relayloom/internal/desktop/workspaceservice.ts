@@ -79,11 +79,16 @@ export function RequestQuit(): $CancellablePromise<$models.Result<boolean>> {
 
 /**
  * RestoreConfirm replaces the workspace database with the previewed backup and
- * then rebinds the services that cache workspace state. The three phases run in
- * a fixed order without the workspace lock held: stop background work, replace
- * the database, rebind delivery. Suspending delivery waits for in-flight
- * subscription reads, and resuming it reads the restored port, so neither phase
- * may run under workspace.mu.
+ * then rebinds the services that cache workspace state. Four phases run in a
+ * fixed order: stop background work, replace the database and re-read the
+ * restored settings under the workspace lock, resume delivery, notify the UI.
+ * 
+ * Suspending delivery waits for in-flight subscription reads and resuming it
+ * reads the restored port, so neither phase may run under workspace.mu. The swap
+ * is the opposite case: every other reader and writer of the workspace takes
+ * that lock, so holding it from the close of the old handle to the settings read
+ * of the new one is what keeps a concurrent request from touching a database
+ * that no longer exists.
  */
 export function RestoreConfirm(confirmation: $models.RestoreConfirmation): $CancellablePromise<$models.Result<$models.WorkspaceStatus>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.RestoreConfirm", confirmation);
