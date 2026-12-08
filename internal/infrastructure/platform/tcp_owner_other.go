@@ -14,7 +14,12 @@ type PortOwner struct {
 
 // PortOwners reports the processes holding a loopback TCP port. Ownership
 // lookup is a Windows-only capability: elsewhere the port is simply in use.
-func PortOwners(int) ([]PortOwner, error) { return nil, nil }
+func PortOwners(port int) ([]PortOwner, error) { return PortOwnersForScope(port, false) }
+
+// PortOwnersForScope reports the processes holding a TCP port for the requested
+// bind scope. Only Windows can resolve an owner, so elsewhere both scopes stay
+// empty and the bind failure is reported without process details.
+func PortOwnersForScope(int, bool) ([]PortOwner, error) { return nil, nil }
 
 // TerminateOwner ends one process by id. Only the Windows build performs it.
 func TerminateOwner(int) error { return nil }

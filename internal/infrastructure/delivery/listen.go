@@ -11,21 +11,45 @@ import (
 	"relayloom/internal/infrastructure/platform"
 )
 
-// listenWithRetry binds the loopback address, retrying a port conflict a few
-// times. A relaunch usually collides with its own previous process, which has
-// already stopped accepting but has not yet closed its listener; a short retry
-// wins that race without asking the user anything. When the retries are spent
-// and the port still belongs to a verified stale instance of this program, that
-// process is ended and the bind is tried once more. Any other failure, and a
-// conflict that outlives both, is classified and returned.
-func listenWithRetry(port int) (net.Listener, error) {
-	address := Endpoint(port)
+// binder is the syscall surface a bind needs. Keeping it a value with injectable
+// fields lets a test drive the retry, the conflict report and the reclaim path
+// for a scope this machine must not bind for real.
+type binder struct {
+	listen    func(network, address string) (net.Listener, error)
+	owners    func(port int, allIPv4 bool) ([]platform.PortOwner, error)
+	terminate func(pid int) error
+}
+
+// makeBinder fills the defaults: a real TCP listener and the platform owner scan.
+func makeBinder(listen func(network, address string) (net.Listener, error), owners func(port int, allIPv4 bool) ([]platform.PortOwner, error)) binder {
+	if listen == nil {
+		listen = net.Listen
+	}
+	if owners == nil {
+		owners = platform.PortOwnersForScope
+	}
+	return binder{listen: listen, owners: owners, terminate: platform.TerminateOwner}
+}
+
+// listenWithRetry binds host:port, retrying a port conflict a few times. A
+// relaunch usually collides with its own previous process, which has already
+// stopped accepting but has not yet closed its listener; a short retry wins that
+// race without asking the user anything. When the retries are spent and the port
+// still belongs to a verified stale instance of this program, that process is
+// ended and the bind is tried once more. Any other failure, and a conflict that
+// outlives both, is classified and returned.
+//
+// allIPv4 selects how far the conflict scan looks: the loopback scope sees
+// 127.0.0.1 and 0.0.0.0 listeners, the external scope also sees listeners bound
+// to a single interface, which block 0.0.0.0 just as surely.
+func (b binder) listenWithRetry(host string, port int, allIPv4 bool) (net.Listener, error) {
+	address := net.JoinHostPort(host, strconv.Itoa(port))
 	var last error
 	for attempt := range bindAttempts {
 		if attempt > 0 {
 			time.Sleep(bindBackoff)
 		}
-		listener, err := net.Listen("tcp4", address)
+		listener, err := b.listen("tcp4", address)
 		if err == nil {
 			return listener, nil
 		}
@@ -34,10 +58,10 @@ func listenWithRetry(port int) (net.Listener, error) {
 			return nil, last
 		}
 	}
-	if reclaimed, err := ReclaimStaleOwner(port); err == nil && reclaimed {
+	if reclaimed, err := b.reclaimStaleOwner(port, allIPv4); err == nil && reclaimed {
 		for range bindAttempts {
 			time.Sleep(bindBackoff)
-			listener, err := net.Listen("tcp4", address)
+			listener, err := b.listen("tcp4", address)
 			if err == nil {
 				return listener, nil
 			}
@@ -47,14 +71,14 @@ func listenWithRetry(port int) (net.Listener, error) {
 			}
 		}
 	}
-	return nil, describeConflict(port, last)
+	return nil, b.describeConflict(port, allIPv4, last)
 }
 
 // describeConflict names the process holding the port when the platform can
 // resolve it. It never changes the sentinel: the result still unwraps to
 // ErrPortConflict.
-func describeConflict(port int, err error) error {
-	owners, lookupErr := platform.PortOwners(port)
+func (b binder) describeConflict(port int, allIPv4 bool, err error) error {
+	owners, lookupErr := b.owners(port, allIPv4)
 	if lookupErr != nil || len(owners) == 0 {
 		return err
 	}
@@ -72,15 +96,15 @@ func describeConflict(port int, err error) error {
 	return &ConflictError{Port: port, Owner: owner}
 }
 
-// ReclaimStaleOwner ends a previous Relayloom process that is still holding the
+// reclaimStaleOwner ends a previous Relayloom process that is still holding the
 // port after shutdown. It acts only on a verified match: the same executable
 // name as this program, the same account, and not this process. Anything else
 // is reported as a conflict for the user to resolve.
 //
 // It returns true when an owner was ended, so the caller knows to retry the
 // bind once.
-func ReclaimStaleOwner(port int) (bool, error) {
-	owners, err := platform.PortOwners(port)
+func (b binder) reclaimStaleOwner(port int, allIPv4 bool) (bool, error) {
+	owners, err := b.owners(port, allIPv4)
 	if err != nil {
 		return false, err
 	}
@@ -98,12 +122,25 @@ func ReclaimStaleOwner(port int) (bool, error) {
 		if !strings.EqualFold(owner.Executable, self) {
 			continue
 		}
-		if err := platform.TerminateOwner(owner.PID); err != nil {
+		if err := b.terminate(owner.PID); err != nil {
 			return reclaimed, err
 		}
 		reclaimed = true
 	}
 	return reclaimed, nil
+}
+
+// ReclaimStaleOwner ends a previous Relayloom process that still holds the
+// loopback port. See ReclaimStaleOwnerForScope.
+func ReclaimStaleOwner(port int) (bool, error) {
+	return ReclaimStaleOwnerForScope(port, false)
+}
+
+// ReclaimStaleOwnerForScope ends a previous Relayloom process that still holds
+// the port in the given scope. It returns true when an owner was ended, so the
+// caller knows to retry the bind once.
+func ReclaimStaleOwnerForScope(port int, allIPv4 bool) (bool, error) {
+	return makeBinder(nil, nil).reclaimStaleOwner(port, allIPv4)
 }
 
 // selfExecutable is the base name of the running program, used to decide
