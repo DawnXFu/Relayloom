@@ -19,10 +19,11 @@ import (
 	"relayloom/locales"
 )
 
-// appVersion is the release identifier shown in the tray's right-click menu.
-// Release builds override it with -X main.appVersion=<version> in the linker
-// flags; local builds fall back to the version currently in development.
-var appVersion = "0.1.0"
+// appVersion is the identifier shown in the tray's right-click menu. Both build
+// flows override it with -X main.appVersion=<version> in the linker flags: the
+// release flow passes the release version, the build flow passes a
+// 0.0.0-dev+<commit> string. An unstamped `go build` must not claim a release.
+var appVersion = "0.0.0-dev"
 
 //go:embed tray_icon.png
 var trayIconPNG []byte

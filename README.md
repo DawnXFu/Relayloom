@@ -38,19 +38,27 @@ Relayloom 只管理配置，不接管系统代理、TUN、DNS 或实时转发。
 npm ci --prefix frontend
 npm test --prefix frontend
 
-# 构建便携包，输出到 release/（支持 -Version 与 -Zip）
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip
+# 构建（无发布身份）：输出到 build/out，托盘显示 0.0.0-dev+<commit>
+./scripts/build-windows.ps1
+./scripts/build-windows.ps1 -Version 0.2.0 -Zip -VerifyBindings
+
+# 发布打包（必须显式版本号、要求工作区干净，输出到 release/）
+# 只组装产物：不打 tag、不 push、不建 GitHub Release
+./scripts/package-windows.ps1 -Version 0.2.0 -Zip
 
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
-./scripts/package-windows.ps1 -Version 0.1.0 -Msix
+./scripts/package-windows.ps1 -Version 0.2.0 -Zip -Msix
 
-# 一键运行后端测试与静态检查（自动固定 GOTMPDIR 到 build/go-tmp）
-./scripts/test.ps1 -Backend
+# 一键门禁：后端、桌面集成、前端单测、构建与 E2E
+./scripts/test.ps1 -All
 
 # 或直接运行 Go 命令
+./scripts/test.ps1 -Backend
 go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
 go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
+
+**构建与发布是两条独立流程**：`build-windows.ps1` 永远不写 `release/`、不要求干净工作区、不声明发布版本；`package-windows.ps1` 必须给定版本号、要求工作区干净，注入 PE 资源后会把跟踪文件还原，因此结束后仓库仍然干净。版本号与 tag/发布动作由人决定。
 
 前端的类型检查与构建：`npm run build --prefix frontend`。
 

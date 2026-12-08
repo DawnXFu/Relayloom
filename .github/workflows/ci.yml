@@ -49,7 +49,7 @@ jobs:
       - name: Run Windows desktop integration tests
         shell: pwsh
         run: ./scripts/test.ps1 -Desktop
-  package:
+  build:
     runs-on: windows-latest
     needs: [frontend, backend]
     steps:
@@ -64,9 +64,18 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm install --global npm@11.19.0
       - run: npm ci --prefix frontend
-      - run: ./scripts/package-windows.ps1
+      # The build flow carries no release identity: no version number, no
+      # release/ directory, artifact named by commit. Publishing happens only in
+      # release.yml, which calls scripts/package-windows.ps1 with an explicit
+      # version.
+      - run: ./scripts/build-windows.ps1 -VerifyBindings -Zip
       - name: Run packaged desktop smoke test
         shell: pwsh
         env:
-          RELAYLOOM_DESKTOP_EXE: ${{ github.workspace }}\release\relayloom.exe
+          RELAYLOOM_DESKTOP_EXE: ${{ github.workspace }}\build\out\relayloom.exe
         run: npm run test:desktop-smoke --prefix frontend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relayloom-windows-x64-${{ github.sha }}
+          path: build/out/
+          if-no-files-found: error

@@ -38,17 +38,19 @@ To run the Windows desktop integration suite (`./internal/desktop/...`), use `./
 
 See the [browser E2E guide](frontend/e2e/README.md) for browser selection and interactive mock workspace usage. Run `npm run dev:mock --prefix frontend` to open the mock workspace during frontend development.
 
-Build the portable candidate to verify packaging and generated Wails bindings.
+Build the current worktree to check packaging and the generated Wails bindings. This is the build flow: no version number, no `release/` directory.
 
 ```powershell
-./scripts/package-windows.ps1
+./scripts/build-windows.ps1 -VerifyBindings
 ```
+
+Release artifacts are a separate, explicitly versioned flow: `./scripts/package-windows.ps1 -Version <x.y.z> -Zip`. It requires a clean worktree and publishes nothing.
 
 ## Architecture Boundaries
 
 - `internal/domain/` and `internal/application/` must remain free of I/O and infrastructure imports (enforced by `go test ./internal/architecture/...`).
 - `frontend/src/ui/` design-system primitives must remain free of Wails bindings and feature business logic (enforced by `frontend/tests/architectureGates.test.mjs`).
-- When modifying Go desktop service signatures, regenerate TypeScript bindings via `./scripts/package-windows.ps1` (or `wails3 generate bindings`) so bindings stay zero-drift.
+- When modifying Go desktop service signatures, regenerate TypeScript bindings via `./scripts/build-windows.ps1 -VerifyBindings` (or `wails3 generate bindings`) so bindings stay zero-drift.
 
 ## Pull Requests
 

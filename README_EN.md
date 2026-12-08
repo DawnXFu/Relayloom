@@ -38,19 +38,27 @@ Prerequisites:
 npm ci --prefix frontend
 npm test --prefix frontend
 
-# Build portable release into release/ (supports -Version and -Zip)
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip
+# Build (no release identity): writes build/out, tray reports 0.0.0-dev+<commit>
+./scripts/build-windows.ps1
+./scripts/build-windows.ps1 -Version 0.2.0 -Zip -VerifyBindings
+
+# Package release artifacts (explicit version, clean tree required, writes release/)
+# Assembly only: no tag, no push, no GitHub Release
+./scripts/package-windows.ps1 -Version 0.2.0 -Zip
 
 # Optionally package an unsigned MSIX (requires Windows SDK makeappx)
-./scripts/package-windows.ps1 -Version 0.1.0 -Msix
+./scripts/package-windows.ps1 -Version 0.2.0 -Zip -Msix
 
-# Run backend tests & static checks (pins GOTMPDIR to build/go-tmp)
+# Full gate: backend, desktop integration, frontend unit tests, build and E2E
+./scripts/test.ps1 -All
+
+# Or run the Go commands directly
 ./scripts/test.ps1 -Backend
-
-# Or run Go commands directly
 go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./internal/application/... ./internal/adapters/... ./internal/infrastructure/... ./internal/architecture/... ./locales
 go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
+
+**Build and release are two separate flows.** `build-windows.ps1` never writes `release/`, never requires a clean worktree and never claims a release version. `package-windows.ps1` requires an explicit version and a clean worktree, stamps the PE resources and restores them afterwards, so the checkout is clean again when it finishes. Choosing the version and performing the tag/publish stays a human decision.
 
 Frontend typecheck & production build: `npm run build --prefix frontend`.
 
