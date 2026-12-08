@@ -67,12 +67,23 @@ var (
 // listeners come before any transient connection sharing the port number, so a
 // caller deciding whether a port is stale sees the strongest evidence first.
 func PortOwners(port int) ([]PortOwner, error) {
+	return PortOwnersForScope(port, false)
+}
+
+// PortOwnersForScope lists the processes holding a TCP port for the requested
+// bind scope. The loopback scope is exactly what PortOwners reports: 127.0.0.1
+// listeners then 0.0.0.0 listeners, because a wildcard listener holds loopback
+// too. The all-IPv4 scope adds every other address listening on the port, so a
+// process bound to one NIC (a LAN address, a WireGuard address such as
+// 10.66.66.4) is reported as a conflict with a bind on 0.0.0.0 even though it
+// never touches 127.0.0.1.
+func PortOwnersForScope(port int, allIPv4 bool) ([]PortOwner, error) {
 	rows, err := readTCPTable()
 	if err != nil {
 		return nil, err
 	}
 	self := uint32(windows.GetCurrentProcessId())
-	pids := listeningPIDs(rows, port)
+	pids := listeningPIDsForScope(rows, port, allIPv4)
 	owners := make([]PortOwner, 0, len(pids))
 	for _, pid := range pids {
 		executable, sameAccount := describeProcess(pid)
@@ -81,21 +92,34 @@ func PortOwners(port int) ([]PortOwner, error) {
 	return owners, nil
 }
 
-func listeningPIDs(rows []mibTCPRowOwnerPID, port int) []uint32 {
-	pids := make([]uint32, 0, 2)
-	seen := make(map[uint32]bool, 2)
-	// Two passes so a loopback listener is reported ahead of a wildcard one
-	// held by a different process.
+// listeningPIDsForScope selects the owner PIDs of the listeners holding port.
+// Loopback comes first and wildcard second, so a caller deciding whether a port
+// is stale sees the strongest evidence first. The remaining addresses are only
+// scanned for the all-IPv4 scope, where a listener on a single NIC is a real
+// conflict, and PIDs are deduplicated so one process is reported once.
+func listeningPIDsForScope(rows []mibTCPRowOwnerPID, port int, allIPv4 bool) []uint32 {
+	pids := make([]uint32, 0, 4)
+	seen := make(map[uint32]bool, 4)
+	collect := func(row mibTCPRowOwnerPID) {
+		if row.State != tcpStateListen || swapPort(row.LocalPort) != port || seen[row.OwningPID] {
+			return
+		}
+		seen[row.OwningPID] = true
+		pids = append(pids, row.OwningPID)
+	}
 	for _, address := range []uint32{loopbackIPv4, wildcardIPv4} {
 		for _, row := range rows {
-			if row.LocalAddr != address || row.State != tcpStateListen || swapPort(row.LocalPort) != port {
+			if row.LocalAddr == address {
+				collect(row)
+			}
+		}
+	}
+	if allIPv4 {
+		for _, row := range rows {
+			if row.LocalAddr == loopbackIPv4 || row.LocalAddr == wildcardIPv4 {
 				continue
 			}
-			if seen[row.OwningPID] {
-				continue
-			}
-			seen[row.OwningPID] = true
-			pids = append(pids, row.OwningPID)
+			collect(row)
 		}
 	}
 	return pids
