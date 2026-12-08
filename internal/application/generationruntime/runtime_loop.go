@@ -21,8 +21,12 @@ func (r *Runtime) Run(ctx context.Context) {
 	active := make(map[string]bool)
 	var running sync.WaitGroup
 	defer running.Wait()
+	// The first complete pass checks the dependency hash against this binary's
+	// compiler versions, even if no workspace write happened since the last run.
+	checkedCompiler := false
 	for ctx.Err() == nil {
-		jobs, retry := r.Pending(ctx, active)
+		jobs, retry := r.pending(ctx, active, checkedCompiler)
+		checkedCompiler = checkedCompiler || !retry
 		var next time.Time
 		if retry {
 			next = r.now().Add(retryDelay)
@@ -70,6 +74,10 @@ func (r *Runtime) Run(ctx context.Context) {
 // reports that at least one target could not be planned, so the caller should
 // come back after a short delay rather than wait for the next notification.
 func (r *Runtime) Pending(ctx context.Context, active map[string]bool) ([]Job, bool) {
+	return r.pending(ctx, active, false)
+}
+
+func (r *Runtime) pending(ctx context.Context, active map[string]bool, skipSettled bool) ([]Job, bool) {
 	scan, err := r.ports.Scan(ctx)
 	if err != nil {
 		return nil, true
@@ -78,6 +86,12 @@ func (r *Runtime) Pending(ctx context.Context, active map[string]bool) ([]Job, b
 	retry := false
 	for _, config := range scan.Configurations {
 		for _, target := range config.Targets {
+			if skipSettled {
+				plan, err := r.ports.ReadPlan(ctx, target.ID)
+				if err == nil && plan.DesiredEpoch > 0 && plan.DesiredEpoch == plan.AppliedEpoch && plan.ObservedSeq == scan.ChangeSeq {
+					continue
+				}
+			}
 			job, err := r.planTarget(ctx, scan, config, target)
 			if err != nil {
 				retry = true

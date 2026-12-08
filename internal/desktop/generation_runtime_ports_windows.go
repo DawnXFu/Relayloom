@@ -39,6 +39,12 @@ func (p generationRuntimePorts) Scan(ctx context.Context) (generationruntime.Sca
 
 func (p generationRuntimePorts) Changes() <-chan struct{} { return p.host.workspace.Changes() }
 
+func (p generationRuntimePorts) ReadPlan(ctx context.Context, targetID string) (generation.Plan, error) {
+	p.host.mu.Lock()
+	defer p.host.mu.Unlock()
+	return p.host.workspace.ReadGenerationPlan(ctx, targetID)
+}
+
 func (p generationRuntimePorts) ReadState(ctx context.Context, targetID string) (generation.State, error) {
 	p.host.mu.Lock()
 	defer p.host.mu.Unlock()

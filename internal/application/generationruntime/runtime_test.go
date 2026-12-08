@@ -82,6 +82,10 @@ func (s *fakeStore) Scan(context.Context) (Scan, error) {
 
 func (s *fakeStore) Changes() <-chan struct{} { return s.changes }
 
+func (s *fakeStore) ReadPlan(_ context.Context, targetID string) (generation.Plan, error) {
+	return s.planOf(targetID), nil
+}
+
 func (s *fakeStore) ReadState(_ context.Context, targetID string) (generation.State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -292,6 +296,107 @@ func TestRunPublishesWhatTheSequenceSaysIsPending(t *testing.T) {
 	if plan := store.planOf(targetID); plan.DesiredEpoch != 2 || plan.AppliedEpoch != 2 {
 		t.Fatalf("the same inputs republished twice: %+v", plan)
 	}
+}
+
+type countingStore struct {
+	*fakeStore
+	stateReads, reservations int
+}
+
+func (s *countingStore) ReadState(ctx context.Context, targetID string) (generation.State, error) {
+	s.stateReads++
+	return s.fakeStore.ReadState(ctx, targetID)
+}
+
+func (s *countingStore) ReservePlan(ctx context.Context, targetID string, seq int64, hash string, now int64) (generation.Plan, error) {
+	s.reservations++
+	return s.fakeStore.ReservePlan(ctx, targetID, seq, hash, now)
+}
+
+type countingResolver struct {
+	*fakeResolver
+	targetReads int
+}
+
+func (r *countingResolver) Target(ctx context.Context, config resources.Configuration, target resources.Target, previous map[string]string) (generation.FullSnapshot, []generation.Diagnostic, error) {
+	r.targetReads++
+	return r.fakeResolver.Target(ctx, config, target, previous)
+}
+
+func TestPlanningSkipsSettledTargetsUntilTheWorkspaceChanges(t *testing.T) {
+	ctx := t.Context()
+	store := &countingStore{fakeStore: newFakeStore()}
+	resolver := &countingResolver{fakeResolver: &fakeResolver{version: "v1"}}
+	runtime := New(store, resolver, Options{})
+	const targets = 32
+	for i := range targets {
+		id := fmt.Sprint(i)
+		store.addTarget(id, id)
+	}
+	jobs, retry := runtime.Pending(ctx, nil)
+	if retry || len(jobs) != targets {
+		t.Fatalf("initial plan: %d jobs, retry %v", len(jobs), retry)
+	}
+	for _, job := range jobs {
+		runtime.Execute(ctx, job)
+	}
+	checkCalls := func(phase string, want int) {
+		t.Helper()
+		t.Logf("%s: state reads=%d, resolver calls=%d, plan writes=%d", phase, store.stateReads, resolver.targetReads, store.reservations)
+		if store.stateReads != want || resolver.targetReads != want || store.reservations != want {
+			t.Fatalf("%s: expected %d of each call", phase, want)
+		}
+		store.stateReads, resolver.targetReads, store.reservations = 0, 0, 0
+	}
+	checkCalls("initial plan", targets)
+	jobs, retry = runtime.Pending(ctx, nil)
+	if retry || len(jobs) != 0 {
+		t.Fatalf("full settled scan: %d jobs, retry %v", len(jobs), retry)
+	}
+	checkCalls("full scan of settled targets", targets)
+	jobs, retry = runtime.pending(ctx, nil, true)
+	if retry || len(jobs) != 0 {
+		t.Fatalf("optimized settled scan: %d jobs, retry %v", len(jobs), retry)
+	}
+	checkCalls("optimized scan of settled targets", 0)
+	store.write()
+	jobs, retry = runtime.pending(ctx, nil, true)
+	if retry || len(jobs) != 0 {
+		t.Fatalf("unchanged dependency on a new revision: %d jobs, retry %v", len(jobs), retry)
+	}
+	checkCalls("new revision", targets)
+	store.addTarget("new", "New")
+	for _, phase := range []string{"missing plan", "unapplied plan"} {
+		jobs, retry = runtime.pending(ctx, nil, true)
+		if retry || len(jobs) != 1 || jobs[0].Target.ID != "target-new" {
+			t.Fatalf("%s: %v, retry %v", phase, jobs, retry)
+		}
+		checkCalls(phase, 1)
+	}
+}
+
+func TestRunChecksCompilerAfterRestartWithoutAWorkspaceWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := newFakeStore()
+	id := store.addTarget("config-1", "Config One")
+	before := New(store, &fakeResolver{version: "old"}, Options{})
+	jobs, retry := before.Pending(ctx, nil)
+	if retry || len(jobs) != 1 {
+		t.Fatalf("initial plan: %d jobs, retry %v", len(jobs), retry)
+	}
+	before.Execute(ctx, jobs[0])
+
+	after := New(store, &fakeResolver{version: "new"}, Options{})
+	var running sync.WaitGroup
+	running.Go(func() { after.Run(ctx) })
+	defer func() {
+		cancel()
+		running.Wait()
+	}()
+	waitFor(t, "publication with the new compiler", func() bool {
+		return string(stateOf(store, id).Artifact) == "artifact:new"
+	})
 }
 
 func TestRunWaitsForTheInFlightExecutionBeforeReturning(t *testing.T) {

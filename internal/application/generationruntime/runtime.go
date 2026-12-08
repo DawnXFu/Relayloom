@@ -155,6 +155,9 @@ type Ports interface {
 	// poll tick, for example — because the loop otherwise waits for its own
 	// debounce timers only.
 	Changes() <-chan struct{}
+	// ReadPlan reads the schedule without loading published artifact bytes. It
+	// returns the zero plan when the target has not been planned yet.
+	ReadPlan(ctx context.Context, targetID string) (generation.Plan, error)
 	// ReadState returns the published state of one target.
 	ReadState(ctx context.Context, targetID string) (generation.State, error)
 	// ReservePlan records the resolved dependency hash of one target against the
