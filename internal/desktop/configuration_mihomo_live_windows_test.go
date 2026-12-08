@@ -49,13 +49,13 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	}
 	t.Log(strings.SplitN(string(version), "\n", 2)[0])
 
-	oldPort := serveMihomoLiveFixture(t, "old-airport")
-	newAPort := serveMihomoLiveFixture(t, "new-airport-a")
-	newBPort := serveMihomoLiveFixture(t, "new-airport-b")
+	oldPort := serveMihomoLiveFixture(t, "old-provider")
+	newAPort := serveMihomoLiveFixture(t, "new-provider-a")
+	newBPort := serveMihomoLiveFixture(t, "new-provider-b")
 	var upstream *httptest.Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("/config", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, "proxy-providers:\n  old-airport:\n    type: http\n    url: %s/old\nproxy-groups:\n  - name: Switch\n    type: select\n    use: [old-airport]\nrule-providers:\n  fixture-domain:\n    type: http\n    behavior: domain\n    format: yaml\n    url: %s/rule\nrules:\n  - DOMAIN,%s,Switch\n  - RULE-SET,fixture-domain,REJECT\n  - MATCH,REJECT\n", upstream.URL, upstream.URL, liveMihomoHost)
+		fmt.Fprintf(w, "proxy-providers:\n  old-provider:\n    type: http\n    url: %s/old\nproxy-groups:\n  - name: Switch\n    type: select\n    use: [old-provider]\nrule-providers:\n  fixture-domain:\n    type: http\n    behavior: domain\n    format: yaml\n    url: %s/rule\nrules:\n  - DOMAIN,%s,Switch\n  - RULE-SET,fixture-domain,REJECT\n  - MATCH,REJECT\n", upstream.URL, upstream.URL, liveMihomoHost)
 	})
 	mux.HandleFunc("/old", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintln(w, "proxies:")
@@ -109,7 +109,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	}
 
 	nextSource := requireGenerationResult(t, service.ImportNodeLinks(ctx, ConfigurationResourceImport{
-		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Name: "Replacement airport", URL: upstream.URL + "/new",
+		ConfigID: cfg.ID, ExpectedRevision: cfg.Revision, Name: "Replacement provider", URL: upstream.URL + "/new",
 	}))
 	group := resources.Ref{Kind: "group", ID: groupID}
 	cfg = requireGenerationResult(t, service.ApplyConfigurationChange(ctx, ConfigurationChange{
@@ -151,7 +151,7 @@ func Test0039MihomoLiveSelectorAfterSourceReplacement(t *testing.T) {
 	second := nodes[1].Name
 	selector := groupName
 	mihomoExerciseSelector(t, ctx, executable, delivered, selector, first, second)
-	t.Log("same subscription address and routing group, runtime marker new-airport-a -> new-airport-b; sing-box incompatible, Mihomo and URI delivery generated")
+	t.Log("same subscription address and routing group, runtime marker new-provider-a -> new-provider-b; sing-box incompatible, Mihomo and URI delivery generated")
 }
 
 func mihomoLiveFixtureNode(name string, port int) string {
@@ -270,7 +270,7 @@ func mihomoExerciseSelector(t *testing.T, ctx context.Context, executable string
 	}
 	proxy := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", proxyPort)}
 	proxyClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}, Timeout: 5 * time.Second}
-	for _, selection := range []struct{ tag, marker string }{{first, "new-airport-a"}, {second, "new-airport-b"}} {
+	for _, selection := range []struct{ tag, marker string }{{first, "new-provider-a"}, {second, "new-provider-b"}} {
 		body, _ := json.Marshal(map[string]string{"name": selection.tag})
 		response, err := call(http.MethodPut, body)
 		if err != nil {

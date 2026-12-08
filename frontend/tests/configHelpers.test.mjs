@@ -61,15 +61,15 @@ test('buildOutboundOptions includes DIRECT, REJECT, config groups, and scoped no
 
 test('createGroupFromSource adds the source to scope and creates a unique group', () => {
   const cfg = createEmptyConfig('Test', [], 'blank');
-  const first = createGroupFromSource(cfg, { id: 's1', name: 'Airport A' }, 'select');
+  const first = createGroupFromSource(cfg, { id: 's1', name: 'Source A' }, 'select');
   ok(first.scope?.some((r) => r.kind === 'source' && r.id === 's1'));
   equal(first.groups?.length, 1);
-  equal(first.groups?.[0].name, 'Airport A');
+  equal(first.groups?.[0].name, 'Source A');
   equal(first.groups?.[0].mode, 'select');
 
-  const second = createGroupFromSource(first, { id: 's1', name: 'Airport A' }, 'urltest');
+  const second = createGroupFromSource(first, { id: 's1', name: 'Source A' }, 'urltest');
   equal(second.scope?.length, 1);
   equal(second.groups?.length, 2);
-  equal(second.groups?.[1].name, 'Airport A (2)');
+  equal(second.groups?.[1].name, 'Source A (2)');
   equal(second.groups?.[1].mode, 'urltest');
 });

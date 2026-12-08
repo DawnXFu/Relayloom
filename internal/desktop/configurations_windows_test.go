@@ -385,7 +385,7 @@ func TestLocalYamlEmptyProviderImportAndRestore(t *testing.T) {
 	defer server.Close()
 
 	yamlPath := filepath.Join(t.TempDir(), "local.yaml")
-	yamlDoc := fmt.Sprintf("proxy-providers:\n  airport:\n    type: http\n    url: %s/sub\nproxy-groups:\n  - name: Auto\n    type: select\n    use: [airport]\nrules:\n  - MATCH,Auto\n", server.URL)
+	yamlDoc := fmt.Sprintf("proxy-providers:\n  provider:\n    type: http\n    url: %s/sub\nproxy-groups:\n  - name: Auto\n    type: select\n    use: [provider]\nrules:\n  - MATCH,Auto\n", server.URL)
 	if err := os.WriteFile(yamlPath, []byte(yamlDoc), 0600); err != nil {
 		t.Fatal(err)
 	}

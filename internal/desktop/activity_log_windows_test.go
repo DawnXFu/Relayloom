@@ -9,7 +9,7 @@ import (
 func TestActivityLogRedactsSecretsAndSupportsFilters(t *testing.T) {
 	service := NewWorkspaceService(nil)
 	service.recordActivity("error", "source", "来源导入失败 ss://user:fixture@example.com:8388#node",
-		"请求 https://example.com/sub?token=secret 失败，文件 C:\\Users\\dawnxfu\\private\\sub.yaml 无法读取。", "SOURCE_NETWORK_FAILED", "subject-1")
+		"请求 https://example.com/sub?token=secret 失败，文件 C:\\Users\\demo\\private\\sub.yaml 无法读取。", "SOURCE_NETWORK_FAILED", "subject-1")
 	service.recordActivity("info", "detection", "检测完成", "已完成 3/3 项检测。", "", "subject-2")
 	rows := requireGenerationResult(t, service.ListLogs(t.Context(), ActivityLogQuery{}))
 	if len(*rows) != 2 || (*rows)[0].Title != "检测完成" {

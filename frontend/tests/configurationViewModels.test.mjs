@@ -81,7 +81,7 @@ const sampleTree = {
   sources: [
     {
       id: 'src-1',
-      name: '机场订阅 A',
+      name: '订阅来源 A',
       remote: true,
       managed: true,
       missing: false,

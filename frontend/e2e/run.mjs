@@ -151,16 +151,16 @@ try {
   await test('0041 · purge orphan tombstone and preserve restorable item', async () => {
     await nav('来源与节点');
     await waitText('已抑制的订阅对象');
-    await waitText('XFLTD');
+    await waitText('RetiredFeed');
     await click('button', '彻底清除', 'main');
-    await waitText('XFLTD', modal);
+    await waitText('RetiredFeed', modal);
     await click('button', '彻底清除', modal);
-    await waitGone('XFLTD');
+    await waitGone('RetiredFeed');
     await waitText('可恢复的上游来源');
     await nav('配置');
     await nav('来源与节点');
     await waitText('可恢复的上游来源');
-    assert.equal(await contains('XFLTD'), false);
+    assert.equal(await contains('RetiredFeed'), false);
   });
 
   await test('0041 · grouped batch replacement and live repair', async () => {

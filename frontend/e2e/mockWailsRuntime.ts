@@ -38,7 +38,7 @@ const routingUpstream = {
 };
 const prefs = structuredClone(settings);
 const held = ref('source', 'src-held');
-const ghost = ref('source', 'XFLTD');
+const ghost = ref('source', 'RetiredFeed');
 const suppressed = [held, ghost];
 const deletedNames = new Map([['node/retired-node', '已退役线路'], ['node/inline-stale', '失效行内节点']]);
 const subscriptions = new Set(['target-mihomo']);
@@ -177,7 +177,7 @@ function tree(id: string) {
     dnsPolicyRef: policy?.id, dnsMode: policy?.mode, localDns: policy?.localDns,
     managedGroups: isProd ? ['latency'] : [], managedRuleSets: [],
     suppressed: isProd ? suppressed : [],
-    suppressedLabels: { [refKey(held)]: '可恢复的上游来源', [refKey(ghost)]: 'XFLTD' },
+    suppressedLabels: { [refKey(held)]: '可恢复的上游来源', [refKey(ghost)]: 'RetiredFeed' },
     restorable: isProd ? suppressed.filter((item) => same(item, held)) : [],
     members: (cfg.groups ?? []).flatMap((g) => (g.members ?? []).map((target, position) => ({
       id: `${g.id}-${position}`, groupId: g.id, target, position,

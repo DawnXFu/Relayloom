@@ -74,14 +74,14 @@ test('splitNodeCardFields strictly separates protocol, encryption/transport, and
 
 test('matchesSourceSearch matches source name, node name, and node protocol case-insensitively', () => {
   const nodes = [
-    { name: '香港 IEPL 01', protocol: 'anytls' },
+    { name: '香港 专线 01', protocol: 'anytls' },
     { name: 'Japan Tokyo', protocol: 'hysteria2' },
   ];
-  equal(matchesSourceSearch('', '机场订阅', nodes), true);
-  equal(matchesSourceSearch('机场', '机场订阅', nodes), true);
-  equal(matchesSourceSearch('iepl', '机场订阅', nodes), true);
-  equal(matchesSourceSearch('HYSTERIA2', '机场订阅', nodes), true);
-  equal(matchesSourceSearch('singapore', '机场订阅', nodes), false);
+  equal(matchesSourceSearch('', '标准订阅', nodes), true);
+  equal(matchesSourceSearch('标准', '标准订阅', nodes), true);
+  equal(matchesSourceSearch('专线', '标准订阅', nodes), true);
+  equal(matchesSourceSearch('HYSTERIA2', '标准订阅', nodes), true);
+  equal(matchesSourceSearch('singapore', '标准订阅', nodes), false);
 });
 
 test('analyzeConfigGroups detects empty groups, cycles, unavailable members, and missing fixed outbounds', () => {
