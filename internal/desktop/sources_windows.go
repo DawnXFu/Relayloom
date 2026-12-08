@@ -60,7 +60,8 @@ type PageRequest struct {
 }
 
 // sourceDisplayName resolves a source's user-facing name for activity logs.
-// Callers must not hold activity.mu; workspace.mu may be held.
+// The caller holds workspace.mu: the lookup reads the workspace repository, so
+// it must not interleave with a restore that replaces the database.
 func (s *SourceService) sourceDisplayName(ctx context.Context, sourceID string) string {
 	if sourceID == "" {
 		return ""

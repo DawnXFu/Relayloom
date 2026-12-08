@@ -630,11 +630,16 @@ func restoreProblem(code, key string) *Problem {
 }
 
 // RestoreConfirm replaces the workspace database with the previewed backup and
-// then rebinds the services that cache workspace state. The three phases run in
-// a fixed order without the workspace lock held: stop background work, replace
-// the database, rebind delivery. Suspending delivery waits for in-flight
-// subscription reads, and resuming it reads the restored port, so neither phase
-// may run under workspace.mu.
+// then rebinds the services that cache workspace state. Four phases run in a
+// fixed order: stop background work, replace the database and re-read the
+// restored settings under the workspace lock, resume delivery, notify the UI.
+//
+// Suspending delivery waits for in-flight subscription reads and resuming it
+// reads the restored port, so neither phase may run under workspace.mu. The swap
+// is the opposite case: every other reader and writer of the workspace takes
+// that lock, so holding it from the close of the old handle to the settings read
+// of the new one is what keeps a concurrent request from touching a database
+// that no longer exists.
 func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation RestoreConfirmation) Result[WorkspaceStatus] {
 	plan, problem := s.claimRestore(ctx, confirmation)
 	if problem != nil {
@@ -644,24 +649,37 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	// Phase 1: stop detection, configuration refreshes and the subscription
 	// endpoint so nothing reads or writes the database being replaced.
 	s.background.Suspend(context.WithoutCancel(ctx))
-	s.mu.Lock()
-	s.generation++
-	s.mu.Unlock()
-	// Phase 2: replace the database.
-	if err := s.workspace.ApplyRestore(ctx, plan.backup); err != nil {
-		return problemKey[WorkspaceStatus]("RESTORE_FAILED", "err.workspace.restoreFailed", nil)
+	// Phases 2 and 3: replace the database and rebind the cached state.
+	seq, problem := s.swapWorkspace(ctx, plan.backup)
+	if problem != nil {
+		return Result[WorkspaceStatus]{Error: problem}
 	}
-	// Phase 3: rebind derived services to the restored workspace.
-	restored, err := s.workspace.Settings(context.WithoutCancel(ctx))
-	if err != nil {
-		return problemKey[WorkspaceStatus]("WORKSPACE_UNAVAILABLE", "err.workspace.restoredWorkspaceReadFailed", nil)
-	}
-	s.syncCloseToTray(context.WithoutCancel(ctx))
-	seq := strconv.FormatInt(restored.Revision, 10)
+	// Phase 4: resume delivery and announce the restored sequence, without the
+	// workspace lock held.
 	s.background.ResumeDeliveryAfterRestore(seq)
 	s.recordActivityKey("info", "system", "activity.workspace.restored", "activity.workspace.restoredDetail", nil)
 	emitWorkspaceChange(seq)
 	return success(WorkspaceStatus{State: "ready", ChangeSeq: seq})
+}
+
+// swapWorkspace runs the locked half of a restore: it retires the current
+// database, re-reads the restored settings and re-syncs the close behaviour.
+// Callers must not hold the workspace lock, and no background hook may run here.
+func (s *WorkspaceService) swapWorkspace(ctx context.Context, backup *sqlite.PreparedRestore) (string, *Problem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.generation++
+	if err := s.workspace.ApplyRestore(ctx, backup); err != nil {
+		return "", restoreProblem("RESTORE_FAILED", "err.workspace.restoreFailed")
+	}
+	// The swap already landed, so the reads that follow must not be abandoned
+	// halfway through: they describe the database now in place.
+	restored, err := s.workspace.Settings(context.WithoutCancel(ctx))
+	if err != nil {
+		return "", restoreProblem("WORKSPACE_UNAVAILABLE", "err.workspace.restoredWorkspaceReadFailed")
+	}
+	s.syncCloseToTray(context.WithoutCancel(ctx))
+	return strconv.FormatInt(restored.Revision, 10), nil
 }
 
 func (s *WorkspaceService) ServiceShutdown() error {

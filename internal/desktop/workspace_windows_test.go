@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -85,6 +86,102 @@ func TestWorkspaceSettingsRestoreConfirmation(t *testing.T) {
 	}
 	if settings := service.GetSettings(ctx); !settings.OK || settings.Data.RefreshMinutes != 1440 {
 		t.Fatalf("restore did not recover workspace settings: %+v", settings)
+	}
+}
+
+// TestRestoreOutranksAWriteIssuedWhileStopping pins the order a restore owes a
+// concurrent writer. A write that lands after background work stopped but before
+// the database is replaced is part of the workspace the restore discards, and
+// the restored workspace only accepts writes based on the restored revision.
+func TestRestoreOutranksAWriteIssuedWhileStopping(t *testing.T) {
+	ctx := t.Context()
+	service, preview := newRestoreFixture(t, ctx)
+	token := preview()
+	revision := requireGenerationResult(t, service.GetSettings(ctx)).Revision
+	var write Result[WorkspaceSettings]
+	service.background.interrupt = func(context.Context) {
+		write = service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 30, ExpectedRevision: revision})
+	}
+	restored := service.RestoreConfirm(ctx, RestoreConfirmation{Token: token})
+	if !restored.OK {
+		t.Fatalf("restore failed: %+v", restored.Error)
+	}
+	if !write.OK || write.Data.RefreshMinutes != 30 {
+		t.Fatalf("the write before the swap should have been accepted: %+v", write)
+	}
+	current := requireGenerationResult(t, service.GetSettings(ctx))
+	if current.RefreshMinutes != 1440 || current.Revision != restored.Data.ChangeSeq {
+		t.Fatalf("restore did not outrank the concurrent write: %+v", current)
+	}
+	if stale := service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 45, ExpectedRevision: revision}); stale.OK ||
+		stale.Error.Code != "REVISION_CONFLICT" {
+		t.Fatalf("the restored workspace accepted a pre-restore revision: %+v", stale)
+	}
+	next := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 45, ExpectedRevision: current.Revision}))
+	if next.RefreshMinutes != 45 {
+		t.Fatalf("the restored workspace is not writable: %+v", next)
+	}
+}
+
+// TestCancelledRestoreLeavesOriginalWorkspaceWritable covers the failure path: a
+// restore cancelled while background work stops must leave the original
+// database in place and writable at the revision the caller saw.
+func TestCancelledRestoreLeavesOriginalWorkspaceWritable(t *testing.T) {
+	ctx := t.Context()
+	service, preview := newRestoreFixture(t, ctx)
+	saved := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 60, ExpectedRevision: "0"}))
+	// The confirmation must cover the revision the cancelled restore keeps.
+	token := preview()
+	restoreCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	service.background.interrupt = func(context.Context) { cancel() }
+	restored := service.RestoreConfirm(restoreCtx, RestoreConfirmation{Token: token})
+	if restored.OK || restored.Error.Code != "RESTORE_FAILED" {
+		t.Fatalf("expected the cancelled restore to fail with RESTORE_FAILED, got %q: %+v", restored.Error.Code, restored)
+	}
+	current := requireGenerationResult(t, service.GetSettings(ctx))
+	if current.RefreshMinutes != 60 || current.Revision != saved.Revision {
+		t.Fatalf("cancelled restore changed the workspace: %+v", current)
+	}
+	next := requireGenerationResult(t, service.UpdateSettings(ctx, SettingsUpdate{RefreshMinutes: 90, ExpectedRevision: current.Revision}))
+	if next.RefreshMinutes != 90 || next.Revision == saved.Revision {
+		t.Fatalf("cancelled restore left the workspace unwritable: %+v", next)
+	}
+}
+
+// newRestoreFixture opens an empty workspace whose backup is ready to restore,
+// and returns a preview that issues a fresh confirmation for that backup. A test
+// may write to the workspace before previewing, because a confirmation only
+// covers the revision that was current when it was issued.
+func newRestoreFixture(t *testing.T, ctx context.Context) (*WorkspaceService, func() string) {
+	t.Helper()
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewWorkspaceService(workspace)
+	t.Cleanup(func() {
+		service.ServiceShutdown()
+		workspace.Close()
+	})
+	backup, err := os.CreateTemp(t.TempDir(), "fixture-*.rlbk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { backup.Close() })
+	if err := workspace.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	return service, func() string {
+		t.Helper()
+		if _, err := backup.Seek(0, 0); err != nil {
+			t.Fatal(err)
+		}
+		previewed := service.prepareRestore(ctx, backup)
+		if !previewed.OK {
+			t.Fatalf("preview failed: %+v", previewed.Error)
+		}
+		return previewed.Data.Token
 	}
 }
 

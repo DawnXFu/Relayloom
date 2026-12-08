@@ -129,15 +129,19 @@ func refreshProblem[T any](err error) Result[T] {
 	}
 }
 
+// logRefreshFailure records a failed refresh. The entry it reports is read under
+// the workspace lock and the subject name is resolved there too: a restore can
+// replace the database between the read and the name lookup, which would
+// otherwise report a source from a workspace that no longer exists.
 func (s *SourceService) logRefreshFailure(ctx context.Context, entryID, code string) {
 	s.workspace.mu.Lock()
 	entry, err := s.workspace.workspace.SourceEntry(context.WithoutCancel(ctx), entryID)
-	s.workspace.mu.Unlock()
 	sourceID, subject := "", ""
 	if err == nil {
 		sourceID = entry.SourceID
 		subject = s.sourceDisplayName(ctx, sourceID)
 	}
+	s.workspace.mu.Unlock()
 	failed := activityEntry("warning", "source", "activity.source.refreshFailed", "", nil)
 	failed.Detail, failed.Code = activityDetail(code), code
 	failed.SubjectID, failed.Subject = sourceID, subject
