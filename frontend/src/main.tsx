@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { createRoot } from 'react-dom/client';
 import { AppShell } from './AppShell';
 import { WorkspaceService } from './bindings/relayloom/internal/desktop';
+import { TrayPanel } from './features/tray/TrayPanel';
 import { read } from './shared/api';
 import { queryKeys } from './shared/queryKeys';
 import { AppearanceProvider, initializeAppearance, useAppearance } from './ui/foundation/appearance';
@@ -34,10 +35,11 @@ function Root() {
   useEffect(() => {
     if (isLocale(effective)) setLocale(effective);
   }, [effective]);
+  const isTrayPopover = new URLSearchParams(window.location.search).get('tray') === '1';
   return <ConfigProvider theme={scheme === 'dark' ? relayloomDarkTheme : relayloomTheme} button={{ autoInsertSpace: false }} locale={locale === 'zh-CN' ? zhCN : enUS}>
     <App>
       <I18nProvider locale={locale} onChange={setLocale}>
-        <WorkbenchProvider><AppShell /></WorkbenchProvider>
+        {isTrayPopover ? <TrayPanel /> : <WorkbenchProvider><AppShell /></WorkbenchProvider>}
       </I18nProvider>
     </App>
   </ConfigProvider>;

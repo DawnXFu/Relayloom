@@ -57,6 +57,7 @@ type ConfigService struct {
 	subscriptionPort   int
 	subscriptionIssue  string
 	subscriptionActive bool
+	onTrayStateChanged func(TrayState)
 	// shuttingDown latches the service closed. It is deliberately independent of
 	// workspace.mu: shutdown can run while another goroutine holds that lock, and
 	// a skipped latch would let a settings change reopen the listener after the

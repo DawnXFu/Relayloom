@@ -43,7 +43,8 @@ func main() {
 		panic(err)
 	}
 
-	trayPNG := encodePNG(downsampleNRGBA(src, 32))
+	trayMaster := trimAndPadSquare(src, 0.03)
+	trayPNG := encodePNG(downsampleNRGBA(trayMaster, 32))
 	if err := os.WriteFile(filepath.Join("cmd", "relayloom", "tray_icon.png"), trayPNG, 0644); err != nil {
 		panic(err)
 	}
@@ -84,6 +85,54 @@ func encodePNG(img image.Image) []byte {
 		panic(err)
 	}
 	return buf.Bytes()
+}
+
+// trimAndPadSquare crops transparent outer padding from the master icon so
+// small 16px/32px Windows system tray slots render the mark at full visual
+// weight alongside native tray icons.
+func trimAndPadSquare(src *image.NRGBA, marginFraction float64) *image.NRGBA {
+	b := src.Bounds()
+	minX, minY := b.Max.X, b.Max.Y
+	maxX, maxY := b.Min.X, b.Min.Y
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if src.NRGBAAt(x, y).A >= 8 {
+				if x < minX {
+					minX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if minX > maxX || minY > maxY {
+		return src
+	}
+	w, h := maxX-minX+1, maxY-minY+1
+	span := w
+	if h > span {
+		span = h
+	}
+	side := int(math.Round(float64(span) / (1 - 2*marginFraction)))
+	if side < span {
+		side = span
+	}
+	dst := image.NewNRGBA(image.Rect(0, 0, side, side))
+	offX := (side - w) / 2
+	offY := (side - h) / 2
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dst.SetNRGBA(offX+x, offY+y, src.NRGBAAt(minX+x, minY+y))
+		}
+	}
+	return dst
 }
 
 // downsampleNRGBA performs exact area-averaging over premultiplied alpha so

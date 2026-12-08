@@ -55,9 +55,16 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const sync = () => setSystemDark(systemScheme.matches);
+    const syncStorage = (event: StorageEvent) => {
+      if (event.key === storageKey) updatePreference(readPreference());
+    };
     systemScheme.addEventListener('change', sync);
+    window.addEventListener('storage', syncStorage);
     sync();
-    return () => systemScheme.removeEventListener('change', sync);
+    return () => {
+      systemScheme.removeEventListener('change', sync);
+      window.removeEventListener('storage', syncStorage);
+    };
   }, []);
 
   useLayoutEffect(() => applyScheme(scheme), [scheme]);

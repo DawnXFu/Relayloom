@@ -168,11 +168,13 @@ func (s *ConfigService) bindSubscriptions(port int, seq string) {
 		entry.Code = s.subscriptionIssue
 		s.workspace.appendActivity(entry)
 		emitDelivery(seq, "")
+		s.notifyTrayState(TrayState{Listening: false, Port: port})
 		return
 	}
 	s.workspace.recordActivityKey("info", "system", "activity.subscription.started", "activity.subscription.startedDetail",
 		map[string]string{"port": strconv.Itoa(port)})
 	emitDelivery(seq, "")
+	s.notifyTrayState(TrayState{Listening: true, Port: port})
 }
 
 // subscriptionIssueFor maps a bind failure to the diagnostic code the UI shows.
@@ -201,6 +203,19 @@ func (s *ConfigService) subscriptionStopped(seq string) {
 	stopped.Code = "DELIVERY_UNAVAILABLE"
 	s.workspace.appendActivity(stopped)
 	emitDelivery(seq, "")
+	s.notifyTrayState(TrayState{Listening: false, Port: s.subscriptionPort})
+}
+
+func (s *ConfigService) setTrayStateHook(fn func(TrayState)) {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	s.onTrayStateChanged = fn
+}
+
+func (s *ConfigService) notifyTrayState(state TrayState) {
+	if s.onTrayStateChanged != nil {
+		go s.onTrayStateChanged(state)
+	}
 }
 
 func emitDelivery(seq, id string) {

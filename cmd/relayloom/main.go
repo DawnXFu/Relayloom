@@ -120,12 +120,15 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 	defer func() { err = errors.Join(err, host.Close()) }()
 	workspaceService := host.WorkspaceService()
 	var window *application.WebviewWindow
+	var tray *desktopTray
 	app := application.New(application.Options{
 		Name: "Relayloom",
 		Icon: trayIcon(),
 		Assets: application.AssetOptions{
-			Handler: withTitleBarAppearance(application.BundledAssetFileServer(frontend.Assets), func() *application.WebviewWindow {
+			Handler: withTrayActions(withTitleBarAppearance(application.BundledAssetFileServer(frontend.Assets), func() *application.WebviewWindow {
 				return window
+			}), func() *desktopTray {
+				return tray
 			}), Middleware: desktopAssets, DisableLogging: true,
 		},
 		Windows:  application.WindowsOptions{WndClass: mainWindowClass, WebviewUserDataPath: host.WebViewProfile(), DisableQuitOnLastWindowClosed: true},
@@ -136,7 +139,6 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 		BackgroundColour: application.NewRGB(249, 250, 252),
 		Windows:          application.WindowsWindow{Theme: application.Light},
 	})
-	var tray *application.SystemTray
 	quitApp := sync.OnceFunc(func() {
 		if tray != nil {
 			tray.Destroy()
@@ -177,24 +179,16 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 		return err
 	}
 	defer stopActivation()
-	menu := app.NewMenu()
-	openItem := menu.Add(locales.T("tray.open", nil)).OnClick(func(*application.Context) { restore() })
-	menu.AddSeparator()
-	quitItem := menu.Add(locales.T("tray.quit", nil)).OnClick(func(*application.Context) { quitApp() })
-	tray = app.SystemTray.New()
-	tray.SetIcon(trayIcon()).SetMenu(menu).OnDoubleClick(restore)
-	tray.SetTooltip(locales.T("tray.tooltip", nil))
 	// The tray is built before the page loads, so the stored preference is
 	// resolved here; later changes arrive through the workspace listener.
 	locales.SetActive(desktop.StartupLanguage(context.Background(), workspaceService))
-	openItem.SetLabel(locales.T("tray.open", nil))
-	quitItem.SetLabel(locales.T("tray.quit", nil))
-	menu.Update()
+	tray = newDesktopTray(app, host, restore, quitApp)
+	host.OnTrayStateChanged(func(state desktop.TrayState) {
+		tray.UpdateState(state)
+	})
 	workspaceService.OnLanguageChanged = func(locale string) {
 		locales.SetActive(locale)
-		openItem.SetLabel(locales.T("tray.open", nil))
-		quitItem.SetLabel(locales.T("tray.quit", nil))
-		menu.Update()
+		tray.RefreshLocale()
 	}
 	return app.Run()
 }

@@ -85,11 +85,49 @@ func registerDesktopEvents() {
 	application.RegisterEvent[kernel.InstallProgress]("kernel.install.progress")
 }
 
+// TrayState describes the local subscription listener status shown in the
+// native desktop system tray. Kept on Host (outside Wails-bound services) so
+// cmd/relayloom never reaches into infrastructure packages or drifts bindings.
+type TrayState struct {
+	Listening bool
+	Port      int
+}
+
 // WorkspaceService returns the service that owns the workspace lifecycle. The
 // host keeps it so the command can wire the tray, language switching and the
 // close-to-tray window hook.
 func (h *Host) WorkspaceService() *WorkspaceService {
 	return h.workspaceService
+}
+
+// TrayState returns the current local subscription listener status for native
+// tray chrome.
+func (h *Host) TrayState(ctx context.Context) TrayState {
+	res := h.configService.GetSubscriptionServerStatus(ctx)
+	if !res.OK || res.Data == nil {
+		return TrayState{}
+	}
+	return TrayState{
+		Listening: res.Data.State == "enabled",
+		Port:      res.Data.Port,
+	}
+}
+
+// OnTrayStateChanged registers a callback invoked whenever the local
+// subscription listener binds, fails or stops.
+func (h *Host) OnTrayStateChanged(fn func(TrayState)) {
+	h.configService.setTrayStateHook(fn)
+}
+
+// RetrySubscriptionListener re-arms the local loopback subscription listener
+// from the saved workspace settings.
+func (h *Host) RetrySubscriptionListener(ctx context.Context) {
+	_ = h.configService.RebindSubscriptionServer(ctx)
+}
+
+// OpenDataDir reveals the workspace directory in the OS file manager.
+func (h *Host) OpenDataDir(ctx context.Context) {
+	_ = h.workspaceService.OpenDataDir(ctx)
 }
 
 // Services returns the Wails service list, in the order the application
