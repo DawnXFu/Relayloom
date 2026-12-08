@@ -65,3 +65,8 @@ jobs:
       - run: npm install --global npm@11.19.0
       - run: npm ci --prefix frontend
       - run: ./scripts/package-windows.ps1
+      - name: Run packaged desktop smoke test
+        shell: pwsh
+        env:
+          RELAYLOOM_DESKTOP_EXE: ${{ github.workspace }}\release\relayloom.exe
+        run: npm run test:desktop-smoke --prefix frontend

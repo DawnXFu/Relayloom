@@ -10,6 +10,7 @@
   "scripts": {
     "dev:mock": "node e2e/dev.mjs",
     "test:e2e": "tsc -p e2e/tsconfig.json && node e2e/run.mjs",
+    "test:desktop-smoke": "node e2e/desktop-smoke.mjs",
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "npm run typecheck && vite build"

@@ -14,3 +14,7 @@ npm --prefix frontend run test:e2e
 `test:e2e` 启动独立 Vite 服务和临时浏览器配置文件，通过本地 DevTools 协议驱动已安装的 Edge 或 Chrome。可将 `RELAYLOOM_E2E_BROWSER` 指向指定浏览器的可执行文件。测试退出时关闭浏览器和服务。用例覆盖八个导航页、配置组成与交付、批量和行内修复、抑制记录清除、引用资源删除选项、减弱动态效果下的下拉框、两个视口的溢出及提示层，以及中英文往返切换。控制台错误、页面异常或未处理的 RPC 会令测试失败。
 
 桥接仅在 Vite 开发服务器收到 `VITE_E2E_MOCK=1` 时启用。生产构建使用真实的 Wails 绑定。浏览器数据为内存模拟，文件选择会返回取消，安装、备份、探测、交付状态及导入使用本地模拟结果。
+
+## 打包桌面真机冒烟（CI 专用）
+
+`npm --prefix frontend run test:desktop-smoke` 用于在干净的 GitHub Actions `windows-latest` 环境中启动打包后的 `release/relayloom.exe`，通过 WebView2 DevTools 协议验证核心链路：真实启动渲染 → 切换并保存语言设置写入真实 SQLite → 正常退出 → 重启确认设置持久化，且无控制台/页面异常。该脚本默认拒绝在非 CI 本机运行，避免污染本机真实数据目录。
