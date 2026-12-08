@@ -361,13 +361,33 @@ function Publish-IntoEmptyDirectory([string]$Stage, [string]$Destination) {
     }
 }
 
+# Fails before anything is replaced when a file in the destination is in use, so
+# the error names the file instead of leaving a half-replaced release behind.
+function Assert-OwnArtifactsReplaceable([string]$Destination, [string[]]$Names) {
+    foreach ($name in $Names) {
+        $path = Join-Path $Destination $name
+        try {
+            [IO.File]::Open($path, 'Open', 'ReadWrite', 'None').Dispose()
+        } catch {
+            throw "Cannot replace $path because another process is using it. Close Relayloom if it runs from that folder, then retry."
+        }
+    }
+}
+
 # Replaces the previous release inside a directory that cannot be renamed: the
 # caller has already checked that every file there is this flow's own output.
+# New content goes in before stale artifacts are pruned, so a failure anywhere
+# still leaves a complete release rather than one with files missing.
 function Publish-ReplacingOwnArtifacts([string]$Stage, [string]$Destination, [string[]]$Prior) {
-    foreach ($name in $Prior) {
-        Remove-Item -LiteralPath (Join-Path $Destination $name) -Force -Recurse
+    Assert-OwnArtifactsReplaceable $Destination $Prior
+    $placed = [Collections.Generic.List[string]]::new()
+    foreach ($item in Get-ChildItem -LiteralPath $Stage -Force) {
+        Copy-Item -LiteralPath $item.FullName -Destination (Join-Path $Destination $item.Name) -Force
+        $placed.Add($item.Name)
     }
-    Publish-IntoEmptyDirectory $Stage $Destination
+    foreach ($name in $Prior) {
+        if ($name -notin $placed) { Remove-Item -LiteralPath (Join-Path $Destination $name) -Force -Recurse }
+    }
 }
 
 # Promotes a fully assembled staging directory into place, refusing to replace a
@@ -415,12 +435,7 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
                 Publish-ReplacingOwnArtifacts $Stage $Destination $owned
                 Write-Warning "Replaced the previous release file by file in $Destination (the directory is held open)."
             } catch {
-                $hint = @(
-                    "Could not replace the previous release in $Destination.",
-                    'Close Relayloom if it is running from that folder, and close the Explorer window or shell whose working directory is that folder, then retry.',
-                    ''
-                ) -join [Environment]::NewLine
-                throw ($hint + [Environment]::NewLine + $_)
+                throw "Could not replace the previous release in $Destination.$([Environment]::NewLine)$_"
             }
             return
         }
@@ -431,7 +446,13 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
         if (Test-Path -LiteralPath $prior) { Move-Item -LiteralPath $prior -Destination $Destination }
         throw
     }
-    Remove-BuildScratch $prior
+    # The new release is in place at this point, so a previous release that cannot
+    # be removed yet (a running app still holds its image) is not a failed publish.
+    try {
+        Remove-BuildScratch $prior
+    } catch {
+        Write-Warning "Published, but the previous release could not be removed yet: $prior. Delete it once whatever holds it is closed."
+    }
 }
 
 function New-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Output, [string]$WindowsVersion) {
