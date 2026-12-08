@@ -17,4 +17,4 @@ npm --prefix frontend run test:e2e
 
 ## 打包桌面真机冒烟（CI 专用）
 
-`npm --prefix frontend run test:desktop-smoke` 用于在干净的 GitHub Actions `windows-latest` 环境中启动打包后的 `release/relayloom.exe`，通过 WebView2 DevTools 协议验证核心链路：真实启动渲染 → 切换并保存语言设置写入真实 SQLite → 正常退出 → 重启确认设置持久化，且无控制台/页面异常。该脚本默认拒绝在非 CI 本机运行，避免污染本机真实数据目录。
+`npm --prefix frontend run test:desktop-smoke` 用于在干净的 GitHub Actions `windows-latest` 环境中启动构建流程产出的 `build/out/relayloom.exe`（也可用 `RELAYLOOM_DESKTOP_EXE` 指定其他路径），通过 WebView2 DevTools 协议验证核心链路：真实启动渲染 → 切换并保存语言设置写入真实 SQLite → 正常退出 → 重启确认设置持久化，且无控制台/页面异常。该脚本默认拒绝在非 CI 本机运行，避免污染本机真实数据目录。

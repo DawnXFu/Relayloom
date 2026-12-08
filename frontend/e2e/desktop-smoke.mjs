@@ -15,7 +15,7 @@ if (process.env.CI !== 'true' && process.env.RELAYLOOM_DESKTOP_SMOKE_ALLOW_REAL_
   );
 }
 
-const exePath = resolve(process.argv[2] ?? process.env.RELAYLOOM_DESKTOP_EXE ?? '../release/relayloom.exe');
+const exePath = resolve(process.argv[2] ?? process.env.RELAYLOOM_DESKTOP_EXE ?? '../build/out/relayloom.exe');
 if (!existsSync(exePath)) {
   throw new Error(`Packaged executable not found: ${exePath}`);
 }
