@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -49,15 +50,24 @@ func trayIcon() []byte {
 	return trayIconPNG
 }
 
+// trayTooltipFor renders the tray tooltip for one listener state. The ready row
+// is authored with the loopback address because that is the default scope; an
+// endpoint exposed on every IPv4 interface advertises the wildcard address the
+// user's other devices actually connect to, so the tooltip never points a phone
+// at 127.0.0.1.
 func trayTooltipFor(state desktop.TrayState) string {
 	if state.Port <= 0 {
 		return locales.T("tray.tooltip", nil)
 	}
 	params := map[string]string{"port": strconv.Itoa(state.Port)}
-	if state.Listening {
-		return locales.T("tray.tooltipReady", params)
+	if !state.Listening {
+		return locales.T("tray.tooltipAttention", params)
 	}
-	return locales.T("tray.tooltipAttention", params)
+	ready := locales.T("tray.tooltipReady", params)
+	if state.ExternalAccess {
+		return strings.ReplaceAll(ready, "127.0.0.1:", "0.0.0.0:")
+	}
+	return ready
 }
 
 // trayMenuActions are the native commands the right-click menu dispatches.

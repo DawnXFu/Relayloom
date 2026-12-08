@@ -8,6 +8,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/application/delivery"
+	"relayloom/internal/application/gateway"
 	deliveryserver "relayloom/internal/infrastructure/delivery"
 )
 
@@ -16,10 +17,52 @@ type SubscriptionChange struct {
 	Enabled bool   `json:"enabled"`
 }
 
+// SubscriptionStatus is the local subscription endpoint as the window renders
+// it. State and Port are the pair every page already reads and keep their
+// meaning: "enabled" with the port actually served, "unavailable" when nothing
+// serves, and "disabled" for a credential the user turned off. The scope fields
+// explain a gateway that serves less than was asked for — an external bind that
+// fell back to loopback — and Diagnostic carries the remedy when nothing serves
+// at all.
 type SubscriptionStatus struct {
-	State      string      `json:"state"`
-	Port       int         `json:"port"`
-	Diagnostic *Diagnostic `json:"diagnostic,omitempty"`
+	State          string      `json:"state"`
+	Port           int         `json:"port"`
+	ConfiguredPort int         `json:"configuredPort,omitempty"`
+	DesiredScope   string      `json:"desiredScope,omitempty"`
+	ActualScope    string      `json:"actualScope,omitempty"`
+	Warning        string      `json:"warning,omitempty"`
+	Diagnostic     *Diagnostic `json:"diagnostic,omitempty"`
+}
+
+// statusFromSnapshot renders one gateway snapshot for the window. The severity
+// separates the two shapes of a failed bind: nothing serving is an error, while
+// a fallback next to a working loopback endpoint is a warning about the network
+// the user asked for.
+func statusFromSnapshot(snapshot gateway.Snapshot) SubscriptionStatus {
+	status := SubscriptionStatus{
+		State:          "unavailable",
+		Port:           snapshot.ConfiguredPort,
+		ConfiguredPort: snapshot.ConfiguredPort,
+		DesiredScope:   string(snapshot.DesiredScope),
+		ActualScope:    string(snapshot.ActualScope),
+		Warning:        string(snapshot.Warning),
+	}
+	if snapshot.Listening {
+		status.State, status.Port = "enabled", snapshot.Port
+	}
+	if snapshot.Issue != nil {
+		code := subscriptionIssueFor(snapshot.Issue)
+		severity := "error"
+		if snapshot.Listening {
+			severity = "warning"
+		}
+		reason, impact, action := diagnosticMessage(code)
+		status.Diagnostic = &Diagnostic{
+			ID: "delivery/" + code, Code: code, Severity: severity, Subject: "workspace",
+			FieldPath: "subscriptionPort", Reason: reason, Impact: impact, Action: action,
+		}
+	}
+	return status
 }
 
 func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request GroupRequest) Result[SubscriptionStatus] {
@@ -30,7 +73,7 @@ func (s *ConfigService) GetSubscriptionStatus(ctx context.Context, request Group
 	if failed != nil {
 		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryUnavailable", nil)
 	}
-	status := s.deliveryStatus()
+	status := statusFromSnapshot(s.gateway.Snapshot())
 	if entry.Enabled {
 		return success(status)
 	}
@@ -43,12 +86,29 @@ func (s *ConfigService) GetSubscriptionURL(ctx context.Context, request GroupReq
 	defer s.workspace.mu.Unlock()
 	entry, failed := s.artifactDelivery.Credential(ctx, request.ID)
 	defer clear(entry.Token)
+	snapshot := s.gateway.Snapshot()
 	// A read failure, a disabled subscription and a closed listener all mean the
 	// same thing to the user: there is no URL to hand out right now.
-	if failed != nil || !entry.Enabled || !s.subscriptions.Listening() {
+	if failed != nil || !entry.Enabled || !snapshot.Listening || snapshot.Port <= 0 {
 		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryOffline", nil)
 	}
-	return success(deliveryserver.URL(s.subscriptionPort, entry.Token))
+	return success(deliveryserver.URL(snapshot.Port, entry.Token))
+}
+
+// GetSubscriptionPath returns the request path a client appends to the address
+// it reaches this machine on. A phone joining over the LAN has a different host
+// than the loopback URL, so the window shows the path the gateway really serves
+// instead of an address that device cannot use.
+func (s *ConfigService) GetSubscriptionPath(ctx context.Context, request GroupRequest) Result[string] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	entry, failed := s.artifactDelivery.Credential(ctx, request.ID)
+	defer clear(entry.Token)
+	snapshot := s.gateway.Snapshot()
+	if failed != nil || !entry.Enabled || !snapshot.Listening || snapshot.Port <= 0 {
+		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryOffline", nil)
+	}
+	return success(deliveryserver.Path(entry.Token))
 }
 
 func (s *ConfigService) SetSubscriptionEnabled(ctx context.Context, request SubscriptionChange) Result[bool] {
@@ -92,95 +152,85 @@ func (s *ConfigService) refreshInFlight(ctx context.Context, targetID string) (b
 	return s.refreshingConfigs[owner] != nil, nil
 }
 
+// GetSubscriptionServerStatus reports the endpoint for the settings page and the
+// tray. It reads the gateway snapshot — a plain read that never waits for a bind
+// retry — and falls back to the stored port while the gateway has not read one
+// yet, so the page always has a port to show.
 func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[SubscriptionStatus] {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	settings, err := s.workspace.workspace.Settings(ctx)
-	if err != nil {
-		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
+	snapshot := s.gateway.Snapshot()
+	if snapshot.ConfiguredPort == 0 {
+		settings, err := s.workspace.workspace.Settings(ctx)
+		if err != nil {
+			return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
+		}
+		snapshot.ConfiguredPort = settings.SubscriptionPort
 	}
-	status := s.deliveryStatus()
-	status.Port = settings.SubscriptionPort
-	return success(status)
+	return success(statusFromSnapshot(snapshot))
 }
 
-// RebindSubscriptionServer re-arms delivery from the saved settings. It takes
-// workspace.mu itself, so callers must not hold it, and it is a no-op after
-// shutdown has latched the service closed.
+// RebindSubscriptionServer re-arms delivery from the saved settings. It starts
+// the gateway the first time and retries it afterwards, which is what the tray's
+// "retry listener" row and the settings page ask for. The gateway call runs
+// without workspace.mu: a start drains the socket and binds it again, and that
+// drain waits for in-flight subscriber reads.
 func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[SubscriptionStatus] {
+	seq, problem := s.deliverySequence(ctx)
+	if problem != nil {
+		return Result[SubscriptionStatus]{Error: problem}
+	}
+	if s.shuttingDown.Load() {
+		return success(statusFromSnapshot(s.gateway.Snapshot()))
+	}
+	var snapshot gateway.Snapshot
+	if current := s.gateway.Snapshot(); !current.Active {
+		snapshot = s.gateway.Start(ctx, seq)
+	} else {
+		snapshot = s.gateway.Rebind(ctx, seq)
+	}
+	return success(statusFromSnapshot(snapshot))
+}
+
+// SetSubscriptionExternalAccess turns reachability from the local network on or
+// off. Enabling persists the choice before it binds 0.0.0.0 and falls back to
+// loopback when the firewall refuses the address; disabling closes the exposure
+// first and writes the preference afterwards. The toggle runs without
+// workspace.mu, because both directions drain and rebind the socket.
+func (s *ConfigService) SetSubscriptionExternalAccess(ctx context.Context, enabled bool) Result[SubscriptionStatus] {
+	seq, _ := s.deliverySequence(ctx)
+	return success(statusFromSnapshot(s.gateway.SetExternalAccess(ctx, enabled, seq)))
+}
+
+// deliverySequence reads the workspace revision that stamps the next delivery
+// event. Only this settings read needs workspace.mu; the gateway call that uses
+// the sequence runs without it.
+func (s *ConfigService) deliverySequence(ctx context.Context) (string, *Problem) {
 	s.workspace.mu.Lock()
 	defer s.workspace.mu.Unlock()
-	if s.shuttingDown.Load() {
-		return success(s.deliveryStatus())
-	}
 	settings, err := s.workspace.workspace.Settings(ctx)
 	if err != nil {
-		return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
+		return "", problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil).Error
 	}
-	s.subscriptionActive = true
-	s.bindSubscriptions(settings.SubscriptionPort, strconv.FormatInt(settings.Revision, 10))
-	return success(s.deliveryStatus())
-}
-
-func (s *ConfigService) deliveryStatus() SubscriptionStatus {
-	status := SubscriptionStatus{State: "enabled", Port: s.subscriptionPort}
-	if !s.subscriptions.Listening() {
-		code := s.subscriptionIssue
-		if code == "" {
-			code = "DELIVERY_UNAVAILABLE"
-		}
-		reason, impact, action := diagnosticMessage(code)
-		status.State = "unavailable"
-		status.Diagnostic = &Diagnostic{ID: "delivery/" + code, Code: code, Severity: "error", Subject: "workspace", FieldPath: "subscriptionPort", Reason: reason, Impact: impact, Action: action}
-	}
-	return status
-}
-
-// bindSubscriptions binds the loopback listener. The caller must hold
-// workspace.mu: it reads the workspace-owned subscription state, records
-// activity, and can reenter the workspace through the stop callback. Callers
-// are rebindDelivery, RebindSubscriptionServer and tests.
-//
-// It refuses to bind once prepareShutdown has latched the service closed, so a
-// settings change racing shutdown cannot reopen a port the process already
-// released.
-func (s *ConfigService) bindSubscriptions(port int, seq string) {
-	if s.shuttingDown.Load() {
-		return
-	}
-	if s.subscriptions.Listening() {
-		if s.subscriptionPort == port {
-			return
-		}
-		s.subscriptions.Close()
-	}
-	s.subscriptionPort, s.subscriptionIssue = port, ""
-	if err := s.subscriptions.Bind(port, func() { s.subscriptionStopped(seq) }); err != nil {
-		s.subscriptionIssue = subscriptionIssueFor(err)
-		params := map[string]string{"port": strconv.Itoa(port), "reason": activityDetail(s.subscriptionIssue)}
-		detailKey := "activity.subscription.startFailedDetail"
-		var conflict *deliveryserver.ConflictError
-		if errors.As(err, &conflict) && conflict.Owner != "" {
-			params["owner"] = conflict.Owner
-			detailKey = "activity.subscription.startFailedOwner"
-		}
-		entry := activityEntry("warning", "system", "activity.subscription.startFailed", detailKey, params)
-		entry.Code = s.subscriptionIssue
-		s.workspace.appendActivity(entry)
-		emitDelivery(seq, "")
-		s.notifyTrayState(TrayState{Listening: false, Port: port})
-		return
-	}
-	s.workspace.recordActivityKey("info", "system", "activity.subscription.started", "activity.subscription.startedDetail",
-		map[string]string{"port": strconv.Itoa(port)})
-	emitDelivery(seq, "")
-	s.notifyTrayState(TrayState{Listening: true, Port: port})
+	return strconv.FormatInt(settings.Revision, 10), nil
 }
 
 // subscriptionIssueFor maps a bind failure to the diagnostic code the UI shows.
 // A port held by another program and a port this account may not bind are
-// different problems with different remedies, so they keep separate codes.
+// different problems with different remedies, so they keep separate codes. It
+// accepts both the gateway failure the observer carries and the raw delivery
+// error the adapter translated, so the mapping has one owner.
 func subscriptionIssueFor(err error) string {
+	var failure *gateway.BindError
+	if errors.As(err, &failure) && failure != nil {
+		switch failure.Kind {
+		case gateway.ErrKindDenied:
+			return "SUBSCRIPTION_PORT_DENIED"
+		case gateway.ErrKindConflict:
+			return "SUBSCRIPTION_PORT_CONFLICT"
+		}
+		return "DELIVERY_UNAVAILABLE"
+	}
 	switch {
 	case errors.Is(err, deliveryserver.ErrPortDenied):
 		return "SUBSCRIPTION_PORT_DENIED"
@@ -190,31 +240,23 @@ func subscriptionIssueFor(err error) string {
 	return "DELIVERY_UNAVAILABLE"
 }
 
-// subscriptionStopped records a delivery server that ended without Close. The
-// listener only calls it while this binding is still the current one. It runs on
-// the delivery goroutine and takes workspace.mu itself: bindSubscriptions calls
-// it through the Bind stop callback while holding that lock, which is why the
-// callback is asynchronous rather than inline.
-func (s *ConfigService) subscriptionStopped(seq string) {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	s.subscriptionIssue = "DELIVERY_UNAVAILABLE"
-	stopped := activityEntry("warning", "system", "activity.subscription.stopped", "activity.subscription.stopped", nil)
-	stopped.Code = "DELIVERY_UNAVAILABLE"
-	s.workspace.appendActivity(stopped)
-	emitDelivery(seq, "")
-	s.notifyTrayState(TrayState{Listening: false, Port: s.subscriptionPort})
-}
-
 func (s *ConfigService) setTrayStateHook(fn func(TrayState)) {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
+	s.trayMu.Lock()
+	defer s.trayMu.Unlock()
 	s.onTrayStateChanged = fn
 }
 
+// notifyTrayState hands one listener state to the native tray. The hook runs on
+// its own goroutine: a tray call may reach the platform main thread, and a
+// gateway transition must never wait for the window. Writing the hook and
+// reading it here are guarded by trayMu, because a transition may arrive from
+// the listener's goroutine.
 func (s *ConfigService) notifyTrayState(state TrayState) {
-	if s.onTrayStateChanged != nil {
-		go s.onTrayStateChanged(state)
+	s.trayMu.Lock()
+	fn := s.onTrayStateChanged
+	s.trayMu.Unlock()
+	if fn != nil {
+		go fn(state)
 	}
 }
 

@@ -796,9 +796,22 @@ export interface SubscriptionChange {
     "enabled": boolean;
 }
 
+/**
+ * SubscriptionStatus is the local subscription endpoint as the window renders
+ * it. State and Port are the pair every page already reads and keep their
+ * meaning: "enabled" with the port actually served, "unavailable" when nothing
+ * serves, and "disabled" for a credential the user turned off. The scope fields
+ * explain a gateway that serves less than was asked for — an external bind that
+ * fell back to loopback — and Diagnostic carries the remedy when nothing serves
+ * at all.
+ */
 export interface SubscriptionStatus {
     "state": string;
     "port": number;
+    "configuredPort"?: number;
+    "desiredScope"?: string;
+    "actualScope"?: string;
+    "warning"?: string;
     "diagnostic"?: Diagnostic | null;
 }
 

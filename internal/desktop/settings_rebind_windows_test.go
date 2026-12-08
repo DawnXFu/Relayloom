@@ -1,13 +1,12 @@
 package desktop
 
 import (
-	"net"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"relayloom/internal/infrastructure/delivery"
+	"relayloom/internal/application/gateway"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -86,11 +85,10 @@ func TestUpdateSettingsSkipsTheRebindWhenThePortIsUnchanged(t *testing.T) {
 }
 
 // TestSubscriptionRebindRacesTheStatusReader drives the update, rebind and
-// status-read paths against each other. rebindDelivery used to read
-// subscriptionActive and call bindSubscriptions without workspace.mu while
-// GetSubscriptionServerStatus and RebindSubscriptionServer held it, so the
-// shared subscription fields had two owners and an interleaved rebind could
-// bind a port the status reader was reporting as closed. Run under -race.
+// status-read paths against each other: the gateway snapshot is read while the
+// settings path starts and retries the socket, so the shared state has one
+// owner and an interleaved rebind can never report a port the socket does not
+// serve. Run under -race.
 func TestSubscriptionRebindRacesTheStatusReader(t *testing.T) {
 	ctx := t.Context()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
@@ -101,7 +99,6 @@ func TestSubscriptionRebindRacesTheStatusReader(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
 	service := NewConfigService(host)
-	service.subscriptionActive = true
 
 	// Two free ports so each rebind does real work instead of short-circuiting
 	// on the already-bound port.
@@ -150,12 +147,13 @@ func TestSubscriptionRebindRacesTheStatusReader(t *testing.T) {
 	service.subscriptions.Close()
 }
 
-// TestRebindDeliveryTakesTheWorkspaceLock pins the contract rebindDelivery owes
-// bindSubscriptions. The hook used to read subscriptionActive and bind with no
-// lock at all; it now takes workspace.mu, so a rebind issued while another
-// goroutine holds the lock must wait instead of moving the listener underneath
-// the holder.
-func TestRebindDeliveryTakesTheWorkspaceLock(t *testing.T) {
+// TestRebindDeliveryRunsOutsideTheWorkspaceLock pins the lock contract. The
+// gateway drains the socket before it binds the next one, which can wait for a
+// subscriber's download, so a rebind must never wait for workspace.mu: a
+// settings read that holds it would otherwise be blocked for the length of that
+// drain. The listener below is a fake, so the test moves the port without
+// opening a socket.
+func TestRebindDeliveryRunsOutsideTheWorkspaceLock(t *testing.T) {
 	ctx := t.Context()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
 	if err != nil {
@@ -165,31 +163,30 @@ func TestRebindDeliveryTakesTheWorkspaceLock(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
 	service := NewConfigService(host)
-	service.subscriptionActive = true
+	listener, ports := &fakeGatewayListener{}, &fakeGatewayPort{port: 40101}
+	useGateway(t, service, listener, ports, &fakeGatewayPolicyStore{scope: gateway.ScopeLoopback})
+	if snapshot := service.gateway.Start(ctx, "0"); !snapshot.Listening {
+		t.Fatalf("gateway did not start: %+v", snapshot)
+	}
+	ports.setPort(40102)
 
-	port := freePort(t)
 	host.mu.Lock()
-	bound := make(chan struct{})
+	rebound := make(chan struct{})
 	go func() {
-		defer close(bound)
-		service.rebindDelivery(port, "0")
+		defer close(rebound)
+		service.rebindDelivery(40102, "0")
 	}()
 	select {
-	case <-bound:
+	case <-rebound:
 		host.mu.Unlock()
-		t.Fatal("rebindDelivery bound the port without waiting for workspace.mu")
-	case <-time.After(50 * time.Millisecond):
+	case <-time.After(5 * time.Second):
+		host.mu.Unlock()
+		t.Fatal("rebindDelivery waited for workspace.mu")
 	}
-	host.mu.Unlock()
-	<-bound
-	if !service.subscriptions.Listening() {
-		t.Fatal("rebindDelivery did not bind an active subscription")
+	if snapshot := service.gateway.Snapshot(); !snapshot.Listening || snapshot.Port != 40102 {
+		t.Fatalf("gateway = %+v, want a listener on 40102", snapshot)
 	}
-	if service.subscriptionPort != port {
-		t.Fatalf("rebound to port %d, want %d", service.subscriptionPort, port)
-	}
-	if listener, err := net.Listen("tcp4", delivery.Endpoint(port)); err == nil {
-		listener.Close()
-		t.Fatal("rebindDelivery reported a port it is not actually listening on")
+	if last := listener.lastBind(); last.Port != 40102 || last.Scope != gateway.ScopeLoopback {
+		t.Fatalf("last bind = %+v, want loopback on 40102", last)
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"relayloom/internal/application/gateway"
 	"relayloom/internal/infrastructure/kernel"
 	"relayloom/internal/infrastructure/sqlite"
 )
@@ -88,9 +89,12 @@ func registerDesktopEvents() {
 // TrayState describes the local subscription listener status shown in the
 // native desktop system tray. Kept on Host (outside Wails-bound services) so
 // cmd/relayloom never reaches into infrastructure packages or drifts bindings.
+// ExternalAccess reports that the listener answers on every IPv4 interface,
+// which is what the tooltip advertises instead of the loopback address.
 type TrayState struct {
-	Listening bool
-	Port      int
+	Listening      bool
+	Port           int
+	ExternalAccess bool
 }
 
 // WorkspaceService returns the service that owns the workspace lifecycle. The
@@ -101,15 +105,18 @@ func (h *Host) WorkspaceService() *WorkspaceService {
 }
 
 // TrayState returns the current local subscription listener status for native
-// tray chrome.
+// tray chrome. The scope comes from the gateway snapshot the status carries, so
+// the tooltip advertises the address the socket really serves rather than the
+// one the request asked for.
 func (h *Host) TrayState(ctx context.Context) TrayState {
 	res := h.configService.GetSubscriptionServerStatus(ctx)
 	if !res.OK || res.Data == nil {
 		return TrayState{}
 	}
 	return TrayState{
-		Listening: res.Data.State == "enabled",
-		Port:      res.Data.Port,
+		Listening:      res.Data.State == "enabled",
+		Port:           res.Data.Port,
+		ExternalAccess: res.Data.ActualScope == string(gateway.ScopeAllIPv4),
 	}
 }
 
@@ -119,8 +126,8 @@ func (h *Host) OnTrayStateChanged(fn func(TrayState)) {
 	h.configService.setTrayStateHook(fn)
 }
 
-// RetrySubscriptionListener re-arms the local loopback subscription listener
-// from the saved workspace settings.
+// RetrySubscriptionListener re-arms the local subscription endpoint from the
+// saved workspace settings.
 func (h *Host) RetrySubscriptionListener(ctx context.Context) {
 	_ = h.configService.RebindSubscriptionServer(ctx)
 }

@@ -43,6 +43,30 @@ func TestTrayTooltipReflectsStateAndLocale(t *testing.T) {
 	}
 }
 
+// TestTrayTooltipAdvertisesTheExternalScope covers an endpoint exposed on every
+// IPv4 interface: the tooltip must show the address the user's other devices
+// reach, because a phone cannot connect to 127.0.0.1 on this machine.
+func TestTrayTooltipAdvertisesTheExternalScope(t *testing.T) {
+	prev := locales.Active()
+	t.Cleanup(func() { locales.SetActive(prev) })
+
+	for _, locale := range []string{locales.Chinese, locales.English} {
+		locales.SetActive(locale)
+		got := trayTooltipFor(desktop.TrayState{Listening: true, Port: 17891, ExternalAccess: true})
+		if !strings.Contains(got, "0.0.0.0:17891") {
+			t.Fatalf("%s external tooltip = %q, want the wildcard address", locale, got)
+		}
+		if strings.Contains(got, "127.0.0.1") {
+			t.Fatalf("%s external tooltip still advertises loopback: %q", locale, got)
+		}
+		// A stopped listener shows the port only: the scope is meaningless
+		// while nothing serves.
+		if got := trayTooltipFor(desktop.TrayState{Port: 17891, ExternalAccess: true}); strings.Contains(got, "0.0.0.0") {
+			t.Fatalf("%s stopped tooltip claims a listening address: %q", locale, got)
+		}
+	}
+}
+
 // TestTrayPopoverGeometry pins the popover contract: the configuration
 // switcher plus the enabled subscription list must open at 352x340 on its own
 // frontend route.

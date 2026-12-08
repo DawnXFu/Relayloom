@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"relayloom/internal/application/gateway"
 	"relayloom/internal/domain/detection"
 	"relayloom/internal/domain/source"
 	"relayloom/internal/infrastructure/delivery"
@@ -29,25 +30,24 @@ func TestPrepareShutdownReleasesThePortBeforeDraining(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
 	service := NewConfigService(host)
-	service.subscriptionActive = true
-	probe, err := net.Listen("tcp4", delivery.Endpoint(0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := probe.Addr().(*net.TCPAddr).Port
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
-	service.bindSubscriptions(port, "0")
-	if !service.subscriptions.Listening() {
-		t.Fatal("subscription listener did not bind")
+	port := freePort(t)
+	settings := requireGenerationResult(t, host.GetSettings(ctx))
+	_ = requireGenerationResult(t, host.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: settings.RefreshMinutes, SubscriptionPort: &port, ExpectedRevision: settings.Revision,
+	}))
+	// The policy store is a fake so the test never writes a machine-local file,
+	// and the scope is loopback so the real socket stays on this machine.
+	useGateway(t, service, gatewayListenerAdapter{server: service.subscriptions},
+		gatewayPortReaderAdapter{workspace: workspace}, &fakeGatewayPolicyStore{scope: gateway.ScopeLoopback})
+	if snapshot := service.gateway.Start(ctx, "0"); !snapshot.Listening {
+		t.Fatalf("subscription listener did not bind: %+v", snapshot)
 	}
 	service.prepareShutdown()
 	if service.subscriptions.Listening() {
 		t.Fatal("prepareShutdown left the subscription listener open")
 	}
-	if service.subscriptionActive {
-		t.Fatal("prepareShutdown left the subscription marked active")
+	if snapshot := service.gateway.Snapshot(); snapshot.Listening || snapshot.Active {
+		t.Fatalf("prepareShutdown left the gateway %+v", snapshot)
 	}
 	// A relaunch binds this exact port. It must succeed without waiting for
 	// whatever the shutdown drain is still doing.
@@ -163,11 +163,9 @@ func TestPrepareShutdownCancelsWhileTheWorkspaceLockIsHeld(t *testing.T) {
 }
 
 // TestPrepareShutdownRefusesToRebindAfterClose covers the rebind that raced the
-// quit. prepareShutdown cleared subscriptionActive under workspace.mu.TryLock,
-// so a settings change holding the lock made the clear a no-op and the rebind
-// that followed reopened the listener on a port the process had released.
-// The shuttingDown latch is independent of workspace.mu and every bind path
-// consults it.
+// quit. The gateway latches itself closed before it releases the socket and
+// does not wait for workspace.mu, so a settings change holding the lock can no
+// longer hide a reopen: every start, rebind, toggle and resume is refused.
 func TestPrepareShutdownRefusesToRebindAfterClose(t *testing.T) {
 	ctx := context.Background()
 	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
@@ -178,26 +176,29 @@ func TestPrepareShutdownRefusesToRebindAfterClose(t *testing.T) {
 	host := NewWorkspaceService(workspace)
 	defer host.ServiceShutdown()
 	service := NewConfigService(host)
-	service.subscriptionActive = true
 
 	port := freePort(t)
+	settings := requireGenerationResult(t, host.GetSettings(ctx))
+	_ = requireGenerationResult(t, host.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: settings.RefreshMinutes, SubscriptionPort: &port, ExpectedRevision: settings.Revision,
+	}))
 	host.mu.Lock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		service.prepareShutdown()
 	}()
-	// Let prepareShutdown run to completion while the workspace lock is held, so
-	// the subscriptionActive clear cannot happen and the latch is the only thing
-	// standing between shutdown and a reopened port.
-	time.Sleep(50 * time.Millisecond)
-	host.mu.Unlock()
-	<-done
+	// Let prepareShutdown finish while the workspace lock is held: shutting down
+	// must not need a lock another goroutine can pin.
+	select {
+	case <-done:
+		host.mu.Unlock()
+	case <-time.After(5 * time.Second):
+		host.mu.Unlock()
+		t.Fatal("prepareShutdown waited for workspace.mu")
+	}
 	if !service.shuttingDown.Load() {
 		t.Fatal("prepareShutdown did not latch the service closed")
-	}
-	if !service.subscriptionActive {
-		t.Fatal("test setup expected subscriptionActive to survive the locked shutdown")
 	}
 
 	service.rebindDelivery(port, "0")
@@ -209,6 +210,12 @@ func TestPrepareShutdownRefusesToRebindAfterClose(t *testing.T) {
 	}
 	if service.subscriptions.Listening() {
 		t.Fatal("RebindSubscriptionServer reopened the subscription listener after shutdown")
+	}
+	if result := service.SetSubscriptionExternalAccess(ctx, true); result.Error != nil {
+		t.Fatal(result.Error)
+	}
+	if service.subscriptions.Listening() {
+		t.Fatal("SetSubscriptionExternalAccess reopened the subscription listener after shutdown")
 	}
 }
 

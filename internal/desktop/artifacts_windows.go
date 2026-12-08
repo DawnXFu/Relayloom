@@ -61,25 +61,19 @@ func (s *ConfigService) ServiceShutdown() error {
 	return nil
 }
 
-// prepareShutdown releases the loopback listener and stops the generation loop
-// without waiting for it. Quitting runs it before Wails drains its services so
-// the subscription port is free immediately: the old order closed the listener
-// only after the two second shutdown wait, which made an immediate relaunch
-// lose the port race against its own previous process.
+// prepareShutdown releases the subscription endpoint and stops the generation
+// loop without waiting for it. Quitting runs it before Wails drains its services
+// so the subscription port is free immediately: the old order closed the
+// listener only after the two second shutdown wait, which made an immediate
+// relaunch lose the port race against its own previous process.
 //
-// The latch is set before the listener closes and does not wait for
-// workspace.mu. Shutdown can run while a settings change holds that lock, and
-// binding the port again after Close would hand a relaunch a listener it does
-// not own; every bind path checks shuttingDown first, so the latch is the real
-// guarantee and clearing subscriptionActive below is only best effort for the
-// diagnostic reader.
+// The gateway shutdown is the whole guarantee. It latches itself closed before
+// it closes the socket and does not take the workspace mutex or wait for a bind
+// retry, so every later start, rebind, toggle or resume is refused without
+// needing a second flag here.
 func (s *ConfigService) prepareShutdown() {
 	s.shuttingDown.Store(true)
-	if s.workspace.mu.TryLock() {
-		s.subscriptionActive = false
-		s.workspace.mu.Unlock()
-	}
-	s.subscriptions.Shutdown()
+	s.gateway.Shutdown()
 	if s.stopGeneration != nil {
 		s.stopGeneration()
 	}

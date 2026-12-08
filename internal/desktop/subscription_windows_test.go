@@ -162,7 +162,8 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer workspace.Close()
-	service := NewConfigService(NewWorkspaceService(workspace))
+	host := NewWorkspaceService(workspace)
+	service := NewConfigService(host)
 	created := service.Create(ctx, ConfigDraft{Definition: resources.Configuration{Name: "Fixture", Targets: []resources.Target{{Format: "uri_base64"}}}})
 	if !created.OK {
 		t.Fatal(created.Error)
@@ -191,16 +192,20 @@ func TestSubscriptionDeliversSameBytesAndRevokesOldCredentials(t *testing.T) {
 		defer clear(entry.Token)
 		return base64.RawURLEncoding.EncodeToString(entry.Token)
 	}
-	// Bind the real loopback endpoint so the test exercises the same listener,
-	// routing and headers production uses.
+	// Bind the real loopback endpoint through the gateway so the test exercises
+	// the same listener, routing and headers production uses.
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	_ = listener.Close()
-	service.subscriptionActive = true
-	service.bindSubscriptions(port, "0")
+	settings := requireGenerationResult(t, host.GetSettings(ctx))
+	_ = requireGenerationResult(t, host.UpdateSettings(ctx, SettingsUpdate{
+		RefreshMinutes: settings.RefreshMinutes, SubscriptionPort: &port, ExpectedRevision: settings.Revision,
+	}))
+	service.prepareForTest(t)
+	requireGenerationResult(t, service.RebindSubscriptionServer(ctx))
 	defer service.subscriptions.Close()
 	base := "http://" + deliveryserver.Endpoint(port)
 	request := func(method, url string, status int) ([]byte, http.Header) {

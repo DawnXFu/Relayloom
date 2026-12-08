@@ -69,6 +69,22 @@ export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePr
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetEffectiveScope", request);
 }
 
+/**
+ * GetSubscriptionPath returns the request path a client appends to the address
+ * it reaches this machine on. A phone joining over the LAN has a different host
+ * than the loopback URL, so the window shows the path the gateway really serves
+ * instead of an address that device cannot use.
+ */
+export function GetSubscriptionPath(request: $models.GroupRequest): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionPath", request);
+}
+
+/**
+ * GetSubscriptionServerStatus reports the endpoint for the settings page and the
+ * tray. It reads the gateway snapshot — a plain read that never waits for a bind
+ * retry — and falls back to the stored port while the gateway has not read one
+ * yet, so the page always has a port to show.
+ */
 export function GetSubscriptionServerStatus(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionServerStatus");
 }
@@ -134,9 +150,11 @@ export function PreviewImportPackJSON(jsonText: string): $CancellablePromise<$mo
 }
 
 /**
- * RebindSubscriptionServer re-arms delivery from the saved settings. It takes
- * workspace.mu itself, so callers must not hold it, and it is a no-op after
- * shutdown has latched the service closed.
+ * RebindSubscriptionServer re-arms delivery from the saved settings. It starts
+ * the gateway the first time and retries it afterwards, which is what the tray's
+ * "retry listener" row and the settings page ask for. The gateway call runs
+ * without workspace.mu: a start drains the socket and binds it again, and that
+ * drain waits for in-flight subscriber reads.
  */
 export function RebindSubscriptionServer(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.RebindSubscriptionServer");
@@ -160,6 +178,17 @@ export function ResetSubscriptionCredential(request: $models.GroupRequest): $Can
 
 export function SetSubscriptionEnabled(request: $models.SubscriptionChange): $CancellablePromise<$models.Result<boolean>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.SetSubscriptionEnabled", request);
+}
+
+/**
+ * SetSubscriptionExternalAccess turns reachability from the local network on or
+ * off. Enabling persists the choice before it binds 0.0.0.0 and falls back to
+ * loopback when the firewall refuses the address; disabling closes the exposure
+ * first and writes the preference afterwards. The toggle runs without
+ * workspace.mu, because both directions drain and rebind the socket.
+ */
+export function SetSubscriptionExternalAccess(enabled: boolean): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.SetSubscriptionExternalAccess", enabled);
 }
 
 export function Update(draft: $models.ConfigDraft): $CancellablePromise<$models.Result<resources$0.Configuration>> {

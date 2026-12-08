@@ -14,10 +14,12 @@ import (
 
 	"relayloom/internal/application/configurations"
 	"relayloom/internal/application/delivery"
+	"relayloom/internal/application/gateway"
 	"relayloom/internal/application/generation"
 	"relayloom/internal/application/generationruntime"
 	"relayloom/internal/domain/resources"
 	deliveryserver "relayloom/internal/infrastructure/delivery"
+	"relayloom/internal/infrastructure/localprefs"
 	"relayloom/locales"
 )
 
@@ -44,19 +46,23 @@ type pendingConfig struct {
 type ConfigService struct {
 	importFiles       *FileHandles
 	refreshingConfigs map[string]*configurationRefresh
-	// subscriptions owns the loopback delivery endpoint; subscriptionMu guards
-	// the credentials it serves independently of the workspace mutex.
+	// subscriptions is the delivery endpoint the gateway drives; subscriptionMu
+	// guards the credentials it serves independently of the workspace mutex.
 	subscriptions  *deliveryserver.Server
 	subscriptionMu sync.RWMutex
+	// gateway owns the subscription lifecycle: which address the endpoint
+	// serves, whether another machine may reach it and what the window shows
+	// while it retries. It binds and drains outside workspace.mu, so every read
+	// here is a Snapshot that never waits for a retry.
+	gateway *gateway.Manager
 	// artifactDelivery owns artifact selection, digest verification and the
 	// subscription credential lifecycle. It reads the same published state the
 	// generation runtime writes.
 	artifactDelivery *delivery.Service
-	// subscriptionActive and subscriptionPort are guarded by workspace.mu: they
-	// are workspace state, read by the diagnostic collector under that lock.
-	subscriptionPort   int
-	subscriptionIssue  string
-	subscriptionActive bool
+	// trayMu guards the native tray hook. The gateway observer reports from
+	// whichever goroutine drove the transition, so the hook is read under its
+	// own lock instead of workspace.mu.
+	trayMu             sync.Mutex
 	onTrayStateChanged func(TrayState)
 	// shuttingDown latches the service closed. It is deliberately independent of
 	// workspace.mu: shutdown can run while another goroutine holds that lock, and
@@ -88,6 +94,7 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 		func(id string) bool { return s.refreshingConfigs[id] != nil },
 	)
 	s.subscriptions = deliveryserver.NewServer(s.subscriptionContent)
+	s.gateway = s.gatewayManager(gatewayListenerAdapter{server: s.subscriptions})
 	s.artifactDelivery = delivery.New(deliveryPorts{workspace: workspace.workspace}, s.refreshInFlight)
 	s.generationService = generation.NewService(generationPort{workspace: workspace.workspace}, targetCompilers)
 	s.generationRuntime = generationruntime.New(
@@ -96,8 +103,23 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 		generationruntime.Options{Observer: generationObserver{workspace: workspace}},
 	)
 	workspace.background.delivery = s.rebindDelivery
+	workspace.background.suspendDelivery = s.suspendDelivery
+	workspace.background.resumeDeliveryAfterRestore = s.resumeDeliveryAfterRestore
 	workspace.background.refresh = s.cancelRefreshes
 	return s
+}
+
+// gatewayManager assembles the subscription lifecycle over one listener. The
+// default listener is the delivery server this service owns; a test passes its
+// own so the scope machine is exercised without opening a socket.
+func (s *ConfigService) gatewayManager(listener gateway.Listener) *gateway.Manager {
+	dataDir := s.workspace.dataDir
+	return gateway.NewManager(
+		listener,
+		gatewayPortReaderAdapter{workspace: s.workspace.workspace},
+		gatewayPolicyStoreAdapter{store: localprefs.NewGatewayStore(dataDir), dataDir: dataDir},
+		gatewayObserver{workspace: s.workspace, notify: s.notifyTrayState},
+	)
 }
 
 // cancelRefreshes stops every in-flight configuration refresh.
@@ -110,18 +132,28 @@ func (s *ConfigService) cancelRefreshes() {
 
 // rebindDelivery follows a settings change onto a new subscription port.
 //
-// It runs from WorkspaceService.UpdateSettings and RestoreConfirm, both of
-// which call it WITHOUT workspace.mu held, so it takes the lock itself before
-// touching the workspace-owned subscription state. bindSubscriptions requires
-// that lock, and taking it here keeps the contract uniform: every path that
-// binds or closes the listener owns workspace.mu for the duration.
-func (s *ConfigService) rebindDelivery(port int, seq string) {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
-	if !s.subscriptionActive {
-		return
-	}
-	s.bindSubscriptions(port, seq)
+// It runs from WorkspaceService.UpdateSettings, which calls it WITHOUT
+// workspace.mu held, and it keeps that contract: the gateway reads the stored
+// port back through its own port source and drains and binds on its own
+// goroutine, so holding the workspace mutex across the drain would block every
+// settings read for as long as one subscriber's download takes. The port the
+// caller passes is already stored and is not trusted over the read-back.
+func (s *ConfigService) rebindDelivery(_ int, seq string) {
+	s.gateway.Rebind(context.Background(), seq)
+}
+
+// suspendDelivery releases the subscription socket before a workspace restore
+// replaces the database underneath it. The bind is drained, not closed outright,
+// so an in-flight subscription read finishes before its row disappears.
+func (s *ConfigService) suspendDelivery(ctx context.Context) {
+	s.gateway.Suspend(ctx)
+}
+
+// resumeDeliveryAfterRestore binds the restored workspace. A restore is a new
+// host, so the gateway forces loopback and reads the restored port itself
+// instead of reusing the one this process had served.
+func (s *ConfigService) resumeDeliveryAfterRestore(seq string) {
+	s.gateway.ResumeAfterRestore(context.Background(), seq)
 }
 
 func (s *ConfigService) List(ctx context.Context) Result[[]resources.Configuration] {
@@ -390,10 +422,14 @@ func (s *ConfigService) readDiagnostics(ctx context.Context, filter DiagnosticQu
 		reason, impact, action := diagnosticMessage(code)
 		rows = append(rows, Diagnostic{ID: id, Code: code, Severity: severity, Subject: subject, TargetID: target, FieldPath: field, Reason: reason, Impact: impact, Action: action, Time: at})
 	}
-	if s.subscriptionActive {
-		if status := s.deliveryStatus(); status.Diagnostic != nil {
-			add(status.Diagnostic.Code, "error", "workspace", "", "subscriptionPort", "")
+	// The gateway snapshot is a plain read: it takes only the state lock, so a
+	// diagnostics refresh never queues behind a bind retry or a drain.
+	if snapshot := s.gateway.Snapshot(); snapshot.Active && snapshot.Issue != nil {
+		severity := "error"
+		if snapshot.Listening {
+			severity = "warning"
 		}
+		add(subscriptionIssueFor(snapshot.Issue), severity, "workspace", "", "subscriptionPort", "")
 	}
 	issues, err := configurations.CollectDiagnostics(ctx, configurationPort{workspace: w})
 	if err != nil {

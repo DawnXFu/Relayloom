@@ -115,15 +115,20 @@ type WorkspaceService struct {
 // implicit callback fields, and every method documents the workspace lock
 // expectation of its call site.
 type backgroundServices struct {
-	delivery  func(port int, seq string)
-	refresh   func()
-	interrupt func(context.Context)
-	detection func(context.Context, string, sourceIdentityDelta)
+	delivery                   func(port int, seq string)
+	suspendDelivery            func(context.Context)
+	resumeDeliveryAfterRestore func(seq string)
+	refresh                    func()
+	interrupt                  func(context.Context)
+	detection                  func(context.Context, string, sourceIdentityDelta)
 }
 
-// Suspend stops detection and configuration refreshes in that order. Callers
-// must not hold workspace.mu: each hook takes the lock of the service that
-// owns the work it stops, so holding it across the call would invert the order.
+// Suspend stops detection, configuration refreshes and the subscription
+// endpoint in that order. Callers must not hold workspace.mu: each hook takes
+// the lock of the service that owns the work it stops, so holding it across the
+// call would invert the order. Delivery is suspended last, after the writers
+// have stopped and before the database is replaced, so the drain waits only for
+// subscriber reads and never for a refresh that is about to write.
 func (b *backgroundServices) Suspend(ctx context.Context) {
 	if b.refresh != nil {
 		b.refresh()
@@ -131,14 +136,27 @@ func (b *backgroundServices) Suspend(ctx context.Context) {
 	if b.interrupt != nil {
 		b.interrupt(ctx)
 	}
+	if b.suspendDelivery != nil {
+		b.suspendDelivery(ctx)
+	}
 }
 
 // RebindDelivery moves the delivery endpoint after a settings change. Callers
-// must not hold workspace.mu: the hook takes the workspace lock itself, and its
-// stop callback reacquires it from the delivery goroutine.
+// must not hold workspace.mu: the hook drives the gateway, which reads the
+// stored port back and drains outside that lock.
 func (b *backgroundServices) RebindDelivery(port int, seq string) {
 	if b.delivery != nil {
 		b.delivery(port, seq)
+	}
+}
+
+// ResumeDeliveryAfterRestore binds the restored workspace. It runs in the last
+// phase of a restore, after the database has been replaced, and must not be
+// called with workspace.mu held: the bind reads the restored settings and
+// drains whatever the restore left behind.
+func (b *backgroundServices) ResumeDeliveryAfterRestore(seq string) {
+	if b.resumeDeliveryAfterRestore != nil {
+		b.resumeDeliveryAfterRestore(seq)
 	}
 }
 
@@ -321,9 +339,8 @@ func settingsGeo(update *generation.GeoSettings) (*generation.GeoSettings, *Prob
 
 func (s *WorkspaceService) UpdateSettings(ctx context.Context, update SettingsUpdate) Result[WorkspaceSettings] {
 	result, previous, next, seq := s.saveSettings(ctx, update)
-	// Rebind outside the workspace lock. The delivery hook takes workspace.mu
-	// itself and its stop callback reacquires it from the delivery goroutine, so
-	// rebinding while holding the mutex would re-enter it from that goroutine.
+	// Rebind outside the workspace lock: moving the endpoint drains the socket
+	// and binds it again, which may wait for in-flight subscriber reads.
 	if result.Error == nil && next != previous {
 		s.background.RebindDelivery(next, seq)
 	}
@@ -615,17 +632,17 @@ func restoreProblem(code, key string) *Problem {
 // RestoreConfirm replaces the workspace database with the previewed backup and
 // then rebinds the services that cache workspace state. The three phases run in
 // a fixed order without the workspace lock held: stop background work, replace
-// the database, rebind delivery. RebindDelivery takes workspace.mu itself, so
-// calling it here without the lock is what keeps the delivery stop callback
-// from deadlocking against this goroutine.
+// the database, rebind delivery. Suspending delivery waits for in-flight
+// subscription reads, and resuming it reads the restored port, so neither phase
+// may run under workspace.mu.
 func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation RestoreConfirmation) Result[WorkspaceStatus] {
 	plan, problem := s.claimRestore(ctx, confirmation)
 	if problem != nil {
 		return Result[WorkspaceStatus]{Error: problem}
 	}
 	defer plan.backup.Close()
-	// Phase 1: stop detection and configuration refreshes so nothing writes to
-	// the database being replaced.
+	// Phase 1: stop detection, configuration refreshes and the subscription
+	// endpoint so nothing reads or writes the database being replaced.
 	s.background.Suspend(context.WithoutCancel(ctx))
 	s.mu.Lock()
 	s.generation++
@@ -641,7 +658,7 @@ func (s *WorkspaceService) RestoreConfirm(ctx context.Context, confirmation Rest
 	}
 	s.syncCloseToTray(context.WithoutCancel(ctx))
 	seq := strconv.FormatInt(restored.Revision, 10)
-	s.background.RebindDelivery(restored.SubscriptionPort, seq)
+	s.background.ResumeDeliveryAfterRestore(seq)
 	s.recordActivityKey("info", "system", "activity.workspace.restored", "activity.workspace.restoredDetail", nil)
 	emitWorkspaceChange(seq)
 	return success(WorkspaceStatus{State: "ready", ChangeSeq: seq})
