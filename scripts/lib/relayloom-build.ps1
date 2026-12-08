@@ -336,7 +336,10 @@ SHA256SUMS.txt lists the SHA-256 checksums of the distributed files.
         $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Directory $name)
         "$($hash.Hash.ToLowerInvariant())  $name"
     }
-    Set-Content -LiteralPath (Join-Path $Directory 'SHA256SUMS.txt') -Value $sums -Encoding ascii
+    # Written as LF on purpose: the GNU coreutils format is what `sha256sum -c`
+    # reads, and a CRLF manifest fails verification outside a Windows shell.
+    $manifest = (($sums -join "`n") + "`n")
+    [IO.File]::WriteAllText((Join-Path $Directory 'SHA256SUMS.txt'), $manifest, [Text.Encoding]::ASCII)
 }
 
 # Publishes into a destination that holds nothing, so a half-written result is
