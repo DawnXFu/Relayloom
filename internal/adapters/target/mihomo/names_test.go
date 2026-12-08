@@ -46,10 +46,10 @@ func TestMihomoReadableProviderNamesStayConsistent(t *testing.T) {
 	}}
 
 	want := map[string]string{
-		"ads-a":  "广告 (ads-a)",
-		"ads-b":  "广告 (ads-b)",
+		"ads-a":   "广告 (ads-a)",
+		"ads-b":   "广告 (ads-b)",
 		"unnamed": "rule-unnamed",
-		"kw":     "dns-keyword-1 (kw)",
+		"kw":      "dns-keyword-1 (kw)",
 	}
 	config := decodeMihomo(t, s)
 	providers := config["rule-providers"].(map[string]any)

@@ -55,8 +55,8 @@ func TestReadableNamesUpgradeRepublishesStoredArtifacts(t *testing.T) {
 	}
 	nodeID := nodeIDs[0]
 	cfg := requireGenerationResult(t, configs.Create(ctx, ConfigDraft{Definition: resources.Configuration{
-		Name:   "Readable",
-		Scope:  []resources.Ref{{Kind: "source", ID: imported.SourceID}},
+		Name:    "Readable",
+		Scope:   []resources.Ref{{Kind: "source", ID: imported.SourceID}},
 		Targets: []resources.Target{{Format: "uri_base64"}, {Format: "mihomo"}, {Format: "singbox"}},
 	}}))
 	settings, err := workspace.Settings(ctx)

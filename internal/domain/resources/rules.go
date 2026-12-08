@@ -81,13 +81,13 @@ type RuleSet struct {
 	// changes. Empty for user-authored sets.
 	BuiltinKey string `json:"builtinKey,omitempty"`
 	// Category is a user-visible grouping label. It never affects generation.
-	Category         string          `json:"category,omitempty"`
-	Revision         string          `json:"revision,omitempty"`
-	SourceKind       string          `json:"sourceKind"`
-	Atoms            []RuleAtom      `json:"atoms,omitempty"`
-	Remote           *RemoteRule     `json:"remote,omitempty"`
-	RemoteVariants   *RemoteVariants `json:"remoteVariants,omitempty"`
-	Geo              *GeoRule        `json:"geo,omitempty"`
+	Category       string          `json:"category,omitempty"`
+	Revision       string          `json:"revision,omitempty"`
+	SourceKind     string          `json:"sourceKind"`
+	Atoms          []RuleAtom      `json:"atoms,omitempty"`
+	Remote         *RemoteRule     `json:"remote,omitempty"`
+	RemoteVariants *RemoteVariants `json:"remoteVariants,omitempty"`
+	Geo            *GeoRule        `json:"geo,omitempty"`
 	// DownloadOutbound is the legacy workspace-global download override. It is
 	// deprecated: new edits store the override on the owning configuration as
 	// Configuration.RuleSetDownloads, so one shared remote rule set can be
@@ -95,8 +95,8 @@ type RuleSet struct {
 	// stays readable so existing SQLite workspaces and mihomo imports continue
 	// to decode, and generation still honors it when no configuration-private
 	// binding exists.
-	DownloadOutbound *Ref            `json:"downloadOutbound,omitempty"`
-	RefreshSeconds   *int            `json:"refreshSeconds,omitempty"`
+	DownloadOutbound *Ref `json:"downloadOutbound,omitempty"`
+	RefreshSeconds   *int `json:"refreshSeconds,omitempty"`
 }
 
 // MaxRuleSetCategoryBytes bounds a rule set category label.

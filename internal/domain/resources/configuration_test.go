@@ -231,10 +231,10 @@ func TestRuleSetDownloadBindingsValidateAndReconnect(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name   string
-		item   RuleSetDownloadBinding
-		path   string
-		code   string
+		name string
+		item RuleSetDownloadBinding
+		path string
+		code string
 	}{
 		{"reject outbound", RuleSetDownloadBinding{RuleSetID: "rs-reject", Outbound: reject}, "ruleSetDownloads[3].outbound", "INVALID_BINDING"},
 		{"out-of-scope node", RuleSetDownloadBinding{RuleSetID: "rs-gone", Outbound: Ref{Kind: "node", ID: "gone"}}, "ruleSetDownloads[3].outbound", "INVALID_BINDING"},

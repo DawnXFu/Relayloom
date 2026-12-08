@@ -135,7 +135,7 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		hash := func(format string, r Resolver) string {
 			t.Helper()
 			got, err := DependencyHash(FullSnapshot{
-				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
+				Snapshot:  Snapshot{Target: resources.Target{ID: "t1", Format: format}},
 				Resolvers: []Resolver{r},
 			}, resources.Configuration{}, nil, 1)
 			if err != nil {
@@ -161,8 +161,8 @@ func TestResolvePolicies0040DiagnosticsAndURIIndependence(t *testing.T) {
 		hash := func(format string, set resources.RuleSet) string {
 			t.Helper()
 			got, err := DependencyHash(FullSnapshot{
-				Snapshot: Snapshot{Target: resources.Target{ID: "t1", Format: format}},
-				Routes:   []Route{{ID: "r", Conditions: []RouteCondition{GeoCondition(set)}}, {ID: "final", Final: true}},
+				Snapshot:   Snapshot{Target: resources.Target{ID: "t1", Format: format}},
+				Routes:     []Route{{ID: "r", Conditions: []RouteCondition{GeoCondition(set)}}, {ID: "final", Final: true}},
 				DNSMatches: []DNSMatch{{ResolverID: "r1", Conditions: []RouteCondition{GeoCondition(set)}}},
 			}, resources.Configuration{}, nil, 1)
 			if err != nil {
