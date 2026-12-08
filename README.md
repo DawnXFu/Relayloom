@@ -50,6 +50,9 @@ npm test --prefix frontend
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
 ./scripts/package-windows.ps1 -Version 0.2.0 -Zip -Msix
 
+# 仓库卫生门禁：gofmt、go mod tidy、词典生成、版本一致性与未跟踪产物
+./scripts/lint.ps1
+
 # 一键门禁：后端、桌面集成、前端单测、构建与 E2E
 ./scripts/test.ps1 -All
 

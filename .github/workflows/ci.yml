@@ -49,9 +49,24 @@ jobs:
       - name: Run Windows desktop integration tests
         shell: pwsh
         run: ./scripts/test.ps1 -Desktop
+  hygiene:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24.21.0'
+      # gofmt, go mod tidy, generated dictionaries, VERSION/package.json/
+      # CHANGELOG agreement, and tracked release artifacts. Cheap enough to run
+      # on every push next to the test gates. node alone is enough: the locale
+      # merge has no npm dependencies.
+      - run: ./scripts/lint.ps1
   build:
     runs-on: windows-latest
-    needs: [frontend, backend]
+    needs: [frontend, backend, hygiene]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

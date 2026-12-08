@@ -54,6 +54,13 @@ jobs:
           npm install --global npm@11.19.0
           npm ci --prefix frontend
 
+      - name: Run repository hygiene gate
+        shell: pwsh
+        # gofmt, go mod tidy, generated dictionaries and VERSION consistency.
+        # package-windows.ps1 already refuses a stale VERSION, but this fails
+        # before any binary is built.
+        run: ./scripts/lint.ps1
+
       - name: Run pre-release verification
         shell: pwsh
         # One gate for both local and CI use: backend, desktop integration,

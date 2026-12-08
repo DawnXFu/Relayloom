@@ -51,6 +51,10 @@ npm test --prefix frontend
 # Optionally package an unsigned MSIX (requires Windows SDK makeappx)
 ./scripts/package-windows.ps1 -Version 0.2.0 -Zip -Msix
 
+# Repository hygiene gate: gofmt, go mod tidy, generated dictionaries,
+# version consistency and untracked artifacts
+./scripts/lint.ps1
+
 # Full gate: backend, desktop integration, frontend unit tests, build and E2E
 ./scripts/test.ps1 -All
 

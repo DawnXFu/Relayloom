@@ -27,6 +27,12 @@ npm run build --prefix frontend
 npm run test:e2e --prefix frontend
 ```
 
+Before opening a pull request, run the repository hygiene gate. It checks `gofmt`, `go mod tidy`, that `locales/zh-CN.json` and `locales/en-US.json` match `locales/parts/`, that `VERSION`, `frontend/package.json` and `CHANGELOG.md` agree, and that no release artifacts are tracked:
+
+```powershell
+./scripts/lint.ps1
+```
+
 The backend test suite runs without Node.js, a browser, or the desktop application. Use `./scripts/test.ps1 -Backend` (which respects an existing `GOTMPDIR` and otherwise defaults to `build/go-tmp`) or run directly:
 
 ```powershell
