@@ -4,7 +4,8 @@
     Assembles Windows release artifacts for an explicitly stated version.
 .DESCRIPTION
     This is the release flow, not the build flow. It requires -Version, requires
-    a clean working tree, stamps the embedded PE resources with that version and
+    that VERSION and frontend/package.json declare the same number, requires a
+    clean working tree, stamps the embedded PE resources with that version and
     leaves the checkout clean again once the artifacts are assembled.
 
     It publishes nothing: no tag, no push, no GitHub Release. -Zip and -Msix only
@@ -13,7 +14,7 @@
     For a throwaway build of the current worktree use scripts/build-windows.ps1;
     run scripts/test.ps1 for the verification gate.
 .PARAMETER Version
-    Release version, x.y.z or x.y.z.w. Mandatory: a release has no default.
+    Release version, x.y.z or x.y.z.w. Mandatory, and it must match VERSION.
     Pre-release suffixes are rejected; they belong to development builds.
 .PARAMETER Zip
     Also produce relayloom-v<version>-windows-x64.zip.
@@ -44,6 +45,8 @@ try {
     Assert-RelayloomWorkspace
     Assert-RelayloomBuildHost
     $versions = Resolve-ReleaseVersion $Version
+    # One declared number: VERSION, mirrored by the npm metadata.
+    Assert-VersionConsistency $versions.Display
     # A release must be built from exactly what is committed: the stamp below
     # rewrites tracked files, so a dirty tree would make the artifact and the
     # commit it claims to represent disagree.

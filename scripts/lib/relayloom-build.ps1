@@ -38,8 +38,7 @@ function Assert-RelayloomBuildHost {
 
 # Resolves a release version: x.y.z or x.y.z.w, optional leading v.
 # Returns the display version and the 4-part Windows file/product version.
-function Resolve-PortableVersion([string]$Raw) {
-    $clean = $Raw.Trim().TrimStart('v', 'V')
+function Resolve-PortableVersion([string]$Raw) {    $clean = $Raw.Trim().TrimStart('v', 'V')
     $parts = $clean -split '\.'
     if ($parts.Count -lt 3 -or $parts.Count -gt 4) {
         throw "Version must be semver (x.y.z or x.y.z.w), got: $Raw"
@@ -61,8 +60,36 @@ function Resolve-ReleaseVersion([string]$Raw) {
     return Resolve-PortableVersion $Raw
 }
 
-function Get-RelayloomCommit([int]$Length = 7) {
-    $sha = (& git rev-parse --short=$Length HEAD).Trim()
+# VERSION is the single declared number for the project. CHANGELOG records what
+# changed; the npm metadata mirrors the same number so no file disagrees about
+# what release this is.
+function Get-DeclaredVersion {
+    $path = Join-Path $script:RelayloomRepoRoot 'VERSION'
+    if (!(Test-Path -LiteralPath $path)) { throw 'Missing VERSION file at the repository root.' }
+    $raw = (Get-Content -Raw -LiteralPath $path).Trim()
+    if ([string]::IsNullOrWhiteSpace($raw)) { throw 'VERSION is empty.' }
+    return (Resolve-PortableVersion $raw).Display
+}
+
+function Get-NpmPackageVersion {
+    $package = Get-Content -Raw -LiteralPath (Join-Path $script:RelayloomRepoRoot 'frontend/package.json') | ConvertFrom-Json
+    return $package.version
+}
+
+# A release must not invent a version that no file declares, and the npm package
+# metadata must agree with it.
+function Assert-VersionConsistency([string]$DisplayVersion) {
+    $declared = Get-DeclaredVersion
+    if ($declared -ne $DisplayVersion) {
+        throw "VERSION declares $declared but -Version is $DisplayVersion. Update VERSION before releasing a new number."
+    }
+    $npm = Get-NpmPackageVersion
+    if ($npm -ne $declared) {
+        throw "frontend/package.json declares $npm but VERSION declares $declared. Keep them in sync (npm pkg set version=$declared --prefix frontend)."
+    }
+}
+
+function Get-RelayloomCommit([int]$Length = 7) {    $sha = (& git rev-parse --short=$Length HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sha)) { throw 'git rev-parse failed; this must run inside the repository.' }
     return $sha
 }
@@ -118,12 +145,20 @@ function Initialize-RelayloomBuildRoot {
     return $root
 }
 
+# Reuses a scratch directory for the length of one build step. A previous run
+# killed mid-build leaves its scratch behind; the path is validated as an ordinary
+# directory under build/, so discarding it is safe. Two runs of the same flow at
+# once still collide, and that stays deliberate: one build per checkout.
+function Reset-BuildScratch([string]$Path) {
+    Remove-BuildScratch $Path
+    New-Item -ItemType Directory -Path $Path | Out-Null
+}
+
 # Builds the Vite bundle that cmd/relayloom embeds. TEMP is redirected into
 # build/ so a sandboxed or antivirus-scanned TEMP cannot fail the build midway.
 function Invoke-FrontendBuild([string]$BuildRoot) {
     $temp = Join-Path $BuildRoot 'tmp'
-    if (Test-Path -LiteralPath $temp) { throw "build/tmp is reserved as a fresh scratch directory: $temp" }
-    New-Item -ItemType Directory -Path $temp | Out-Null
+    Reset-BuildScratch $temp
     $originalTemp, $originalTmp, $originalCompileCache = $env:TEMP, $env:TMP, $env:NODE_DISABLE_COMPILE_CACHE
     try {
         $env:TEMP = $env:TMP = $temp
@@ -137,13 +172,25 @@ function Invoke-FrontendBuild([string]$BuildRoot) {
 
 # Regenerates the TypeScript bindings into build/ and diffs them against the
 # committed copies, so a signature change cannot ship without its bindings.
-# Opt-in: it downloads the wails3 toolchain, which a local build should not need.
+# Opt-in for local builds: the generator is a Go tool that the first run has to
+# download, which is why a local build does not pay that cost by default.
 function Assert-BindingsCurrent([string]$BuildRoot) {
     $bindings = Join-Path $BuildRoot 'bindings'
-    if (Test-Path -LiteralPath $bindings) { throw "build/bindings is reserved as a fresh scratch directory: $bindings" }
-    New-Item -ItemType Directory -Path $bindings | Out-Null
+    Reset-BuildScratch $bindings
     try {
-        go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
+        try {
+            go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
+        } catch {
+            $hint = @(
+                'Could not run the wails3 bindings generator.',
+                'Its first run downloads the tool (network access required once; the module cache covers later runs).',
+                'Pre-warm it with either of these, then retry:',
+                '  go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 version',
+                '  ./scripts/build-windows.ps1 -VerifyBindings',
+                ''
+            ) -join [Environment]::NewLine
+            throw ($hint + [Environment]::NewLine + $_)
+        }
         git diff --no-index --ignore-cr-at-eol -- frontend/src/bindings build/bindings
     } finally {
         Remove-BuildScratch $bindings
@@ -311,7 +358,8 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
             ($_.Name -notin $Payload -and !($ReplaceStaleArtifacts -and $_.Name -match '^relayloom.*\.(zip|msix)$'))
         }
         if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $unexpected) {
-            throw "Unexpected files in $Destination. Existing directory preserved."
+            $names = ($unexpected | ForEach-Object Name) -join ', '
+            throw "Unexpected files in $Destination ($names). Existing directory preserved: move them away or choose -OutDir."
         }
         Move-Item -LiteralPath $old.FullName -Destination $prior
     }

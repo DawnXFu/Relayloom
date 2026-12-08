@@ -44,6 +44,8 @@ npm test --prefix frontend
 
 # Package release artifacts (explicit version, clean tree required, writes release/)
 # Assembly only: no tag, no push, no GitHub Release
+# VERSION is the single source of the number: -Version must match it, and
+# frontend/package.json must mirror it
 ./scripts/package-windows.ps1 -Version 0.2.0 -Zip
 
 # Optionally package an unsigned MSIX (requires Windows SDK makeappx)
@@ -58,7 +60,7 @@ go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./interna
 go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
 
-**Build and release are two separate flows.** `build-windows.ps1` never writes `release/`, never requires a clean worktree and never claims a release version. `package-windows.ps1` requires an explicit version and a clean worktree, stamps the PE resources and restores them afterwards, so the checkout is clean again when it finishes. Choosing the version and performing the tag/publish stays a human decision.
+**Build and release are two separate flows.** `build-windows.ps1` never writes `release/`, never requires a clean worktree and never claims a release version. `package-windows.ps1` requires an explicit version and a clean worktree, stamps the PE resources and restores them afterwards, so the checkout is clean again when it finishes. The version number has exactly one source (`VERSION`); choosing it and performing the tag/publish stays a human decision.
 
 Frontend typecheck & production build: `npm run build --prefix frontend`.
 

@@ -44,6 +44,7 @@ npm test --prefix frontend
 
 # 发布打包（必须显式版本号、要求工作区干净，输出到 release/）
 # 只组装产物：不打 tag、不 push、不建 GitHub Release
+# VERSION 是唯一版本源，-Version 必须与它一致，frontend/package.json 也需同步
 ./scripts/package-windows.ps1 -Version 0.2.0 -Zip
 
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
@@ -58,7 +59,7 @@ go test -mod=readonly -tags production ./cmd/... ./internal/domain/... ./interna
 go vet -mod=readonly -tags production ./cmd/... ./internal/...
 ```
 
-**构建与发布是两条独立流程**：`build-windows.ps1` 永远不写 `release/`、不要求干净工作区、不声明发布版本；`package-windows.ps1` 必须给定版本号、要求工作区干净，注入 PE 资源后会把跟踪文件还原，因此结束后仓库仍然干净。版本号与 tag/发布动作由人决定。
+**构建与发布是两条独立流程**：`build-windows.ps1` 永远不写 `release/`、不要求干净工作区、不声明发布版本；`package-windows.ps1` 必须给定版本号、要求工作区干净，注入 PE 资源后会把跟踪文件还原，因此结束后仓库仍然干净。版本号只有一个来源（`VERSION`），tag 与发布动作由人决定。
 
 前端的类型检查与构建：`npm run build --prefix frontend`。
 
