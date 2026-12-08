@@ -1,0 +1,16 @@
+# Deterministic line endings for every checkout.
+#
+# Generated files (locales/*.json, frontend/src/bindings/**, go.sum,
+# release/SHA256SUMS.txt) are written with LF by their generators. Without this
+# file, core.autocrlf=true on Windows turns a regenerate step into a spurious
+# working-tree modification, which blocks scripts/package-windows.ps1 (it
+# requires a clean tree) and makes "gofmt -l" flag every Go file.
+* text=auto eol=lf
+
+# Binary assets: never convert or diff as text.
+*.png binary
+*.ico binary
+*.syso binary
+*.exe binary
+*.zip binary
+*.msix binary
