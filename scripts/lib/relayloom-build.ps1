@@ -339,6 +339,25 @@ SHA256SUMS.txt lists the SHA-256 checksums of the distributed files.
     Set-Content -LiteralPath (Join-Path $Directory 'SHA256SUMS.txt') -Value $sums -Encoding ascii
 }
 
+# Publishes into a destination that holds nothing, so a half-written result is
+# the only risk and removing what was already placed undoes it. This is also the
+# path that survives a destination another process holds open: Windows refuses to
+# rename such a directory but accepts files inside it.
+function Publish-IntoEmptyDirectory([string]$Stage, [string]$Destination) {
+    $placed = [Collections.Generic.List[string]]::new()
+    try {
+        foreach ($item in Get-ChildItem -LiteralPath $Stage -Force) {
+            Move-Item -LiteralPath $item.FullName -Destination $Destination
+            $placed.Add((Join-Path $Destination $item.Name))
+        }
+    } catch {
+        foreach ($path in $placed) {
+            try { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop } catch { }
+        }
+        throw
+    }
+}
+
 # Promotes a fully assembled staging directory into place, refusing to replace a
 # directory that holds files this flow never wrote. Artifacts this flow produces
 # (an older relayloom zip or MSIX from a previous release) are replaced, so
@@ -349,19 +368,40 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
     if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "The output parent directory cannot be a reparse point: $parent"
     }
-    $prior = Join-Path $script:RelayloomBuildRoot ('prior-' + [guid]::NewGuid().ToString('N'))
     if (Test-Path -LiteralPath $Destination) {
         $old = Get-Item -LiteralPath $Destination -Force
-        $unexpected = Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object {
+        if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "The output path exists and is not an ordinary directory: $Destination"
+        }
+        $existing = @(Get-ChildItem -LiteralPath $old.FullName -Force)
+        $unexpected = $existing | Where-Object {
             ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $_.PSIsContainer -or
             ($_.Name -notin $Payload -and $_.Name -notmatch '^relayloom.*\.(zip|msix)$')
         }
-        if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $unexpected) {
+        if ($unexpected) {
             $names = ($unexpected | ForEach-Object Name) -join ', '
             throw "Unexpected files in $Destination ($names). Existing directory preserved: move them away or choose -OutDir."
         }
-        Move-Item -LiteralPath $old.FullName -Destination $prior
+        if (!$existing.Count) {
+            # Nothing to preserve, so the swap below buys nothing and can fail on
+            # a directory an Explorer window or a shell is sitting in.
+            Publish-IntoEmptyDirectory $Stage $Destination
+            return
+        }
+    }
+    $prior = Join-Path $script:RelayloomBuildRoot ('prior-' + [guid]::NewGuid().ToString('N'))
+    if (Test-Path -LiteralPath $Destination) {
+        try {
+            Move-Item -LiteralPath $Destination -Destination $prior
+        } catch {
+            $hint = @(
+                "Could not set the previous contents of $Destination aside; the directory is held open.",
+                'Close the Explorer window or shell whose working directory is that folder, then retry.',
+                ''
+            ) -join [Environment]::NewLine
+            throw ($hint + [Environment]::NewLine + $_)
+        }
     }
     try {
         Move-Item -LiteralPath $Stage -Destination $Destination
