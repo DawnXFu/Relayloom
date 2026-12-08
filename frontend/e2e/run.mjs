@@ -68,6 +68,15 @@ const openConfig = async (name) => {
   await click('button', '管理', 'article, .rl-object-card', name);
   await waitText(name, 'main h1');
 };
+/** Polls `check` without throwing, so a caller can retry instead of failing outright. */
+const settles = async (check, timeout = 1500) => {
+  const deadline = performance.now() + timeout;
+  do {
+    if (await check()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  } while (performance.now() < deadline);
+  return false;
+};
 const choose = async (label) => {
   await click('.ant-select-item-option-content', label, '.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
   await eventually(async () => !await element('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
@@ -78,6 +87,21 @@ const settingsLanguage = async (row, value) => {
   await choose(value);
 };
 const modal = '[role="dialog"]';
+/**
+ * Presses a modal button (confirm or cancel) and waits for the dialog to close.
+ *
+ * One dispatch is not enough on a loaded machine: the dialog is still animating
+ * while the coordinates are read, the press lands on the mask instead of the
+ * button, and the dialog stays open. Without the retry the following test hits
+ * the leftover mask and reports a navigation timeout far away from the cause.
+ */
+const closeModal = async (text, attempts = 3) => {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    await click('button', text, modal);
+    if (await settles(async () => !await element(modal))) return;
+  }
+  throw new Error(`"${text}" left ${modal} open after ${attempts} clicks`);
+};
 const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride', {
   width, height, deviceScaleFactor: 1, mobile: false,
 });
@@ -154,7 +178,7 @@ try {
     await waitText('RetiredFeed');
     await click('button', '彻底清除', 'main');
     await waitText('RetiredFeed', modal);
-    await click('button', '彻底清除', modal);
+    await closeModal('彻底清除');
     await waitGone('RetiredFeed');
     await waitText('可恢复的上游来源');
     await nav('配置');
@@ -200,8 +224,7 @@ try {
       { value: 'replace', checked: false, disabled: false },
       { value: 'remove-safe', checked: false, disabled: false },
     ]);
-    await click('button', '取消', modal);
-    await waitGone('主选择组', modal);
+    await closeModal('取消');
   });
 
   await test('Ant Design Select stays inside the viewport under reduced motion', async () => {
@@ -216,8 +239,7 @@ try {
         rect.x + rect.width <= 1442 && rect.y + rect.height <= 902;
     }, 'reduced-motion dropdown is fully visible inside 1440 × 900');
     await choose('手动选择');
-    await click('button', '取消', modal);
-    await waitGone('编辑代理组', modal);
+    await closeModal('取消');
     await browser.send('Emulation.setEmulatedMedia', { features: [] });
   });
 
