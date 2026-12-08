@@ -60,7 +60,7 @@ try {
         Build-RelayloomBinary -OutFile (Join-Path $stage 'relayloom.exe') -AppLabel $displayVersion
         New-PortableLayout -Directory $stage -DisplayVersion $displayVersion -Zip:$Zip -Development
         Publish-PortableLayout -Stage $stage -Destination $destination `
-            -Payload (Get-RelayloomPayload -DisplayVersion $displayVersion -WithZip:$Zip) -ReplaceStaleArtifacts
+            -Payload (Get-RelayloomPayload -DisplayVersion $displayVersion -WithZip:$Zip)
     } finally {
         Remove-BuildScratch $stage
     }

@@ -340,10 +340,10 @@ SHA256SUMS.txt lists the SHA-256 checksums of the distributed files.
 }
 
 # Promotes a fully assembled staging directory into place, refusing to replace a
-# directory that holds files this flow never wrote. -ReplaceStaleArtifacts is for
-# the build flow, whose output directory is a scratch location that may already
-# hold an artifact from an earlier commit.
-function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]$Payload, [switch]$ReplaceStaleArtifacts) {
+# directory that holds files this flow never wrote. Artifacts this flow produces
+# (an older relayloom zip or MSIX from a previous release) are replaced, so
+# release/ can host successive releases without manual cleanup.
+function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]$Payload) {
     $parent = Split-Path -Parent $Destination
     New-Item -ItemType Directory -Path $parent -Force | Out-Null
     if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -355,7 +355,7 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
         $unexpected = Get-ChildItem -LiteralPath $old.FullName -Force | Where-Object {
             ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $_.PSIsContainer -or
-            ($_.Name -notin $Payload -and !($ReplaceStaleArtifacts -and $_.Name -match '^relayloom.*\.(zip|msix)$'))
+            ($_.Name -notin $Payload -and $_.Name -notmatch '^relayloom.*\.(zip|msix)$')
         }
         if (!$old.PSIsContainer -or ($old.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $unexpected) {
             $names = ($unexpected | ForEach-Object Name) -join ', '
