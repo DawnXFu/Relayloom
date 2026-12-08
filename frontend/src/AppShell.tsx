@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Tooltip } from 'antd';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { Events } from '@wailsio/runtime';
 import {
   ActivityLogged,
@@ -23,6 +23,7 @@ import { WorkspaceSettingsPanel } from './features/settings/WorkspaceSettings';
 import { SourcesPage } from './features/sources/SourcesPage';
 import { useConfigurations } from './shared/catalog';
 import { t } from './shared/i18n';
+import { invalidateScopes, queryScope } from './shared/queryKeys';
 import {
   buildBreadcrumbs,
   NAV_DEFINITIONS,
@@ -80,21 +81,21 @@ export function AppShell(): ReactNode {
   const prevIntentRef = useRef(wb.intent);
 
   useEffect(() => {
-    const invalidate = (...keys: string[]) => () => {
-      for (const key of keys) void query.invalidateQueries({ queryKey: [key] });
-    };
+    const invalidate = (...scopes: QueryKey[]) => () => { void invalidateScopes(query, ...scopes); };
     const remove = [
       Events.On(WorkspaceChanged, () => { void query.invalidateQueries(); }),
       Events.On(DefinitionChanged, invalidate(
-        'sources', 'configurations', 'artifact', 'detection', 'diagnostics',
-        'routingPolicies', 'dnsPolicies', 'ruleSets',
+        queryScope.sources, queryScope.configurations, queryScope.artifact, queryScope.detection,
+        queryScope.diagnostics, queryScope.routingPolicies, queryScope.dnsPolicies, queryScope.ruleSets,
       )),
-      Events.On(SourceRefreshChanged, invalidate('sources', 'configurations', 'artifact', 'detection', 'diagnostics')),
-      Events.On(TargetGenerationChanged, invalidate('artifact', 'diagnostics')),
-      Events.On(DeliveryChanged, invalidate('subscription', 'diagnostics')),
-      Events.On(TaskChanged, invalidate('tasks', 'detection', 'diagnostics')),
-      Events.On(DiagnosticsChanged, invalidate('diagnostics')),
-      Events.On(ActivityLogged, invalidate('logs')),
+      Events.On(SourceRefreshChanged, invalidate(
+        queryScope.sources, queryScope.configurations, queryScope.artifact, queryScope.detection, queryScope.diagnostics,
+      )),
+      Events.On(TargetGenerationChanged, invalidate(queryScope.artifact, queryScope.diagnostics)),
+      Events.On(DeliveryChanged, invalidate(queryScope.subscription, queryScope.diagnostics)),
+      Events.On(TaskChanged, invalidate(queryScope.tasks, queryScope.detection, queryScope.diagnostics)),
+      Events.On(DiagnosticsChanged, invalidate(queryScope.diagnostics)),
+      Events.On(ActivityLogged, invalidate(queryScope.logs)),
     ];
     return () => remove.forEach((unsubscribe) => unsubscribe());
   }, [query]);
