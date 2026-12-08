@@ -6,6 +6,8 @@ import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Configuration, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
 import { useResourceNames } from '../../shared/catalog';
+import { canCopySubscriptionPath, useGatewayStatus } from '../../shared/useGatewayStatus';
+import type { GatewayStatus } from '../../shared/useGatewayStatus';
 import { t } from '../../shared/i18nCore';
 import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
 import { useAction, useWorkbench } from '../../shared/workbench';
@@ -50,6 +52,9 @@ export function CompositionDeliverySection({
   const wb = useWorkbench();
   const names = useResourceNames();
   const { message } = App.useApp();
+  // The gateway snapshot decides whether a phone on the LAN can reach this
+  // machine, which is exactly when the `/s/{token}` path is worth copying.
+  const gateway = useGatewayStatus();
   const [copiedClientId, setCopiedClientId] = useState<DeliveryClientId>();
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
@@ -195,6 +200,7 @@ export function CompositionDeliverySection({
               target={target}
               configDiagnostics={diagnostics}
               names={names}
+              gateway={gateway}
             />
           ))}
         </div>
@@ -223,14 +229,17 @@ function DeliveryTargetRow({
   target,
   configDiagnostics,
   names,
+  gateway,
 }: {
   configId: string;
   target: Target;
   configDiagnostics: DiagnosticLike[];
   names: Map<string, string>;
+  gateway: GatewayStatus;
 }) {
   const wb = useWorkbench();
   const client = useQueryClient();
+  const { message } = App.useApp();
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
   );
@@ -338,6 +347,18 @@ function DeliveryTargetRow({
     });
   }
 
+  // The path carries the bearer token, so a failed read (stopped listener or a
+  // rotated credential) reports the same way a denied clipboard does.
+  async function handleCopyPath() {
+    try {
+      const path = await read(ConfigService.GetSubscriptionPath(request));
+      await navigator.clipboard.writeText(path);
+      void message.success(t('cfg.detail.delivery.copyPathDone', { path }));
+    } catch {
+      void message.error(t('ui.address.copyFailed'));
+    }
+  }
+
   return (
     <>
       {action.notice}
@@ -351,6 +372,8 @@ function DeliveryTargetRow({
         }}
         onExport={handleExport}
         onRotateCredential={handleRotate}
+        canCopyPath={canCopySubscriptionPath(gateway, subscription.data?.state === 'enabled')}
+        onCopyPath={() => { void handleCopyPath(); }}
         onNavigateRepair={(intent) => wb.navigate(intent)}
       />
       <ConfirmImpactModal card={rotateConfirm} close={() => setRotateConfirm(undefined)} />

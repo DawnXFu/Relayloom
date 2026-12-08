@@ -42,7 +42,16 @@ const ghost = ref('source', 'RetiredFeed');
 const suppressed = [held, ghost];
 const deletedNames = new Map([['node/retired-node', '已退役线路'], ['node/inline-stale', '失效行内节点']]);
 const subscriptions = new Set(['target-mihomo']);
-const serverStatus = () => ({ state: 'enabled', port: prefs.subscriptionPort });
+// The mock gateway mirrors the real scope fields so the settings toggle, the tray
+// hint and the copy-path action render their external-access states in dev mode.
+let externalAccess = false;
+const serverStatus = () => ({
+  state: 'enabled',
+  port: prefs.subscriptionPort,
+  configuredPort: prefs.subscriptionPort,
+  desiredScope: externalAccess ? 'all_ipv4' : 'loopback',
+  actualScope: externalAccess ? 'all_ipv4' : 'loopback',
+});
 const kernel = {
   id: 'sing-box', name: 'sing-box', license: 'GPL-3.0', officialVersion: '1.12.0',
   officialSha256: '0'.repeat(64), installed: true, active: true, installedVersion: '1.12.0',
@@ -491,6 +500,13 @@ const handlers = {
   }),
   'ConfigService.GetSubscriptionURL': ({ id }: { id: string }) =>
     `http://127.0.0.1:${prefs.subscriptionPort}/virtual/${id}/${credentialRevisions.get(id) ?? '1'}`,
+  'ConfigService.GetSubscriptionPath': ({ id }: { id: string }) =>
+    `/s/${id}-${credentialRevisions.get(id) ?? '1'}`,
+  'ConfigService.SetSubscriptionExternalAccess': (enabled: boolean) => {
+    externalAccess = enabled;
+    emit('delivery.changed');
+    return serverStatus();
+  },
   'ConfigService.ResetSubscriptionCredential': ({ id }: { id: string }) => {
     credentialRevisions.set(id, nextRevision());
     return true;

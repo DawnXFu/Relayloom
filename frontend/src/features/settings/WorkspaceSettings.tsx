@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ConfigService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
+import { WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DetectionTarget, RestorePreview, SettingsUpdate, WorkspaceSettings } from '../../bindings/relayloom/internal/desktop/models';
 import type { GeoSettings } from '../../bindings/relayloom/internal/application/generation/models';
 import { RelayloomLogo } from '../../ui/foundation/RelayloomLogo';
 import { failureMessage, read } from '../../shared/api';
 import { defaultGeoSettings, geoSettingsIssue } from '../../shared/geo';
+import { useGatewayStatus } from '../../shared/useGatewayStatus';
 import { isLocale, resolveLanguage, t, useI18n } from '../../shared/i18n';
 import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
 import { defaultDetectionTargets, draftChanged } from '../../shared/presentation';
@@ -27,7 +28,6 @@ import {
 import { TargetManager } from './TargetManager';
 
 const settingsKey = queryKeys.workspaceSettings();
-const deliveryKey = queryKeys.subscriptionServer();
 const defaultDetectionUrl = 'https://www.gstatic.com/generate_204';
 
 function toDraft(settings: WorkspaceSettings): SettingsUpdate {
@@ -94,7 +94,9 @@ export function WorkspaceSettingsPanel() {
   const wb = useWorkbench();
   const action = useAction(queryScope.workspace, queryScope.subscription);
   const settings = useQuery({ queryKey: settingsKey, queryFn: () => read(WorkspaceService.GetSettings()) });
-  const delivery = useQuery({ queryKey: deliveryKey, queryFn: () => read(ConfigService.GetSubscriptionServerStatus()) });
+  // The gateway owns the listener, so the page reads its snapshot instead of
+  // the saved port and toggles external access through the hook's actions.
+  const gateway = useGatewayStatus();
   const [preview, setPreview] = useState<RestorePreview>();
   const [notice, setNotice] = useState('');
   const [license, setLicense] = useState<string>();
@@ -171,14 +173,9 @@ export function WorkspaceSettingsPanel() {
             <SubscriptionSettingsSection
               value={value}
               update={draft.update}
-              delivery={delivery}
-              actionBusy={action.busy}
+              gateway={gateway}
               portChanged={portChanged}
               saving={draft.saving}
-              onRebind={() => action.run(async () => {
-                const next = await read(ConfigService.RebindSubscriptionServer());
-                client.setQueryData(deliveryKey, next);
-              })}
               targets={targets}
               activeTargetId={activeTargetId}
               onManageTargets={() => setManagingTargets(true)}

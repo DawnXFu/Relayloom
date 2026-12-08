@@ -4,10 +4,13 @@ import { RightOutlined } from '@ant-design/icons';
 import type { DetectionTarget, SettingsUpdate } from '../../bindings/relayloom/internal/desktop/models';
 import type { GeoSettings } from '../../bindings/relayloom/internal/application/generation/models';
 import { defaultGeoSettings, geoURLIssue } from '../../shared/geo';
+import { externalStatusKey } from '../../shared/gatewayStatusModel';
+import type { GatewayStatusView } from '../../shared/gatewayStatusModel';
 import { resolveLanguage, t, useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n';
 import { SectionGroup } from '../../ui/patterns';
 import { Button, Notice, StatusPill, Switch } from '../../ui/primitives';
+import type { StatusTone } from '../../ui/primitives';
 
 export const refreshPresets: { value: number; label: MessageKey }[] = [
   { value: 0, label: 'settings.refresh.off' },
@@ -97,26 +100,44 @@ export function GeneralSettingsSection({ value, update, children }: {
   );
 }
 
-/** Subscription refresh cadence, subscription-server binding and detection target. */
-export function SubscriptionSettingsSection({ value, update, delivery, actionBusy, portChanged, saving, onRebind, targets, activeTargetId, onManageTargets }: {
+/**
+ * What the gateway section renders: the derived view plus the read/action
+ * state, so the section never reaches for a service itself.
+ */
+export type SubscriptionGatewayStatus = GatewayStatusView & {
+  isPending: boolean;
+  error: unknown;
+  busy: boolean;
+  actionError: string | null;
+  toggleExternalAccess: (enabled: boolean) => void;
+  rebind: () => void;
+};
+
+/** Subscription refresh cadence, gateway binding and detection target. */
+export function SubscriptionSettingsSection({ value, update, gateway, portChanged, saving, targets, activeTargetId, onManageTargets }: {
   value: SettingsUpdate;
   update: (next: SettingsUpdate) => void;
-  delivery: {
-    isPending: boolean;
-    error: unknown;
-    data?: { port?: number; state?: string; diagnostic?: { reason?: string } | null };
-  };
-  actionBusy: boolean;
+  gateway: SubscriptionGatewayStatus;
   portChanged: boolean;
   saving: boolean;
-  onRebind: () => void;
   targets: DetectionTarget[];
   activeTargetId: string;
   onManageTargets: () => void;
 }) {
   const refreshPreset = refreshPresets.some((item) => item.value === value.refreshMinutes)
     ? value.refreshMinutes : 'custom';
-  const statusMatchesPort = !portChanged && delivery.data?.port === value.subscriptionPort;
+  const statusMatchesPort = !portChanged && gateway.port === value.subscriptionPort;
+  const readFailed = gateway.error != null;
+  const externalText = t(externalStatusKey(gateway, { isPending: gateway.isPending, readFailed }), {
+    endpoint: gateway.endpointLabel,
+  });
+  const externalTone: StatusTone = gateway.isPending || readFailed
+    ? 'neutral'
+    : !gateway.listening
+      ? 'warning'
+      : gateway.fallbackToLoopback
+        ? 'warning'
+        : gateway.externalActual ? 'success' : 'neutral';
   return (
     <SectionGroup title={t('settings.subscription.title')} surface="card">
       <SettingRow label={t('settings.refresh.label')} description={t('settings.refresh.description')}>
@@ -145,15 +166,15 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
         )}
       </SettingRow>
       <SettingRow label={t('settings.subscriptionServer.label')} description={t('settings.subscriptionServer.description')}>
-        {delivery.isPending ? (
+        {gateway.isPending ? (
           <span className="setting-value muted">{t('app.loading')}</span>
-        ) : delivery.error ? (
+        ) : readFailed ? (
           <StatusPill tone="error" text={t('settings.subscriptionServer.readFailed')} />
         ) : (
           <>
             {statusMatchesPort && <StatusPill
-              tone={delivery.data?.state === 'enabled' ? 'success' : 'warning'}
-              text={delivery.data?.state === 'enabled'
+              tone={gateway.listening ? 'success' : 'warning'}
+              text={gateway.listening
                 ? t('settings.subscriptionServer.listening')
                 : t('settings.subscriptionServer.unavailable')}
             />}
@@ -166,15 +187,47 @@ export function SubscriptionSettingsSection({ value, update, delivery, actionBus
               value={value.subscriptionPort}
               onChange={(next) => { if (next !== null) update({ ...value, subscriptionPort: next }); }}
             />
-            <Button size="sm" loading={actionBusy} disabled={portChanged || saving} onClick={onRebind}>
+            <Button size="sm" loading={gateway.busy} disabled={portChanged || saving} onClick={gateway.rebind}>
               {t('settings.subscriptionServer.rebind')}
             </Button>
           </>
         )}
       </SettingRow>
       {portChanged && <Notice tone="info" title={t('settings.subscriptionServer.savePort')} />}
-      {statusMatchesPort && delivery.data?.diagnostic && (
-        <Notice tone="warning" title={delivery.data.diagnostic.reason} />
+      {statusMatchesPort && gateway.diagnostic && !gateway.fallbackToLoopback && (
+        <Notice tone="warning" title={gateway.diagnostic.reason} description={gateway.diagnostic.action} />
+      )}
+      {/*
+        External access is a machine-local, immediate choice: the gateway writes
+        its own policy file and rebinds the socket, so this row is deliberately
+        outside the draft/Save bar above it.
+      */}
+      <SettingRow
+        label={t('settings.subscriptionExternal.label')}
+        description={t('settings.subscriptionExternal.description')}
+      >
+        <StatusPill tone={externalTone} text={externalText} />
+        <Switch
+          checked={gateway.externalDesired}
+          disabled={gateway.isPending || readFailed || gateway.busy || saving}
+          loading={gateway.busy}
+          ariaLabel={t('settings.subscriptionExternal.toggleAria')}
+          onChange={(next) => gateway.toggleExternalAccess(next)}
+        />
+      </SettingRow>
+      {gateway.actionError && <Notice tone="error" title={gateway.actionError} />}
+      {gateway.fallbackToLoopback && (
+        <Notice
+          tone="warning"
+          title={t('settings.subscriptionExternal.fallback')}
+          description={gateway.diagnostic?.reason}
+        />
+      )}
+      {gateway.policyNotSaved && (
+        <Notice tone="warning" title={t('settings.subscriptionExternal.policyNotSaved')} />
+      )}
+      {gateway.externalActual && (
+        <Notice tone="info" title={t('settings.subscriptionExternal.externalHint')} />
       )}
       <SettingRow label={t('settings.detection.label')} description={t('settings.detection.description')}>
         <Select

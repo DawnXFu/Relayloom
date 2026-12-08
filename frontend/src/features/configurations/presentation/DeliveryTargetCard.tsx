@@ -1,4 +1,4 @@
-import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownloadOutlined, LinkOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { NavigationIntent } from '../../../shared/navigation';
 import { t } from '../../../shared/i18nCore';
 import { AddressChip } from '../../../ui/patterns';
@@ -11,6 +11,8 @@ import type { DeliveryTargetView } from './configurationViewModels';
 /**
  * Horizontal delivery target row displaying format, artifact status, masked/reveal/copy
  * subscription address, subscription toggle, export/rotate actions, and inline diagnostics.
+ * When the gateway really serves the local network, the row also offers the
+ * request path a second device appends to this machine's address.
  */
 export function DeliveryTargetCard({
   view,
@@ -18,12 +20,16 @@ export function DeliveryTargetCard({
   onExport,
   onRotateCredential,
   onNavigateRepair,
+  onCopyPath,
+  canCopyPath = false,
 }: {
   view: DeliveryTargetView;
   onToggleSubscription: (enabled: boolean) => void;
   onExport: () => void;
   onRotateCredential: () => void;
   onNavigateRepair?: (intent: NavigationIntent) => void;
+  onCopyPath?: () => void;
+  canCopyPath?: boolean;
 }) {
   const matchedClients = clientsForFormat(view.format);
   const capability = matchedClients[0]?.capability;
@@ -76,6 +82,11 @@ export function DeliveryTargetCard({
               {t('cfg.detail.delivery.addressPending')}
             </span>
           ) : null}
+          {canCopyPath && onCopyPath && (
+            <Button size="sm" icon={<LinkOutlined />} onClick={onCopyPath}>
+              {t('cfg.detail.delivery.copyPath')}
+            </Button>
+          )}
         </div>
 
         <div className="rl-delivery-actions">

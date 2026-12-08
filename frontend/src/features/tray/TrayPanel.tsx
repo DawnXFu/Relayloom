@@ -4,6 +4,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DefinitionChanged, DeliveryChanged, WorkspaceChanged } from '../../bindings/events';
 import { ConfigService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import { read } from '../../shared/api';
+import { deriveGatewayStatus, gatewayEndpointLabel } from '../../shared/gatewayStatusModel';
 import { useI18n } from '../../shared/i18n';
 import type { I18n } from '../../shared/i18n';
 import { queryKeys, queryScope } from '../../shared/queryKeys';
@@ -133,11 +134,7 @@ function TargetFormatIcon({ format }: { format: string }) {
   );
 }
 
-function loopbackHint(port: number): string {
-  return port > 0 ? `127.0.0.1:${port}` : '127.0.0.1';
-}
-
-/** One enabled subscription: format badge, loopback hint and a one-click copy. */
+/** One enabled subscription: format badge, endpoint hint and a one-click copy. */
 function SubscriptionRow({ targetId, format, endpoint }: {
   targetId: string;
   format: string;
@@ -287,8 +284,12 @@ export function TrayPanel() {
   });
   const pendingSubscriptions = statuses.some((status) => status.isPending);
 
-  const listening = server.data?.state === 'enabled';
-  const port = server.data?.port ?? 0;
+  // The gateway snapshot decides the address family this window advertises: a
+  // listener bound to 0.0.0.0 is reachable from the network, a loopback one is
+  // not, and a failed external bind must never be advertised as reachable.
+  const gateway = deriveGatewayStatus(server.data);
+  const listening = gateway.listening;
+  const port = gateway.port;
   const busy = refreshing
     || configurations.isFetching
     || server.isFetching
@@ -407,7 +408,7 @@ export function TrayPanel() {
                     key={row.id}
                     targetId={row.id}
                     format={row.format}
-                    endpoint={loopbackHint(row.port)}
+                    endpoint={gatewayEndpointLabel(row.port, gateway.externalActual)}
                   />
                 ))}
               </ul>
@@ -430,7 +431,7 @@ export function TrayPanel() {
           <span className="rl-tray-dot" aria-hidden="true" />
           <span className="rl-tray-signal-text">
             {listening
-              ? loopbackHint(port)
+              ? gateway.endpointLabel
               : (port > 0 ? t('tray.portLabel', { port: String(port) }) : t('tray.badgeAttention'))}
           </span>
           {!listening && (
