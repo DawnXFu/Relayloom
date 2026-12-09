@@ -48,6 +48,10 @@ try {
         throw ("Generated dictionaries are stale; run 'node locales/merge.mjs' and commit`n" + ($localeDrift -join "`n"))
     }
 
+    Write-Host '==> READMEs reference real images and keep one structure' -ForegroundColor Cyan
+    # Structure and wiring only: prose and screenshot pixels are not deterministic.
+    node scripts/readme-check.mjs
+
     Write-Host '==> Release version has one source' -ForegroundColor Cyan
     $version = (Get-Content (Join-Path $repoRoot 'VERSION') -Raw).Trim()
     if ($version -notmatch '^\d+\.\d+\.\d+$') {
