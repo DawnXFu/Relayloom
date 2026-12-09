@@ -41,7 +41,7 @@ const held = ref('source', 'src-held');
 const ghost = ref('source', 'RetiredFeed');
 const suppressed = [held, ghost];
 const deletedNames = new Map([['node/retired-node', '已退役线路'], ['node/inline-stale', '失效行内节点']]);
-const subscriptions = new Set(['target-mihomo']);
+const subscriptions = new Set(['target-mihomo', 'target-singbox', 'target-uri']);
 // The mock gateway mirrors the real scope fields so the settings toggle, the tray
 // hint and the copy-path action render their external-access states in dev mode.
 let externalAccess = false;

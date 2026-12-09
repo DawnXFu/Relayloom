@@ -64,7 +64,11 @@ export const configurations: Configuration[] = [
       makeGroup('europe', '欧美地区', 'select', [node('eu'), node('us')]),
     ],
     routingPolicyRef: 'route-prod', dnsPolicyRef: 'dns-prod',
-    targets: [{ id: 'target-mihomo', format: 'mihomo' }, { id: 'target-singbox', format: 'singbox' }],
+    targets: [
+      { id: 'target-mihomo', format: 'mihomo' },
+      { id: 'target-singbox', format: 'singbox' },
+      { id: 'target-uri', format: 'uri_base64' },
+    ],
   },
   {
     ...emptyConfig('cfg-broken', '失效引用测试配置'),

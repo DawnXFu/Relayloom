@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { eventually, launchBrowser } from './browser.mjs';
+import { createDriver } from './driving.mjs';
 
 const started = performance.now();
 process.env.VITE_E2E_MOCK = '1';
 const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
 let browser;
+/**
+ * Bound right after launch. The interaction primitives live in driving.mjs so
+ * this suite and the screenshot capture cannot drift apart; they are declared
+ * here because the test bodies below close over them.
+ */
+let driver;
+let element, contains, waitText, waitGone, click, nav, choose, settles, viewport;
 const errors = [];
 const results = [];
 
@@ -26,61 +34,10 @@ async function test(name, action) {
   }
 }
 
-function locate(selector, text, root, rootText, scroll) {
-  const visible = (element) => element.getClientRects().length && getComputedStyle(element).visibility === 'visible';
-  const scopes = [...document.querySelectorAll(root)].filter((item) => !rootText || item.innerText.includes(rootText));
-  const element = scopes.flatMap((scope) => [...scope.querySelectorAll(selector)]).find((item) => visible(item) &&
-    (!scroll || !item.matches(':disabled,[aria-disabled="true"]')) && (
-    !text || item.textContent.trim() === text || item.getAttribute('aria-label') === text || item.title === text
-  ));
-  if (!element) return null;
-  if (scroll) element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  const { x, y, width, height } = element.getBoundingClientRect();
-  if (scroll && !element.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return null;
-  return { x, y, width, height };
-}
-const element = (selector, text = '', root = 'body', rootText = '', scroll = false) =>
-  browser.evaluate(locate, selector, text, root, rootText, scroll);
-const contains = (text, selector = 'main') => browser.evaluate((value, query) =>
-  [...document.querySelectorAll(query)].some((node) => node.getClientRects().length && node.innerText.includes(value)), text, selector);
-const waitText = (text, selector) => eventually(() => contains(text, selector), `visible "${text}" in ${selector ?? 'main'}`);
-const waitGone = (text, selector) => eventually(async () => !await contains(text, selector), `"${text}" disappears`);
-const click = async (selector, text = '', root = 'body', rootText = '') => {
-  let previous;
-  const rect = await eventually(async () => {
-    const position = await element(selector, text, root, rootText, true);
-    const stable = position && previous && Math.abs(position.x - previous.x) < 1 && Math.abs(position.y - previous.y) < 1;
-    previous = position;
-    return stable && position;
-  }, `click ${selector} "${text}" in ${root} "${rootText}"`);
-  const x = rect.x + rect.width / 2;
-  const y = rect.y + rect.height / 2;
-  await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-  await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-};
-const nav = async (title) => {
-  await click('.nav-link', title);
-  await eventually(() => element('.nav-link[aria-current="page"]', title), `active navigation "${title}"`);
-};
 const openConfig = async (name) => {
   await nav('配置');
   await click('button', '管理', 'article, .rl-object-card', name);
   await waitText(name, 'main h1');
-};
-/** Polls `check` without throwing, so a caller can retry instead of failing outright. */
-const settles = async (check, timeout = 1500) => {
-  const deadline = performance.now() + timeout;
-  do {
-    if (await check()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  } while (performance.now() < deadline);
-  return false;
-};
-const choose = async (label) => {
-  await click('.ant-select-item-option-content', label, '.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
-  await eventually(async () => !await element('.ant-select-dropdown:not(.ant-select-dropdown-hidden)'),
-    `dropdown closes after selecting "${label}"`);
 };
 const settingsLanguage = async (row, value) => {
   await click('.ant-select', '', '.setting-row', row);
@@ -102,9 +59,6 @@ const closeModal = async (text, attempts = 3) => {
   }
   throw new Error(`"${text}" left ${modal} open after ${attempts} clicks`);
 };
-const viewport = (width, height) => browser.send('Emulation.setDeviceMetricsOverride', {
-  width, height, deviceScaleFactor: 1, mobile: false,
-});
 const pages = [
   ['配置', '生产全量配置'], ['来源与节点', '亚太订阅'], ['代理组', '主选择组'], ['规则集', '流媒体服务'],
   ['分流策略', '生产全量配置'], ['DNS 策略', '生产 DNS'], ['日志', '生产配置已生成'], ['设置', '界面语言'],
@@ -113,6 +67,8 @@ const pages = [
 try {
   await server.listen();
   browser = await launchBrowser();
+  driver = createDriver(browser);
+  ({ element, contains, waitText, waitGone, click, nav, choose, settles, viewport } = driver);
   browser.on('Runtime.consoleAPICalled', ({ type, args }) => {
     if (type === 'error') errors.push({ kind: 'console.error', details: args.map((item) => item.value ?? item.description).join(' ') });
   });
@@ -135,6 +91,34 @@ try {
   await test('Configuration composition, targets, and back navigation', async () => {
     await openConfig('生产全量配置');
     for (const text of ['来源与节点', '代理组', '分流策略', '生产 DNS', 'Mihomo', 'sing-box']) await waitText(text);
+    await click('.rl-back-btn', '', 'main');
+    await waitText('空白草稿配置');
+  });
+
+  await test('Delivery clients expose every format and stage changes before saving', async () => {
+    await openConfig('生产全量配置');
+    const shelf = () => browser.evaluate(() => [...document.querySelectorAll('.rl-delivery-client-card')].map((card) => ({
+      name: card.querySelector('.rl-delivery-client-card-name')?.textContent,
+      checked: card.querySelector('input[type="checkbox"]')?.checked,
+    })));
+    // Every supported format is listed, delivered or not: an undelivered client
+    // must still be something the user can recognise and turn on.
+    const initial = await shelf();
+    assert.deepEqual(initial.map((item) => item.name), ['Clash / Mihomo', 'sing-box', 'Hiddify / Shadowrocket']);
+    assert.ok(initial.every((item) => item.checked), 'the production fixture delivers all three formats');
+
+    // Unticking a delivered format stages a target change instead of applying it.
+    await click('.ant-checkbox-input', '', '.rl-delivery-client-card', 'sing-box');
+    await waitText('交付客户端有未保存的更改');
+    assert.deepEqual((await shelf()).map((item) => item.checked), [true, false, true]);
+    await click('button', '撤销未保存更改');
+    await waitGone('交付客户端有未保存的更改');
+    assert.ok((await shelf()).every((item) => item.checked), 'discarding restores the saved targets');
+
+    // Copying writes the address of the format the tile represents. The toast
+    // mounts in body, outside `main`.
+    await click('button.rl-icon-btn', '', '.rl-delivery-client-card', 'Clash / Mihomo');
+    await waitText('已复制 Clash / Mihomo 订阅链接', 'body');
     await click('.rl-back-btn', '', 'main');
     await waitText('空白草稿配置');
   });
