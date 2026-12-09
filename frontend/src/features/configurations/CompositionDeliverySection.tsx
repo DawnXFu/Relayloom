@@ -13,9 +13,8 @@ import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys'
 import { useAction, useWorkbench } from '../../shared/workbench';
 import { ConfirmImpactModal, DataState, SectionGroup } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button, Pill } from '../../ui/primitives';
-import { capabilityLabel, clientApps, clientName, DELIVERY_CLIENTS, formatOptionLabel } from './deliveryClients';
-import type { DeliveryClientDef, DeliveryClientId } from './deliveryClients';
+import { Button, IconButton, Pill } from '../../ui/primitives';
+import { capabilityLabel, clientApps, clientName, clientsForFormat } from './deliveryClients';
 import { ClientAppIcon } from './presentation/ClientAppIcon';
 import { buildDeliveryTargetView, buildDiagnosticView } from './presentation/configurationViewModels';
 import type { DiagnosticLike } from './presentation/configurationViewModels';
@@ -55,7 +54,7 @@ export function CompositionDeliverySection({
   // The gateway snapshot decides whether a phone on the LAN can reach this
   // machine, which is exactly when the `/s/{token}` path is worth copying.
   const gateway = useGatewayStatus();
-  const [copiedClientId, setCopiedClientId] = useState<DeliveryClientId>();
+  const [copiedFormat, setCopiedFormat] = useState<string>();
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
   );
@@ -71,17 +70,35 @@ export function CompositionDeliverySection({
     subEnabledByTargetId.set(target.id, subQueries[idx]?.data?.state === 'enabled');
   });
   const targetByFormat = new Map(targets.map((target) => [target.format, target]));
-  const activeClients = DELIVERY_CLIENTS.flatMap((client) => {
-    const target = targetByFormat.get(client.format);
-    if (!target) return [];
-    return [{
-      client,
-      targetId: target.id,
-      enabled: subEnabledByTargetId.get(target.id) ?? false,
-    }];
+  // Selection follows the draft so a toggle is visible before it is saved; the
+  // subscription state only exists once the target has been persisted.
+  const selectedFormats = (view.targets ?? []).map((target) => target.format);
+  /**
+   * One tile per delivery format, always all of them: the shelf is both the
+   * format picker and the subscription state readout, so an undelivered client
+   * still has to be visible as something you can turn on. Formats map to client
+   * entries many-to-one (Hiddify and Shadowrocket share the URI format), which
+   * is why a tile carries a list of icons rather than one.
+   */
+  const formatTiles = Object.keys(TargetBadgeFormats).map((format) => {
+    const clients = clientsForFormat(format);
+    const target = targetByFormat.get(format);
+    return {
+      format,
+      clients,
+      label: clients.map(clientName).join(' / '),
+      // One line per client: joining them read as a single phrase and repeated
+      // the shared suffix ("All OS · App-managed routing · iOS · App-managed routing").
+      apps: clients.map(clientApps),
+      appsText: clients.map(clientApps).join(' · '),
+      capability: clients[0]?.capability,
+      targetId: target?.id,
+      selected: selectedFormats.includes(format),
+      enabled: target ? (subEnabledByTargetId.get(target.id) ?? false) : false,
+    };
   });
 
-  async function handleQuickCopy(client: DeliveryClientDef, targetId: string, enabled: boolean) {
+  async function handleQuickCopy(targetId: string, enabled: boolean, label: string) {
     if (!enabled) {
       void message.info(t('cfg.client.copyNeedEnableDetail'));
       return;
@@ -89,14 +106,20 @@ export function CompositionDeliverySection({
     try {
       const url = await read(ConfigService.GetSubscriptionURL({ id: targetId }));
       await navigator.clipboard.writeText(url);
-      setCopiedClientId(client.id);
-      void message.success(t('cfg.client.copied', { client: clientName(client) }));
+      setCopiedFormat(targetId);
+      void message.success(t('cfg.client.copied', { client: label }));
       setTimeout(() => {
-        setCopiedClientId((current) => (current === client.id ? undefined : current));
+        setCopiedFormat((current) => (current === targetId ? undefined : current));
       }, 1600);
     } catch {
       void message.error(t('ui.address.copyFailed'));
     }
+  }
+
+  function toggleFormat(format: string) {
+    onTargetsChange(selectedFormats.includes(format)
+      ? selectedFormats.filter((item) => item !== format)
+      : [...selectedFormats, format]);
   }
 
   const targetIds = new Set(targets.map((item) => item.id));
@@ -126,18 +149,11 @@ export function CompositionDeliverySection({
       }
     >
       {action.notice}
-      <div className="rl-delivery-formats-bar">
-        <span className="rl-delivery-formats-label">{t('cfg.config.field.clients')}</span>
-        <Checkbox.Group
-          value={(view.targets ?? []).map((item) => item.format)}
-          disabled={busy}
-          options={Object.keys(TargetBadgeFormats).map((value) => ({
-            value,
-            label: formatOptionLabel(value),
-          }))}
-          onChange={(selectedFormats) => onTargetsChange(selectedFormats.map(String))}
-        />
-        {changed && (
+      {changed && (
+        <div className="rl-delivery-formats-bar">
+          <span className="rl-delivery-formats-label">
+            {t('cfg.detail.edit.targetsPending')}
+          </span>
           <Space size={6} className="rl-delivery-formats-actions">
             <Button size="sm" disabled={busy} onClick={onDiscard}>
               {t('cfg.detail.edit.discard')}
@@ -146,47 +162,63 @@ export function CompositionDeliverySection({
               {t('cfg.detail.edit.applyTargets')}
             </Button>
           </Space>
-        )}
-      </div>
-
-      {activeClients.length > 0 && (
-        <div className="rl-delivery-client-shelf" aria-label={t('cfg.detail.delivery.quickCopy')}>
-          {activeClients.map(({ client, targetId, enabled }) => {
-            const name = clientName(client);
-            const apps = clientApps(client);
-            const cap = capabilityLabel(client.capability);
-            const isCopied = copiedClientId === client.id;
-            const tip = enabled
-              ? t('cfg.client.tileTooltipReady', { client: name, apps, capability: cap })
-              : t('cfg.client.tileTooltipPaused', { client: name, apps, capability: cap });
-            return (
-              <Tooltip key={client.id} title={tip}>
-                <button
-                  type="button"
-                  className={[
-                    'rl-delivery-client-card',
-                    enabled ? 'rl-client-tile-live' : 'rl-client-tile-paused',
-                    isCopied ? 'rl-client-tile-copied' : '',
-                  ].filter(Boolean).join(' ')}
-                  onClick={() => { void handleQuickCopy(client, targetId, enabled); }}
-                >
-                  <ClientAppIcon client={client.id} size={26} />
-                  <span className="rl-delivery-client-card-info">
-                    <span className="rl-delivery-client-card-head">
-                      <span className="rl-delivery-client-card-name">{name}</span>
-                      <Pill tone={client.capability === 'full' ? 'accent' : 'muted'}>{cap}</Pill>
-                    </span>
-                    <span className="rl-delivery-client-card-apps">{apps}</span>
-                  </span>
-                  <span className="rl-delivery-client-card-copy" aria-hidden="true">
-                    {isCopied ? <CheckOutlined /> : <CopyOutlined />}
-                  </span>
-                </button>
-              </Tooltip>
-            );
-          })}
         </div>
       )}
+
+      <div className="rl-delivery-client-shelf" aria-label={t('cfg.config.field.clients')}>
+        {formatTiles.map((tile) => {
+          const cap = tile.capability ? capabilityLabel(tile.capability) : '';
+          const isCopied = Boolean(tile.targetId) && copiedFormat === tile.targetId;
+          const copyable = tile.selected && Boolean(tile.targetId) && tile.enabled;
+          // One component, two independent actions: the checkbox decides whether
+          // this format is delivered at all, the trailing button copies the
+          // address that delivery produces. Merging them would make a delivered
+          // format impossible to remove without rotating its credential.
+          const tip = !tile.selected
+            ? t('cfg.client.tileTooltipSelect', { client: tile.label, apps: tile.appsText, capability: cap })
+            : tile.enabled
+              ? t('cfg.client.tileTooltipReady', { client: tile.label, apps: tile.appsText, capability: cap })
+              : t('cfg.client.tileTooltipPaused', { client: tile.label, apps: tile.appsText, capability: cap });
+          return (
+            <div
+              key={tile.format}
+              className={[
+                'rl-delivery-client-card',
+                tile.selected ? (tile.enabled ? 'rl-client-tile-live' : 'rl-client-tile-paused') : 'rl-client-tile-unselected',
+              ].filter(Boolean).join(' ')}
+            >
+              <Checkbox
+                checked={tile.selected}
+                disabled={busy}
+                aria-label={t('cfg.client.deliverToggle', { client: tile.label })}
+                onChange={() => toggleFormat(tile.format)}
+              />
+              <Tooltip title={tip}>
+                <span className="rl-delivery-client-icons">
+                  {tile.clients.map((client) => (
+                    <ClientAppIcon key={client.id} client={client.id} size={26} />
+                  ))}
+                </span>
+              </Tooltip>
+              <span className="rl-delivery-client-card-info">
+                <span className="rl-delivery-client-card-head">
+                  <span className="rl-delivery-client-card-name">{tile.label}</span>
+                  {cap && <Pill tone={tile.capability === 'full' ? 'accent' : 'muted'}>{cap}</Pill>}
+                </span>
+                <span className="rl-delivery-client-card-apps">
+                  {tile.apps.map((line) => <span key={line} className="rl-delivery-client-app-line">{line}</span>)}
+                </span>
+              </span>
+              <IconButton
+                title={tip}
+                disabled={!copyable}
+                icon={isCopied ? <CheckOutlined /> : <CopyOutlined />}
+                onClick={() => { void handleQuickCopy(tile.targetId!, tile.enabled, tile.label); }}
+              />
+            </div>
+          );
+        })}
+      </div>
       <DataState
         empty={(cfg.targets ?? []).length === 0}
         text={t('cfg.config.targets.none')}
