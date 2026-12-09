@@ -91,13 +91,28 @@ func showMessageBox(caption, text string) {
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(textPtr)), uintptr(unsafe.Pointer(captionPtr)), mbOK|mbIconError)
 }
 
+type launchOptions struct {
+	startInTray bool
+}
+
+func parseLaunchOptions(args []string) launchOptions {
+	var opts launchOptions
+	for _, arg := range args {
+		if arg == "--tray" || arg == "-tray" {
+			opts.startInTray = true
+		}
+	}
+	return opts
+}
+
 func run() error {
+	opts := parseLaunchOptions(os.Args[1:])
 	locales.SetActive(locales.Resolve(locales.Auto))
 	name, err := desktopInstanceName()
 	if err != nil {
 		return fmt.Errorf("identify desktop instance: %w", err)
 	}
-	activation, first, err := claimDesktopInstance(name, allowMainWindowFocus)
+	activation, first, err := claimDesktopInstanceWithWake(name, allowMainWindowFocus, !opts.startInTray)
 	if err != nil {
 		return fmt.Errorf("claim desktop instance: %w", err)
 	}
@@ -109,10 +124,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("locate local application data: %w", err)
 	}
-	return runWorkspace(filepath.Join(localData, "Relayloom-v2"), activation)
+	return runWorkspace(filepath.Join(localData, "Relayloom-v2"), activation, opts.startInTray)
 }
 
-func runWorkspace(directory string, activation windows.Handle) (err error) {
+func runWorkspace(directory string, activation windows.Handle, startInTray bool) (err error) {
 	host, err := desktop.OpenHost(context.Background(), directory)
 	if err != nil {
 		return fmt.Errorf("workspace startup refused: %w", err)
@@ -136,6 +151,7 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 	})
 	window = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Relayloom", Width: 1280, Height: 800, MinWidth: 800, MinHeight: 600, URL: "/",
+		Hidden:           startInTray,
 		BackgroundColour: application.NewRGB(249, 250, 252),
 		Windows:          application.WindowsWindow{Theme: application.Light},
 	})
@@ -167,8 +183,7 @@ func runWorkspace(directory string, activation windows.Handle) (err error) {
 		}
 		quitApp()
 	})
-	firstShow := make(chan struct{})
-	signalFirstShow := sync.OnceFunc(func() { close(firstShow) })
+	firstShow, signalFirstShow := newStartupVisibilitySignal(startInTray)
 	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
 		applyWindowIcons(uintptr(window.NativeWindow()))
 		signalFirstShow()

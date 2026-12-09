@@ -30,6 +30,10 @@ func desktopInstanceName() (string, error) {
 // process signals it and exits without reaching workspace or WebView2 setup.
 // Windows retains a pending signal while the main window is still starting.
 func claimDesktopInstance(name string, allowFocus func()) (windows.Handle, bool, error) {
+	return claimDesktopInstanceWithWake(name, allowFocus, true)
+}
+
+func claimDesktopInstanceWithWake(name string, allowFocus func(), wakeExisting bool) (windows.Handle, bool, error) {
 	eventName, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return 0, false, err
@@ -37,10 +41,22 @@ func claimDesktopInstance(name string, allowFocus func()) (windows.Handle, bool,
 	handle, err := windows.CreateEvent(nil, 0, 0, eventName)
 	if errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		defer windows.CloseHandle(handle)
+		if !wakeExisting {
+			return 0, false, nil
+		}
 		allowFocus()
 		return 0, false, windows.SetEvent(handle)
 	}
 	return handle, err == nil, err
+}
+
+func newStartupVisibilitySignal(startInTray bool) (<-chan struct{}, func()) {
+	firstShow := make(chan struct{})
+	signal := sync.OnceFunc(func() { close(firstShow) })
+	if startInTray {
+		signal()
+	}
+	return firstShow, signal
 }
 
 func allowMainWindowFocus() {
@@ -75,10 +91,10 @@ func reportActivationFailure(err error) {
 }
 
 func watchDesktopActivation(activation windows.Handle, firstShow <-chan struct{}, restore func()) (func(), error) {
-	return watchActivation(activation, firstShow, restore, waitForActivation, reportActivationFailure)
+	return watchActivation(activation, firstShow, restore, waitForActivation, reportActivationFailure, application.InvokeAsync)
 }
 
-func watchActivation(activation windows.Handle, firstShow <-chan struct{}, restore func(), wait activationWait, report func(error)) (func(), error) {
+func watchActivation(activation windows.Handle, firstShow <-chan struct{}, restore func(), wait activationWait, report func(error), dispatch func(func())) (func(), error) {
 	stop, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create desktop activation stop event: %w", err)
@@ -102,7 +118,7 @@ func watchActivation(activation windows.Handle, firstShow <-chan struct{}, resto
 			case windows.WAIT_OBJECT_0:
 				return
 			case windows.WAIT_OBJECT_0 + 1:
-				application.InvokeAsync(restore)
+				dispatch(restore)
 			default:
 				report(fmt.Errorf("wait for desktop activation: unexpected status %#x", result))
 				return
