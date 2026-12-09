@@ -15,6 +15,7 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const PAIR = ['README.md', 'README_EN.md'];
@@ -36,6 +37,20 @@ function fingerprint(markdown) {
   return { headings, local, links };
 }
 
+const isGitIgnored = (reference) => {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', reference], { stdio: 'ignore' });
+    return false;
+  } catch {
+    try {
+      execFileSync('git', ['check-ignore', '-q', '--', reference], { stdio: 'ignore' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+};
+
 const errors = [];
 const report = (message) => errors.push(message);
 
@@ -48,7 +63,11 @@ for (const file of PAIR) {
   const { headings, local, links } = fingerprint(await readFile(file, 'utf8'));
   fingerprints.push({ file, headings, local });
   for (const reference of new Set([...local, ...links])) {
-    if (!existsSync(reference)) report(`${file} points at a missing file: ${reference}`);
+    if (!existsSync(reference)) {
+      report(`${file} points at a missing file: ${reference}`);
+    } else if (isGitIgnored(reference)) {
+      report(`${file} points at a gitignored file (will 404 on GitHub): ${reference}`);
+    }
   }
   for (const reference of local) {
     if (!reference.startsWith(`${SHOT_DIR}/`) && !reference.startsWith('assets/')) {

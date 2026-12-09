@@ -47,6 +47,7 @@ jobs:
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=v$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "date=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install frontend dependencies
         shell: pwsh
@@ -73,6 +74,12 @@ jobs:
         # separate workflow step below.
         run: ./scripts/package-windows.ps1 -Version "${{ steps.meta.outputs.version }}" -Zip
 
+      - name: Run packaged release desktop smoke test
+        shell: pwsh
+        env:
+          RELAYLOOM_DESKTOP_EXE: ${{ github.workspace }}\release\relayloom.exe
+        run: npm run test:desktop-smoke --prefix frontend
+
       # TODO(release): Insert Authenticode code signing step here once SignPath
       # Foundation or Azure Trusted Signing is provisioned, and regenerate
       # SHA256SUMS.txt + portable zip after signing relayloom.exe.
@@ -92,9 +99,27 @@ jobs:
         run: |
           $ver = '${{ steps.meta.outputs.version }}'
           $tag = '${{ steps.meta.outputs.tag }}'
-          gh release create $tag `
-            "release/relayloom-v$ver-windows-x64.zip" `
-            "release/SHA256SUMS.txt" `
-            "release/THIRD_PARTY_LICENSES.md" `
-            --title "Relayloom $tag" `
-            --generate-notes
+          $date = '${{ steps.meta.outputs.date }}'
+          $title = "Relayloom $date ($tag)"
+          $changelog = Get-Content -Raw -LiteralPath CHANGELOG.md
+          $pattern = "(?ms)^## \[$([regex]::Escape($ver))\][^\r\n]*\r?\n(.*?)(?=^## \[|\z)"
+          $match = [regex]::Match($changelog, $pattern)
+          if ($match.Success -and -not [string]::IsNullOrWhiteSpace($match.Groups[1].Value)) {
+            $notesPath = Join-Path $env:RUNNER_TEMP "release-notes-$ver.md"
+            Set-Content -LiteralPath $notesPath -Value $match.Groups[1].Value.Trim() -Encoding utf8
+            gh release create $tag `
+              "release/relayloom-v$ver-windows-x64.zip" `
+              "release/SHA256SUMS.txt" `
+              "release/THIRD_PARTY_LICENSES.md" `
+              --title $title `
+              --notes-file $notesPath `
+              --verify-tag
+          } else {
+            gh release create $tag `
+              "release/relayloom-v$ver-windows-x64.zip" `
+              "release/SHA256SUMS.txt" `
+              "release/THIRD_PARTY_LICENSES.md" `
+              --title $title `
+              --generate-notes `
+              --verify-tag
+          }
