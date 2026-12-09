@@ -20,7 +20,7 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $repoRoot
 try {
     Write-Host '==> Go sources are gofmt clean' -ForegroundColor Cyan
-    $unformatted = @(gofmt -l ./cmd ./internal ./locales)
+    $unformatted = @(gofmt -l ./cmd ./internal ./locales ./scripts/gen-winres.go)
     if ($unformatted.Count -gt 0) {
         throw ("gofmt drift; run 'gofmt -w' on:`n" + ($unformatted -join "`n"))
     }
@@ -63,6 +63,22 @@ try {
     }
     if (!(Select-String -Path (Join-Path $repoRoot 'CHANGELOG.md') -SimpleMatch "## [$version]" -Quiet)) {
         throw "CHANGELOG.md has no '## [$version]' section for the current VERSION."
+    }
+
+    Write-Host '==> Packaging definitions stay parameterized and complete' -ForegroundColor Cyan
+    $issPath = Join-Path $repoRoot 'packaging/windows/relayloom.iss'
+    if (!(Test-Path -LiteralPath $issPath)) { throw 'Missing packaging/windows/relayloom.iss.' }
+    if (!(Test-Path -LiteralPath (Join-Path $repoRoot 'packaging/windows/ChineseSimplified.isl'))) {
+        throw 'Missing packaging/windows/ChineseSimplified.isl.'
+    }
+    if (!(Select-String -Path $issPath -SimpleMatch 'AppVersion={#MyAppVersion}' -Quiet) -or
+        !(Select-String -Path $issPath -SimpleMatch 'VersionInfoVersion={#MyWinVersion}' -Quiet)) {
+        throw 'packaging/windows/relayloom.iss must source AppVersion and VersionInfoVersion from preprocessor defines, never hardcode a version.'
+    }
+    foreach ($asset in @('relayloom.ico', 'wizard-small.bmp', 'wizard-banner.bmp', 'wizard-banner-dark.bmp')) {
+        if (!(Test-Path -LiteralPath (Join-Path $repoRoot "packaging/windows/assets/$asset"))) {
+            throw "Missing installer asset packaging/windows/assets/$asset; regenerate via: go run scripts/gen-winres.go -installer-assets"
+        }
     }
 
     Write-Host '==> No generated artifacts are tracked' -ForegroundColor Cyan

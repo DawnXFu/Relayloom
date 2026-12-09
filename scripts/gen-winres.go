@@ -20,6 +20,7 @@ import (
 
 func main() {
 	versionFlag := flag.String("version", "0.1.0.0", "4-part Windows file/product version (major.minor.patch.build)")
+	installerAssetsFlag := flag.Bool("installer-assets", false, "also generate Windows installer icons and wizard BMPs under packaging/windows/assets")
 	flag.Parse()
 
 	src := loadMasterIcon(filepath.Join("assets", "icon.png"))
@@ -56,6 +57,204 @@ func main() {
 	logoPNG := encodePNG(downsampleNRGBA(src, 128))
 	if err := os.WriteFile(filepath.Join(feAssetsDir, "logo.png"), logoPNG, 0644); err != nil {
 		panic(err)
+	}
+
+	if *installerAssetsFlag {
+		writeInstallerAssets(src, sizes, iconBlobs)
+	}
+}
+
+func writeInstallerAssets(src *image.NRGBA, sizes []int, iconBlobs [][]byte) {
+	dir := filepath.Join("packaging", "windows", "assets")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "relayloom.ico"), encodeICO(sizes, iconBlobs), 0644); err != nil {
+		panic(err)
+	}
+	small := downsampleNRGBA(trimAndPadSquare(src, 0.08), 150)
+	if err := os.WriteFile(filepath.Join(dir, "wizard-small.bmp"), encodeBMP32Premultiplied(small), 0644); err != nil {
+		panic(err)
+	}
+	bannerLight := buildWizardBanner(src, 328, 628, lightBannerPalette)
+	if err := os.WriteFile(filepath.Join(dir, "wizard-banner.bmp"), encodeBMP32Premultiplied(bannerLight), 0644); err != nil {
+		panic(err)
+	}
+	bannerDark := buildWizardBanner(src, 328, 628, darkBannerPalette)
+	if err := os.WriteFile(filepath.Join(dir, "wizard-banner-dark.bmp"), encodeBMP32Premultiplied(bannerDark), 0644); err != nil {
+		panic(err)
+	}
+}
+
+func encodeICO(sizes []int, blobs [][]byte) []byte {
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(len(sizes)))
+	offset := uint32(6 + len(sizes)*16)
+	for i, size := range sizes {
+		dim := uint8(size)
+		if size >= 256 {
+			dim = 0
+		}
+		buf.WriteByte(dim)
+		buf.WriteByte(dim)
+		buf.WriteByte(0)
+		buf.WriteByte(0)
+		_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+		_ = binary.Write(&buf, binary.LittleEndian, uint16(32))
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(blobs[i])))
+		_ = binary.Write(&buf, binary.LittleEndian, offset)
+		offset += uint32(len(blobs[i]))
+	}
+	for _, blob := range blobs {
+		buf.Write(blob)
+	}
+	return buf.Bytes()
+}
+
+// encodeBMP32Premultiplied writes a 32-bit bottom-up BGRA BMP with premultiplied
+// RGB channels so Inno Setup's WizardImageAlphaFormat=premultiplied blends
+// transparent logos cleanly on both light and dark themes.
+func encodeBMP32Premultiplied(img *image.NRGBA) []byte {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	pixelBytes := w * h * 4
+	const fileHeaderSize = 14
+	const infoHeaderSize = 40
+	var buf bytes.Buffer
+	buf.WriteString("BM")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(fileHeaderSize+infoHeaderSize+pixelBytes))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(fileHeaderSize+infoHeaderSize))
+
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(infoHeaderSize))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(w))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(h))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(32))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(0)) // BI_RGB
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(pixelBytes))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
+
+	for y := h - 1; y >= 0; y-- {
+		for x := 0; x < w; x++ {
+			c := img.NRGBAAt(x, y)
+			r := uint8((uint16(c.R)*uint16(c.A) + 127) / 255)
+			g := uint8((uint16(c.G)*uint16(c.A) + 127) / 255)
+			b := uint8((uint16(c.B)*uint16(c.A) + 127) / 255)
+			buf.WriteByte(b)
+			buf.WriteByte(g)
+			buf.WriteByte(r)
+			buf.WriteByte(c.A)
+		}
+	}
+	return buf.Bytes()
+}
+
+type bannerPalette struct {
+	top, bottom, accent, rightEdge, cardFill, cardBorder color.NRGBA
+}
+
+var (
+	lightBannerPalette = bannerPalette{
+		top:        color.NRGBA{R: 0xF4, G: 0xF7, B: 0xFB, A: 255},
+		bottom:     color.NRGBA{R: 0xEA, G: 0xF0, B: 0xFC, A: 255},
+		accent:     color.NRGBA{R: 0x12, G: 0x3C, B: 0xA3, A: 255},
+		rightEdge:  color.NRGBA{R: 0xE2, G: 0xEA, B: 0xF2, A: 255},
+		cardFill:   color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 255},
+		cardBorder: color.NRGBA{R: 0xCF, G: 0xD9, B: 0xE5, A: 255},
+	}
+	darkBannerPalette = bannerPalette{
+		top:        color.NRGBA{R: 0x11, G: 0x18, B: 0x24, A: 255},
+		bottom:     color.NRGBA{R: 0x1D, G: 0x2A, B: 0x3D, A: 255},
+		accent:     color.NRGBA{R: 0x8E, G: 0xAE, B: 0xFF, A: 255},
+		rightEdge:  color.NRGBA{R: 0x2B, G: 0x3A, B: 0x50, A: 255},
+		cardFill:   color.NRGBA{R: 0x18, G: 0x23, B: 0x33, A: 255},
+		cardBorder: color.NRGBA{R: 0x3B, G: 0x4D, B: 0x66, A: 255},
+	}
+)
+
+// buildWizardBanner renders a Clear Blue Workbench side banner matching
+// tokens.ts (#F4F7FB/#111824 surfaces, #123CA3/#8EAEFF brand accents) with the
+// Relayloom emblem centered inside a crisp card tile.
+func buildWizardBanner(src *image.NRGBA, w, h int, p bannerPalette) *image.NRGBA {
+	canvas := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		t := float64(y) / float64(h-1)
+		bg := color.NRGBA{
+			R: clampByte(float64(p.top.R)*(1-t) + float64(p.bottom.R)*t),
+			G: clampByte(float64(p.top.G)*(1-t) + float64(p.bottom.G)*t),
+			B: clampByte(float64(p.top.B)*(1-t) + float64(p.bottom.B)*t),
+			A: 255,
+		}
+		if y < 8 {
+			bg = p.accent
+		}
+		for x := 0; x < w; x++ {
+			px := bg
+			if x == w-1 && y >= 8 {
+				px = p.rightEdge
+			}
+			canvas.SetNRGBA(x, y, px)
+		}
+	}
+
+	// Centered rounded card tile holding the Relayloom mark.
+	cardSize := 196
+	cardRadius := 28.0
+	cardX0 := (w - cardSize) / 2
+	cardY0 := (h-cardSize)/2 - 24
+	for y := cardY0 - 4; y < cardY0+cardSize+4; y++ {
+		for x := cardX0 - 4; x < cardX0+cardSize+4; x++ {
+			d := roundedBoxSDF(float64(x-cardX0)+0.5-float64(cardSize)/2, float64(y-cardY0)+0.5-float64(cardSize)/2, float64(cardSize)/2, cardRadius)
+			if d <= 0.5 {
+				bg := canvas.NRGBAAt(x, y)
+				fg := p.cardFill
+				if d > -1.2 {
+					fg = p.cardBorder
+				}
+				cov := math.Max(0, math.Min(1, 0.5-d))
+				canvas.SetNRGBA(x, y, blendPixel(bg, fg, cov))
+			}
+		}
+	}
+
+	markSize := 148
+	mark := downsampleNRGBA(trimAndPadSquare(src, 0.04), markSize)
+	mx0 := (w - markSize) / 2
+	my0 := cardY0 + (cardSize-markSize)/2
+	for y := 0; y < markSize; y++ {
+		for x := 0; x < markSize; x++ {
+			fg := mark.NRGBAAt(x, y)
+			if fg.A == 0 {
+				continue
+			}
+			bg := canvas.NRGBAAt(mx0+x, my0+y)
+			canvas.SetNRGBA(mx0+x, my0+y, blendPixel(bg, fg, float64(fg.A)/255.0))
+		}
+	}
+	return canvas
+}
+
+func roundedBoxSDF(px, py, half, radius float64) float64 {
+	qx := math.Abs(px) - (half - radius)
+	qy := math.Abs(py) - (half - radius)
+	ox := math.Max(qx, 0)
+	oy := math.Max(qy, 0)
+	return math.Hypot(ox, oy) + math.Min(math.Max(qx, qy), 0) - radius
+}
+
+func blendPixel(bg, fg color.NRGBA, alpha float64) color.NRGBA {
+	inv := 1.0 - alpha
+	return color.NRGBA{
+		R: clampByte(float64(bg.R)*inv + float64(fg.R)*alpha),
+		G: clampByte(float64(bg.G)*inv + float64(fg.G)*alpha),
+		B: clampByte(float64(bg.B)*inv + float64(fg.B)*alpha),
+		A: 255,
 	}
 }
 
@@ -329,9 +528,9 @@ func writeUTF16Z(buf *bytes.Buffer, s string) {
 
 func encodeVersionBlock(key string, wType uint16, value []byte, valueWords uint16, children ...[]byte) []byte {
 	var buf bytes.Buffer
-	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))          // wLength placeholder
-	_ = binary.Write(&buf, binary.LittleEndian, valueWords)         // wValueLength
-	_ = binary.Write(&buf, binary.LittleEndian, wType)              // wType (0=binary, 1=text)
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(0))  // wLength placeholder
+	_ = binary.Write(&buf, binary.LittleEndian, valueWords) // wValueLength
+	_ = binary.Write(&buf, binary.LittleEndian, wType)      // wType (0=binary, 1=text)
 	writeUTF16Z(&buf, key)
 	if len(value) > 0 {
 		pad4(&buf)
@@ -358,19 +557,19 @@ func encodeVersionInfo(version string) []byte {
 	verStr := fmt.Sprintf("%d.%d.%d.%d", v[0], v[1], v[2], v[3])
 
 	var fixed bytes.Buffer
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0xFEEF04BD))                      // dwSignature
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00010000))                      // dwStrucVersion
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1]))           // dwFileVersionMS
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3]))           // dwFileVersionLS
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1]))           // dwProductVersionMS
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3]))           // dwProductVersionLS
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x0000003F))                      // dwFileFlagsMask
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileFlags
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00040004))                      // dwFileOS = VOS_NT_WINDOWS32
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000001))                      // dwFileType = VFT_APP
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileSubtype
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileDateMS
-	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))                      // dwFileDateLS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0xFEEF04BD))            // dwSignature
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00010000))            // dwStrucVersion
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1])) // dwFileVersionMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3])) // dwFileVersionLS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[0])<<16|uint32(v[1])) // dwProductVersionMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(v[2])<<16|uint32(v[3])) // dwProductVersionLS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x0000003F))            // dwFileFlagsMask
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))            // dwFileFlags
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00040004))            // dwFileOS = VOS_NT_WINDOWS32
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000001))            // dwFileType = VFT_APP
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))            // dwFileSubtype
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))            // dwFileDateMS
+	_ = binary.Write(&fixed, binary.LittleEndian, uint32(0x00000000))            // dwFileDateLS
 
 	entries := [][]byte{
 		encodeVersionString("CompanyName", "Relayloom"),
@@ -509,15 +708,15 @@ func buildRsrcSyso(icons [][]byte, group, versionInfo, manifest []byte) []byte {
 	var name [8]byte
 	copy(name[:], ".rsrc")
 	out.Write(name[:])
-	binary.Write(&out, binary.LittleEndian, uint32(0))               // VirtualSize
-	binary.Write(&out, binary.LittleEndian, uint32(0))               // VirtualAddress
-	binary.Write(&out, binary.LittleEndian, totalRsrcSize)           // SizeOfRawData
-	binary.Write(&out, binary.LittleEndian, rawDataOffset)           // PointerToRawData
-	binary.Write(&out, binary.LittleEndian, relocOffset)             // PointerToRelocations
-	binary.Write(&out, binary.LittleEndian, uint32(0))               // PointerToLinenumbers
-	binary.Write(&out, binary.LittleEndian, uint16(len(relocs)))     // NumberOfRelocations
-	binary.Write(&out, binary.LittleEndian, uint16(0))               // NumberOfLinenumbers
-	binary.Write(&out, binary.LittleEndian, uint32(0x40000040))      // IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
+	binary.Write(&out, binary.LittleEndian, uint32(0))           // VirtualSize
+	binary.Write(&out, binary.LittleEndian, uint32(0))           // VirtualAddress
+	binary.Write(&out, binary.LittleEndian, totalRsrcSize)       // SizeOfRawData
+	binary.Write(&out, binary.LittleEndian, rawDataOffset)       // PointerToRawData
+	binary.Write(&out, binary.LittleEndian, relocOffset)         // PointerToRelocations
+	binary.Write(&out, binary.LittleEndian, uint32(0))           // PointerToLinenumbers
+	binary.Write(&out, binary.LittleEndian, uint16(len(relocs))) // NumberOfRelocations
+	binary.Write(&out, binary.LittleEndian, uint16(0))           // NumberOfLinenumbers
+	binary.Write(&out, binary.LittleEndian, uint32(0x40000040))  // IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ
 
 	// Section Data
 	out.Write(rsrc)

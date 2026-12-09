@@ -9,6 +9,7 @@ Thank you for your interest in contributing to Relayloom!
 - Go (version specified in [go.mod](go.mod))
 - Node.js 24 LTS (CI pins 24.21.0 and npm 11.19.0 in [frontend/package.json](frontend/package.json))
 - Microsoft Edge or Chrome (for browser E2E tests)
+- Inno Setup 6.6+ (optional; required only when building `-Installer` via `scripts/package-windows.ps1`)
 
 ## Tests
 
@@ -51,7 +52,7 @@ Build the current worktree to check packaging and the generated Wails bindings. 
 ./scripts/build-windows.ps1 -VerifyBindings
 ```
 
-Release artifacts are a separate, explicitly versioned flow: `./scripts/package-windows.ps1 -Version <x.y.z> -Zip`. It requires a clean worktree and publishes nothing.
+Release artifacts are a separate, explicitly versioned flow: `./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Installer`. It requires a clean worktree and publishes nothing. Per-platform installer definitions live under `packaging/<platform>/` (currently `packaging/windows/`).
 
 ## Architecture Boundaries
 

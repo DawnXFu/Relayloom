@@ -8,8 +8,8 @@
     clean working tree, stamps the embedded PE resources with that version and
     leaves the checkout clean again once the artifacts are assembled.
 
-    It publishes nothing: no tag, no push, no GitHub Release. -Zip and -Msix only
-    decide which artifact shapes land in release/.
+    It publishes nothing: no tag, no push, no GitHub Release. -Zip, -Installer and -Msix
+    only decide which artifact shapes land in release/.
 
     For a throwaway build of the current worktree use scripts/build-windows.ps1;
     run scripts/test.ps1 for the verification gate.
@@ -18,6 +18,8 @@
     Pre-release suffixes are rejected; they belong to development builds.
 .PARAMETER Zip
     Also produce relayloom-v<version>-windows-x64.zip.
+.PARAMETER Installer
+    Also produce the Windows x64 Inno Setup installer (relayloom-v<version>-windows-x64-setup.exe).
 .PARAMETER Msix
     Also produce an unsigned MSIX when makeappx.exe is available.
 .PARAMETER OutDir
@@ -29,6 +31,7 @@
 param(
     [Parameter(Mandatory)][string]$Version,
     [switch]$Zip,
+    [switch]$Installer,
     [switch]$Msix,
     [string]$OutDir = 'release'
 )
@@ -52,6 +55,7 @@ try {
     # commit it claims to represent disagree.
     Assert-RelayloomTreeClean 'Release packaging'
 
+    $iscc = if ($Installer) { Get-InnoSetupCompiler } else { $null }
     $buildRoot = Initialize-RelayloomBuildRoot
     Invoke-FrontendBuild $buildRoot
     Assert-BindingsCurrent $buildRoot
@@ -65,9 +69,10 @@ try {
         Set-WindowsResourceStamp $versions.Windows
         $stamped = $true
         Build-RelayloomBinary -OutFile (Join-Path $stage 'relayloom.exe') -AppLabel $versions.Display
-        New-PortableLayout -Directory $stage -DisplayVersion $versions.Display -Zip:$Zip
+        New-PortableLayout -Directory $stage -DisplayVersion $versions.Display -Zip:$Zip `
+            -Installer:$Installer -InnoSetupCompiler $iscc -WindowsVersion $versions.Windows
         Publish-PortableLayout -Stage $stage -Destination $destination `
-            -Payload (Get-RelayloomPayload -DisplayVersion $versions.Display -WithMsix:$Msix -WithZip:$Zip)
+            -Payload (Get-RelayloomPayload -DisplayVersion $versions.Display -WithInstaller:$Installer -WithMsix:$Msix -WithZip:$Zip)
     } finally {
         if ($stamped) { Restore-WindowsResourceStamp }
         Remove-BuildScratch $stage

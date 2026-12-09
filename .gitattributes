@@ -9,6 +9,7 @@
 
 # Binary assets: never convert or diff as text.
 *.png binary
+*.bmp binary
 *.webp binary
 *.ico binary
 *.syso binary

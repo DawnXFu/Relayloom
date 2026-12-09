@@ -53,9 +53,9 @@ definition in their own formats.
 
 ## Download & quick start
 
-Relayloom ships as a portable Windows x64 build (requires the WebView2 runtime, pre-installed on Windows 11):
+Relayloom ships as both a Windows x64 **installer** and a **portable build** (requires the WebView2 runtime, pre-installed on Windows 11):
 
-1. **Download & run**: grab the latest portable archive (`relayloom-v*-windows-x64.zip`) from GitHub Releases, unzip it, and run `relayloom.exe`. Workspace data lives in `%LOCALAPPDATA%\Relayloom-v2` without touching the registry or system settings. *(Unsigned build, so SmartScreen may prompt on first launch.)*
+1. **Download & run**: grab `relayloom-v*-windows-x64-setup.exe` from GitHub Releases (adds Start Menu search, optional tray autostart, and standard Windows uninstall with optional data cleanup), or unzip the portable archive `relayloom-v*-windows-x64.zip` and run `relayloom.exe`. Workspace data lives in `%LOCALAPPDATA%\Relayloom-v2`. *(Unsigned build, so SmartScreen may prompt on first launch.)*
 2. **Import sources**: add your subscription URLs, node links or existing configs under **Sources & Nodes**.
 3. **Compose & deliver**: pick the nodes, rules and routing / DNS policies under **Configurations**, check the client formats you want to deliver, save, and copy the generated subscription URLs into your clients.
 
@@ -82,7 +82,7 @@ npm test --prefix frontend
 
 # Package a release: explicit version, clean worktree, writes release/
 # Assembly only — no tag, no push, no GitHub Release
-./scripts/package-windows.ps1 -Version <x.y.z> -Zip
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Installer
 
 # Optionally also produce an unsigned MSIX (needs makeappx from the Windows SDK)
 ./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Msix
@@ -136,6 +136,7 @@ node locales/merge.mjs
 | `locales/` | Shared Chinese / English dictionaries (see [locales/README.md](locales/README.md)) |
 | `assets/screenshots/` | README screenshots generated from the frontend mock workspace |
 | `scripts/` | Testing, Windows PE resource generation and packaging scripts |
+| `packaging/` | Per-platform installer definitions and distribution assets (`windows/`) |
 | `licenses/` | Third-party license notices |
 
 ## How it relates to other tools
