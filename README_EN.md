@@ -15,7 +15,6 @@ your clients can import directly.
 ![License](https://img.shields.io/badge/license-MPL--2.0-blue?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square)
 ![Targets](https://img.shields.io/badge/targets-Mihomo%20%7C%20sing--box%20%7C%20URI-2ea44f?style=flat-square)
-![Status](https://img.shields.io/badge/status-0.1.0%20preview-orange?style=flat-square)
 
 </div>
 
@@ -27,7 +26,7 @@ your clients can import directly.
 
 > **Relayloom only manages configurations.** It never takes over the system proxy, TUN, DNS
 > or live traffic forwarding, and it bundles no core. What it produces is subscriptions that
-> clients such as Clash Verge Rev, FlClash, mihomo-party and sing-box import and serve.
+> clients such as Clash Verge Rev, FlClash, mihomo-party, sing-box, Hiddify and Shadowrocket import and serve.
 
 ## Why it exists
 
@@ -45,27 +44,20 @@ definition in their own formats.
 
 ## Features
 
-- **Sources & nodes**: import subscription URLs, share URIs and full Clash / Mihomo configs; keep several connection definitions per node with scheduled refresh, per-node checks and per-source checks.
-- **Configurations**: a configuration is the unit of composition and delivery — it decides which sources and nodes are in scope, which proxy groups, rule sets, routing policies and DNS policies are bound, and exposes a stable subscription address per target format.
-- **Proxy groups & rule sets**: visual editing, `.rlpack.json` rule-pack import and export, built-in regional templates, and explicit rule set ordering.
-- **Routing & DNS policies**: kept private to each configuration, supporting local-rules-first, subscription upstream overlays and explicit overrides, with a preview of the effective order.
-- **Multi-format targets**: Mihomo YAML, sing-box JSON and URI / Base64 node subscriptions. Unsupported semantics fail explicitly instead of degrading silently.
-- **Referential integrity**: before deleting a referenced object you see its blast radius and can keep invalid markers, replace references in bulk, or remove only what is safe.
-- **Local subscription server**: a loopback endpoint guarded by a bearer token, so clients can pull directly; LAN access can be enabled separately.
-- **Isolated probing**: optionally add a `sing-box`, `mihomo` or `Xray-core` core for connectivity checks — downloaded in-app at a pinned version, or imported from a local executable you explicitly trust. Probes are advice, not decisions.
-- **Desktop experience**: activity log, Chinese / English UI, light / dark themes, system tray residency and a single-instance guard.
+- **Manage sources & nodes in one place**: import subscription URLs, share URIs / Base64 lists, Clash / Mihomo YAML and sing-box / Xray JSON (supporting Shadowsocks, VLESS, Trojan, Hysteria2 and AnyTLS), with scheduled refresh and multiple connection definitions per node.
+- **Compose configurations like building blocks**: maintain sources, proxy groups, rule sets (`.rlpack.json` import/export and built-in templates), routing policies and DNS presets independently and combine them per configuration — subscription refreshes never wipe out your rules.
+- **One definition, multiple client formats**: compile Mihomo YAML and sing-box JSON (with full rules and policies), plus URI / Base64 node subscriptions (nodes only, for clients like Hiddify and Shadowrocket). Unsupported semantics fail loudly instead of silently dropping rules.
+- **Built-in local subscription server**: serve token-guarded subscription URLs on loopback for clients to pull directly, with optional LAN sharing.
+- **Safe edits & optional probing**: see what depends on a node or rule before deleting it; optionally attach a `sing-box`, `mihomo` or `Xray-core` binary for connectivity checks (advisory only — Relayloom never switches nodes behind your back).
+- **Native desktop experience**: light / dark themes, Chinese / English UI, system tray residency, single-instance guard and an activity log.
 
-## Download & run
+## Download & quick start
 
-0.1.0 is a preview and ships as a single portable Windows x64 executable:
+Relayloom ships as a portable Windows x64 build (requires the WebView2 runtime, pre-installed on Windows 11):
 
-1. Unzip `relayloom-v0.1.0-windows-x64.zip` and run `relayloom.exe`.
-2. Workspace data lives in `%LOCALAPPDATA%\Relayloom-v2`; nothing is written to the registry and no system settings are touched.
-3. `SHA256SUMS.txt` covers every file in the portable layout; `THIRD_PARTY_LICENSES.md` carries the third-party notices.
-
-> The binary is unsigned, so Windows SmartScreen may warn on the first launch.
-
-The Microsoft Edge WebView2 runtime is required (bundled with Windows 11 and normally present on Windows 10).
+1. **Download & run**: grab the latest portable archive (`relayloom-v*-windows-x64.zip`) from GitHub Releases, unzip it, and run `relayloom.exe`. Workspace data lives in `%LOCALAPPDATA%\Relayloom-v2` without touching the registry or system settings. *(Unsigned build, so SmartScreen may prompt on first launch.)*
+2. **Import sources**: add your subscription URLs, node links or existing configs under **Sources & Nodes**.
+3. **Compose & deliver**: pick the nodes, rules and routing / DNS policies under **Configurations**, check the client formats you want to deliver, save, and copy the generated subscription URLs into your clients.
 
 ## Build from source
 
@@ -75,8 +67,9 @@ The Microsoft Edge WebView2 runtime is required (bundled with Windows 11 and nor
 Prerequisites:
 
 - Windows 10 / 11 x64
+- PowerShell 7.4+ (`pwsh`, required by `scripts/*.ps1`; Windows PowerShell 5.1 is not supported)
 - Go (version specified in [go.mod](go.mod))
-- Node.js 24.21.0 and npm 11.19.0 (see [frontend/package.json](frontend/package.json))
+- Node.js 24 LTS (CI pins 24.21.0 and npm 11.19.0 in [frontend/package.json](frontend/package.json))
 
 ```powershell
 # Frontend dependencies and unit tests
@@ -85,14 +78,14 @@ npm test --prefix frontend
 
 # Build without a release identity: writes build/out, the tray reports 0.0.0-dev+<commit>
 ./scripts/build-windows.ps1
-./scripts/build-windows.ps1 -Version 0.1.0 -Zip -VerifyBindings
+./scripts/build-windows.ps1 -Version <x.y.z> -Zip -VerifyBindings
 
 # Package a release: explicit version, clean worktree, writes release/
 # Assembly only — no tag, no push, no GitHub Release
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip
 
 # Optionally also produce an unsigned MSIX (needs makeappx from the Windows SDK)
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip -Msix
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Msix
 
 # Repository hygiene gate: gofmt, go mod tidy, generated dictionaries, version
 # consistency and untracked artifacts
@@ -121,6 +114,9 @@ npm run test:e2e --prefix frontend
 
 # Regenerate the README screenshots (both languages, both color schemes)
 npm run capture:screenshots --prefix frontend
+
+# Regenerate shared i18n dictionaries after editing locales/parts/*.json
+node locales/merge.mjs
 ```
 
 </details>
@@ -144,33 +140,13 @@ npm run capture:screenshots --prefix frontend
 
 ## How it relates to other tools
 
-Relayloom is not a client replacement; it sits upstream of one:
+- **Versus proxy clients** (Clash Verge Rev, FlClash, mihomo-party, sing-box, etc.): clients run the core, set the system proxy and forward traffic; Relayloom sits upstream and keeps their configurations in order.
+- **Versus subscription converters** (such as Sub-Store): converters focus on turning one subscription into another; Relayloom treats rules, groups, routing and DNS policies as durable local assets that survive subscription refreshes and feed multiple clients from one definition.
 
-- **Clients** (Clash Verge Rev, FlClash, mihomo-party, sing-box) own traffic capture, the core process, the system proxy and TUN. Relayloom touches none of that.
-- **Subscription converters** (Sub-Store, for example) turn one subscription into another format. Relayloom goes further: rules, groups, routing and DNS are long-lived local objects that do not depend on any single refresh.
-- Multiple clients can consume the formats produced from the same composition, so all of them behave from one definition.
-
-## Status
-
-0.1.0 preview, Windows x64 only. Known boundaries:
-
-- Configuration management and artifact compilation only — no forwarding, no bundled core.
-- Unsigned build; release artifacts are assembled by `scripts/package-windows.ps1` from `VERSION`, and `SHA256SUMS.txt` covers every file.
-- History lives in [CHANGELOG](CHANGELOG.md); plans and acceptance criteria live in [docs/](docs/README.md).
-
-## Community
+## Community & license
 
 - [Changelog](CHANGELOG.md)
 - [Contributing guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Code of conduct](CODE_OF_CONDUCT.md)
-- [Project documentation (docs/)](docs/README.md)
-
-## Internationalization
-
-Edit strings under `locales/parts/*.json` and run `node locales/merge.mjs` to regenerate
-`zh-CN.json` and `en-US.json`. Do not hand-edit generated files.
-
-## License
-
-[MPL-2.0](LICENSE). Third-party license texts ship with releases as `THIRD_PARTY_LICENSES.md`.
+- License: [MPL-2.0](LICENSE) (`THIRD_PARTY_LICENSES.md` and `SHA256SUMS.txt` ship in each release archive)

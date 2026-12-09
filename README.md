@@ -14,7 +14,6 @@
 ![License](https://img.shields.io/badge/license-MPL--2.0-blue?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078D4?style=flat-square)
 ![Targets](https://img.shields.io/badge/targets-Mihomo%20%7C%20sing--box%20%7C%20URI-2ea44f?style=flat-square)
-![Status](https://img.shields.io/badge/status-0.1.0%20preview-orange?style=flat-square)
 
 </div>
 
@@ -25,7 +24,7 @@
 </p>
 
 > **Relayloom 只管理配置。** 它不接管系统代理、TUN、DNS 或实时转发，也不内置内核。
-> 生成的订阅交给 Clash Verge Rev、FlClash、mihomo-party、sing-box 等客户端拉取使用。
+> 生成的订阅交给 Clash Verge Rev、FlClash、mihomo-party、sing-box、Hiddify、Shadowrocket 等客户端拉取使用。
 
 ## 为什么需要它
 
@@ -41,27 +40,20 @@ Relayloom 把这两件事分开：**来源、代理组、规则集、分流策�
 
 ## 功能
 
-- **来源与节点**：导入订阅链接、节点分享链接和完整的 Clash / Mihomo 配置；保留多个连接定义，支持定时刷新、逐节点检测与单源检测。
-- **配置**：配置是组合与交付单位，决定使用哪些来源与节点、绑定哪些代理组、规则集、分流策略和 DNS 策略，并为每个目标格式生成稳定的订阅地址。
-- **代理组与规则集**：可视化编辑，支持规则包导入导出（`.rlpack.json`）、内置地区分流模板与规则集排序。
-- **分流与 DNS 策略**：按配置私有维护，支持本地规则优先、订阅上游叠加、显式覆盖，并提供生效顺序预览。
-- **多格式产物**：Mihomo YAML、sing-box JSON、URI / Base64 节点订阅。不支持的语义会明确报错，不会静默降级。
-- **引用完整性**：删除被引用的对象前先给出影响范围，可选择保留失效标记、批量替换为其他对象，或清理可安全移除项。
-- **本机订阅服务**：在回环地址上提供带 Bearer token 的订阅端点，客户端直接拉取；可开启局域网访问。
-- **独立检测**：可选接入 sing-box、mihomo 或 Xray-core 内核做连通性检测（应用内按固定版本下载，或导入并显式信任本地可执行文件）。检测仅供参考，不替你做决定。
-- **桌面体验**：活动日志、中英文界面、亮色 / 暗色主题、托盘常驻、单实例运行。
+- **集中管理来源与节点**：导入订阅链接、节点链接（URI / Base64）以及 Clash / Mihomo、sing-box / Xray 配置，支持 Shadowsocks、VLESS、Trojan、Hysteria2 与 AnyTLS，可定时刷新并保留多连接定义。
+- **像搭积木一样组合配置**：把来源、代理组、规则集（支持 `.rlpack.json` 导入导出与内置模板）以及分流 / DNS 策略独立维护、按配置组合，订阅刷新不会冲掉你的本地规则。
+- **同源产出多端订阅**：一套配置同时编译出 Mihomo YAML、sing-box JSON（完整规则与策略），以及 URI / Base64（供 Hiddify、Shadowrocket 等同步节点）；不兼容项会直接报错提示，不会悄悄丢规则。
+- **自带本机订阅服务**：开启后在本机回环地址提供带令牌校验的订阅链接，客户端直接拉取；有需要也可开启局域网访问。
+- **改删有兜底、测速不越权**：删除被引用的规则或节点前会先列出影响范围；可选按需接入 sing-box、mihomo 或 Xray-core 做连通性检测，结果仅供参考，不替你做决定。
+- **原生桌面体验**：支持亮 / 暗主题、中英文切换、系统托盘常驻、单实例运行与活动日志。
 
-## 下载与运行
+## 下载与快速上手
 
-0.1.0 是预览版，仅提供 Windows x64 免安装单文件：
+当前提供 Windows x64 免安装便携版（需系统已安装 WebView2 运行时，Windows 11 默认自带）：
 
-1. 解压 `relayloom-v0.1.0-windows-x64.zip`，运行其中的 `relayloom.exe`。
-2. 数据保存在 `%LOCALAPPDATA%\Relayloom-v2`，不改动系统设置，不写注册表。
-3. 包内 `SHA256SUMS.txt` 覆盖便携目录中的每个文件；`THIRD_PARTY_LICENSES.md` 是第三方许可声明。
-
-> 二进制未做代码签名，Windows SmartScreen 首次运行可能提示风险。
-
-需要 WebView2 运行时（Windows 11 自带，Windows 10 通常已随 Edge 安装）。
+1. **下载运行**：从 GitHub Releases 下载最新的便携压缩包（`relayloom-v*-windows-x64.zip`），解压后运行 `relayloom.exe`。数据保存在 `%LOCALAPPDATA%\Relayloom-v2`，不写注册表、不改系统设置。（未做代码签名，首次启动 SmartScreen 可能会提示。）
+2. **导入来源**：在「来源与节点」导入你的订阅链接、节点链接或现有配置文件。
+3. **组合并交付**：在「配置」中选好节点、规则与策略，勾选要交付的客户端格式并保存，把底部生成的订阅地址复制到客户端即可拉取使用。
 
 ## 从源码构建
 
@@ -71,8 +63,9 @@ Relayloom 把这两件事分开：**来源、代理组、规则集、分流策�
 环境要求：
 
 - Windows 10 / 11 x64
+- PowerShell 7.4+（`pwsh`，`scripts/*.ps1` 需要；不支持系统自带的 PowerShell 5.1）
 - Go（版本见 [go.mod](go.mod)）
-- Node.js 24.21.0 与 npm 11.19.0（见 [frontend/package.json](frontend/package.json)）
+- Node.js 24 LTS（CI 锁定 24.21.0 与 npm 11.19.0，见 [frontend/package.json](frontend/package.json)）
 
 ```powershell
 # 前端依赖与单测
@@ -81,14 +74,14 @@ npm test --prefix frontend
 
 # 构建（无发布身份）：输出到 build/out，托盘显示 0.0.0-dev+<commit>
 ./scripts/build-windows.ps1
-./scripts/build-windows.ps1 -Version 0.1.0 -Zip -VerifyBindings
+./scripts/build-windows.ps1 -Version <x.y.z> -Zip -VerifyBindings
 
 # 发布打包：必须显式版本号、要求工作区干净，输出到 release/
 # 只组装产物，不打 tag、不 push、不建 GitHub Release
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip
 
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
-./scripts/package-windows.ps1 -Version 0.1.0 -Zip -Msix
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Msix
 
 # 仓库卫生门禁：gofmt、go mod tidy、词典生成、版本一致性与未跟踪产物
 ./scripts/lint.ps1
@@ -112,6 +105,9 @@ npm run test:e2e --prefix frontend
 
 # 重新生成 README 截图（中英文 × 明暗）
 npm run capture:screenshots --prefix frontend
+
+# 修改 locales/parts/*.json 文案后重新生成前后端词典（勿手改生成文件）
+node locales/merge.mjs
 ```
 
 </details>
@@ -135,32 +131,13 @@ npm run capture:screenshots --prefix frontend
 
 ## 与这类工具的关系
 
-Relayloom 不是代理客户端的替代品，而是它们的上游：
+- **相比代理客户端**（Clash Verge Rev、FlClash、mihomo-party、sing-box 等）：它们负责跑内核、做系统代理和接管流量；Relayloom 只在它们上游把配置整理好。
+- **相比订阅转换工具**（如 Sub-Store）：转换器偏重把一份订阅转成另一种格式；Relayloom 把规则、分组、分流与 DNS 策略作为本地长期资产维护，订阅刷新不会冲掉本地改动，同一套定义也能同时输出给多种客户端。
 
-- **客户端**（Clash Verge Rev、FlClash、mihomo-party、sing-box）负责接管流量、跑内核、做系统代理和 TUN。Relayloom 不碰这些。
-- **订阅转换服务**（例如 Sub-Store）把一份订阅转成另一种格式。Relayloom 更进一步：规则、分组、分流与 DNS 都是本地可长期维护的对象，不依附于某次订阅刷新。
-- 你可以让 Relayloom 同时为多种客户端产出各自格式的订阅，行为都来自同一份定义。
-
-## 状态
-
-0.1.0 预览版，仅 Windows x64。已知边界：
-
-- 只做配置管理与产物编译，不做转发、不内置内核。
-- 未签名；发布产物由 `scripts/package-windows.ps1` 从 `VERSION` 组装，`SHA256SUMS.txt` 覆盖全部文件。
-- 变更历史见 [CHANGELOG](CHANGELOG.md)；计划与验收口径见 [docs/](docs/README.md)。
-
-## 文档与社区
+## 社区与许可
 
 - [变更日志 (CHANGELOG)](CHANGELOG.md)
 - [贡献指南 (CONTRIBUTING)](CONTRIBUTING.md)
 - [安全策略 (SECURITY)](SECURITY.md)
 - [行为准则 (CODE OF CONDUCT)](CODE_OF_CONDUCT.md)
-- [项目文档 (docs/)](docs/README.md)
-
-## 国际化
-
-文案统一维护在 `locales/parts/*.json`，运行 `node locales/merge.mjs` 生成 `zh-CN.json` 和 `en-US.json`，请勿手改生成文件。
-
-## 许可
-
-[MPL-2.0](LICENSE)。第三方依赖的许可声明随发布包以 `THIRD_PARTY_LICENSES.md` 提供。
+- 开源协议：[MPL-2.0](LICENSE)（发布包内附 `THIRD_PARTY_LICENSES.md` 与 `SHA256SUMS.txt`）

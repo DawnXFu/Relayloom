@@ -5,8 +5,9 @@ Thank you for your interest in contributing to Relayloom!
 ## Development Prerequisites
 
 - Windows 10 / 11 x64
+- PowerShell 7.4+ (`pwsh`, required by `scripts/*.ps1`; Windows built-in PowerShell 5.1 is not supported)
 - Go (version specified in [go.mod](go.mod))
-- Node.js 24.21.0 and npm 11.19.0 (specified in [frontend/package.json](frontend/package.json))
+- Node.js 24 LTS (CI pins 24.21.0 and npm 11.19.0 in [frontend/package.json](frontend/package.json))
 - Microsoft Edge or Chrome (for browser E2E tests)
 
 ## Tests
@@ -57,6 +58,13 @@ Release artifacts are a separate, explicitly versioned flow: `./scripts/package-
 - `internal/domain/` and `internal/application/` must remain free of I/O and infrastructure imports (enforced by `go test ./internal/architecture/...`).
 - `frontend/src/ui/` design-system primitives must remain free of Wails bindings and feature business logic (enforced by `frontend/tests/architectureGates.test.mjs`).
 - When modifying Go desktop service signatures, regenerate TypeScript bindings via `./scripts/build-windows.ps1 -VerifyBindings` (or `wails3 generate bindings`) so bindings stay zero-drift.
+
+## Versioning & Release Policy
+
+- **Binary & package version**: Plain three-part SemVer (`x.y.z`) stored in `VERSION` and mirrored in `frontend/package.json` (`frontend/package-lock.json`). Windows PE resources map this to `x.y.z.0`. Pre-release suffixes are reserved for local development builds (`scripts/build-windows.ps1`, which reports `0.0.0-dev+<commit>`).
+- **Batched iteration**: Collect fixes and changes under `## [Unreleased]` in `CHANGELOG.md` without bumping `VERSION` on everyday commits. Bump `VERSION` only when cutting a release (`PATCH` for fixes/tweaks/pinned-kernel updates, `MINOR` for new capabilities/protocols/DB migrations, `MAJOR` for `1.0.0` stability and breaking changes).
+- **GitHub Releases**: Git tags follow `v<x.y.z>`, while GitHub Release titles include the release date (`Relayloom YYYY-MM-DD (v<x.y.z>)`).
+- **Schema decoupling**: SQLite workspace migrations, rule-pack schemas, and compiler cache versions evolve independently of the app version.
 
 ## Pull Requests
 
