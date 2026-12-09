@@ -35,13 +35,13 @@ your clients can import directly.
 | --- | --- |
 | Every client keeps its own subscription, rules are baked into the client | Switching clients means starting over, rules are not reusable |
 | A subscription refresh overwrites locally edited rules and groups | Every update needs manual repair, and the history is hard to audit |
-| Two clients means maintaining two configurations | The two copies drift apart and behave differently |
+| Using several clients means maintaining a configuration for each | The copies drift apart and behave differently |
 
 Relayloom separates the two concerns: **sources, proxy groups, rule sets, routing policies and
 DNS policies are maintained independently; a configuration decides how they compose; targets
 compile that composition into per-format artifacts.** A subscription refresh only touches the
-source layer, so your rules and groups survive it, and two clients can consume the same
-definition in two different formats.
+source layer, so your rules and groups survive it, and multiple clients can consume the same
+definition in their own formats.
 
 ## Features
 
@@ -148,7 +148,7 @@ Relayloom is not a client replacement; it sits upstream of one:
 
 - **Clients** (Clash Verge Rev, FlClash, mihomo-party, sing-box) own traffic capture, the core process, the system proxy and TUN. Relayloom touches none of that.
 - **Subscription converters** (Sub-Store, for example) turn one subscription into another format. Relayloom goes further: rules, groups, routing and DNS are long-lived local objects that do not depend on any single refresh.
-- Two clients can consume two formats produced from the same composition, so both behave from one definition.
+- Multiple clients can consume the formats produced from the same composition, so all of them behave from one definition.
 
 ## Status
 
