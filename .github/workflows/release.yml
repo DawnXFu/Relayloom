@@ -85,7 +85,7 @@ jobs:
       # SHA256SUMS.txt + portable zip after signing relayloom.exe.
 
       - name: Generate build provenance attestation
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             release/relayloom.exe
