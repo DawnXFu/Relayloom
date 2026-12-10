@@ -97,3 +97,13 @@ test('diagnostic codes referenced by the Go switch all have a dictionary entry',
     }
   }
 });
+
+test('Root updates i18nCore synchronously before re-rendering on saved effectiveLanguage', () => {
+  const source = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8');
+  const applyIndex = source.indexOf('applyLocale(next)');
+  const setIndex = source.indexOf('setLocale(next)');
+  ok(applyIndex > 0, 'main.tsx must call applyLocale(next) before updating React state');
+  ok(setIndex > applyIndex, 'main.tsx must call applyLocale(next) before setLocale(next)');
+  ok(source.includes('if (isLocale(effective)) syncLocale(effective)'),
+    'main.tsx must apply effectiveLanguage through syncLocale');
+});
