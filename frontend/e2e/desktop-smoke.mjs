@@ -107,7 +107,10 @@ async function launchDesktopApp() {
       if (child.exitCode !== null) {
         throw new Error(`relayloom.exe exited before WebView2 attached (code=${child.exitCode})\n${output}`);
       }
-      return connectDevTools(port, { targetTimeout: 2500 }).catch(() => null);
+      return connectDevTools(port, {
+        targetTimeout: 2500,
+        match: (target) => typeof target.url === 'string' && target.url !== 'about:blank' && !target.url.includes('tray=1'),
+      }).catch(() => null);
     }, 'WebView2 DevTools attachment', 30000);
 
     devtools.on('Runtime.consoleAPICalled', ({ type, args }) => {
@@ -154,6 +157,15 @@ async function detectLocale(app) {
   }, 'initial Relayloom navigation render', 20000);
 }
 
+async function waitForLocale(app, expectedLocale) {
+  const expectedLabel = expectedLocale === 'zh-CN' ? '设置' : 'Settings';
+  return eventually(async () => {
+    const labels = await app.devtools.evaluate(() =>
+      [...document.querySelectorAll('.nav-link')].map((node) => node.textContent?.trim() ?? ''));
+    return labels.includes(expectedLabel) ? expectedLocale : null;
+  }, `persisted locale ${expectedLocale} render`, 20000);
+}
+
 async function quitCleanly(app, locale) {
   const settingsNav = locale === 'zh-CN' ? '设置' : 'Settings';
   const quitLabel = locale === 'zh-CN' ? '退出' : 'Quit';
@@ -197,7 +209,7 @@ try {
   console.log('PASS Clean quit via WorkspaceService.RequestQuit');
 
   app = await launchDesktopApp();
-  const restartedLocale = await detectLocale(app);
+  const restartedLocale = await waitForLocale(app, targetLocale);
   assert.equal(restartedLocale, targetLocale, `Expected persisted locale ${targetLocale} after restart, got ${restartedLocale}`);
   console.log(`PASS Restart persistence verified (locale=${restartedLocale})`);
 
