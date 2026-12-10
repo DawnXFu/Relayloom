@@ -192,13 +192,13 @@ function Assert-BindingsCurrent([string]$BuildRoot) {
     Reset-BuildScratch $bindings
     try {
         try {
-            go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
+            go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
         } catch {
             $hint = @(
                 'Could not run the wails3 bindings generator.',
                 'Its first run downloads the tool (network access required once; the module cache covers later runs).',
                 'Pre-warm it with either of these, then retry:',
-                '  go run github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0 version',
+                '  go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 version',
                 '  ./scripts/build-windows.ps1 -VerifyBindings',
                 ''
             ) -join [Environment]::NewLine
@@ -291,7 +291,11 @@ function Write-ThirdPartyLicenses([string]$Destination) {
         $package = Get-Content -Raw -LiteralPath (Join-Path $directory 'package.json') | ConvertFrom-Json
         if ($package.version -ne $locked.version) { throw "Run npm ci --prefix frontend to sync $key" }
         $label = "$($package.name) $($locked.version) ($($locked.license))"
-        if ($package.name -eq '@wailsio/runtime' -and $package.version -eq '3.0.0') {
+        # @wailsio/runtime ships no LICENSE file of its own (npm "files" is
+        # dist+types only), so its notice reuses the Wails Go module's LICENSE.
+        # The version stays pinned: this npm package tracks the Go module, and a
+        # mismatch would silently cite the wrong upstream text.
+        if ($package.name -eq '@wailsio/runtime' -and $package.version -eq '3.1.0') {
             Add-LicenseTexts $label $wailsDirectory
         } elseif ($package.name -eq '@ant-design/icons-svg' -and $package.version -eq '4.6.0') {
             Add-LicenseTexts $label 'frontend/node_modules/@ant-design/icons'
