@@ -28,7 +28,7 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 		"GetDesktopIntegration", "GetLicenseSummary", "GetSettings",
 		"InstallOfficialKernel", "ListKernelAdapters", "ListLogs", "OpenDataDir",
 		"PickLocalKernel", "RequestQuit", "RestoreConfirm", "RestorePreview",
-		"SetActiveKernel", "SetAutoStart", "SetStartMenuShortcut",
+		"SetActiveKernel", "SetAutoStart",
 		"TrustLocalKernel", "UninstallKernel", "UpdateSettings",
 	}
 	if !slices.Equal(names, expected) {
@@ -522,21 +522,23 @@ func TestWorkspaceDesktopIntegrationAndCleanup(t *testing.T) {
 	}
 	t.Cleanup(func() { platform.RevealInExplorer = origReveal })
 
-	initial := requireGenerationResult(t, svc.GetDesktopIntegration(ctx))
-	if initial.StartMenuShortcut || initial.AutoStart {
-		t.Fatalf("expected disabled initial state, got %+v", initial)
+	if err := svc.integration.Reconcile(); err != nil {
+		t.Fatal(err)
 	}
-	afterShortcut := requireGenerationResult(t, svc.SetStartMenuShortcut(ctx, true))
-	if !afterShortcut.StartMenuShortcut || afterShortcut.AutoStart {
-		t.Fatalf("unexpected state after enabling shortcut: %+v", afterShortcut)
+	initial := requireGenerationResult(t, svc.GetDesktopIntegration(ctx))
+	if initial.AutoStart {
+		t.Fatalf("expected autostart disabled initially, got %+v", initial)
 	}
 	afterAutoStart := requireGenerationResult(t, svc.SetAutoStart(ctx, true))
-	if !afterAutoStart.StartMenuShortcut || !afterAutoStart.AutoStart {
+	if !afterAutoStart.AutoStart {
 		t.Fatalf("unexpected state after enabling autostart: %+v", afterAutoStart)
 	}
 	afterCleanup := requireGenerationResult(t, svc.CleanupSystemTraces(ctx, true))
-	if afterCleanup.StartMenuShortcut || afterCleanup.AutoStart {
-		t.Fatalf("cleanup did not clear desktop integration: %+v", afterCleanup)
+	if afterCleanup.AutoStart {
+		t.Fatalf("cleanup did not clear autostart: %+v", afterCleanup)
+	}
+	if st, err := svc.integration.Status(); err != nil || st.StartMenuShortcut || st.AutoStart {
+		t.Fatalf("cleanup left desktop entries behind: %+v, err=%v", st, err)
 	}
 	if revealed != dataDir {
 		t.Fatalf("expected dataDir %q to be revealed, got %q", dataDir, revealed)

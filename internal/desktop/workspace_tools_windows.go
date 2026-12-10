@@ -67,16 +67,15 @@ func (s *WorkspaceService) GetLicenseSummary(_ context.Context) Result[string] {
 	return success(fallbackLicenseSummary())
 }
 
-// DesktopIntegrationStatus reports the current Windows Start Menu shortcut and
-// login autostart registration state.
+// DesktopIntegrationStatus reports the user-controlled Windows desktop
+// integration settings (login autostart). The Start Menu shortcut is managed
+// automatically on launch and removed on uninstall.
 type DesktopIntegrationStatus struct {
-	StartMenuShortcut bool `json:"startMenuShortcut"`
-	AutoStart         bool `json:"autoStart"`
+	AutoStart bool `json:"autoStart"`
 }
 
-// ReconcileDesktopIntegration refreshes any already-enabled Start Menu shortcut
-// or login autostart entry to point at the current executable path. Disabled
-// entries are never created.
+// ReconcileDesktopIntegration ensures the Start Menu shortcut points to the
+// current executable and refreshes any enabled login autostart entry.
 func ReconcileDesktopIntegration() error {
 	return platform.DefaultDesktopIntegration().Reconcile()
 }
@@ -88,28 +87,14 @@ func (s *WorkspaceService) desktopIntegration() *platform.DesktopIntegration {
 	return platform.DefaultDesktopIntegration()
 }
 
-// GetDesktopIntegration returns whether the Start Menu shortcut and login
-// autostart entry are currently enabled.
+// GetDesktopIntegration returns whether login autostart is currently enabled.
 func (s *WorkspaceService) GetDesktopIntegration(_ context.Context) Result[DesktopIntegrationStatus] {
 	state, err := s.desktopIntegration().Status()
 	if err != nil {
 		return problemKey[DesktopIntegrationStatus]("INTEGRATION_READ_FAILED", "err.workspacetools.integrationReadFailed", nil)
 	}
 	return success(DesktopIntegrationStatus{
-		StartMenuShortcut: state.StartMenuShortcut,
-		AutoStart:         state.AutoStart,
-	})
-}
-
-// SetStartMenuShortcut creates or removes Relayloom's Start Menu shortcut.
-func (s *WorkspaceService) SetStartMenuShortcut(_ context.Context, enabled bool) Result[DesktopIntegrationStatus] {
-	state, err := s.desktopIntegration().SetStartMenuShortcut(enabled)
-	if err != nil {
-		return problemKey[DesktopIntegrationStatus]("SHORTCUT_UPDATE_FAILED", "err.workspacetools.shortcutUpdateFailed", nil)
-	}
-	return success(DesktopIntegrationStatus{
-		StartMenuShortcut: state.StartMenuShortcut,
-		AutoStart:         state.AutoStart,
+		AutoStart: state.AutoStart,
 	})
 }
 
@@ -120,8 +105,7 @@ func (s *WorkspaceService) SetAutoStart(_ context.Context, enabled bool) Result[
 		return problemKey[DesktopIntegrationStatus]("AUTOSTART_UPDATE_FAILED", "err.workspacetools.autoStartUpdateFailed", nil)
 	}
 	return success(DesktopIntegrationStatus{
-		StartMenuShortcut: state.StartMenuShortcut,
-		AutoStart:         state.AutoStart,
+		AutoStart: state.AutoStart,
 	})
 }
 
@@ -144,8 +128,7 @@ func (s *WorkspaceService) CleanupSystemTraces(_ context.Context, revealDataDir 
 		}
 	}
 	return success(DesktopIntegrationStatus{
-		StartMenuShortcut: state.StartMenuShortcut,
-		AutoStart:         state.AutoStart,
+		AutoStart: state.AutoStart,
 	})
 }
 

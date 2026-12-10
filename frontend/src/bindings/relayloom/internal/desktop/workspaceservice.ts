@@ -44,8 +44,7 @@ export function CloseToTray(): $CancellablePromise<boolean> {
 }
 
 /**
- * GetDesktopIntegration returns whether the Start Menu shortcut and login
- * autostart entry are currently enabled.
+ * GetDesktopIntegration returns whether login autostart is currently enabled.
  */
 export function GetDesktopIntegration(): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetDesktopIntegration");
@@ -125,13 +124,6 @@ export function SetActiveKernel(adapterID: string): $CancellablePromise<$models.
  */
 export function SetAutoStart(enabled: boolean): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetAutoStart", enabled);
-}
-
-/**
- * SetStartMenuShortcut creates or removes Relayloom's Start Menu shortcut.
- */
-export function SetStartMenuShortcut(enabled: boolean): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
-    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetStartMenuShortcut", enabled);
 }
 
 export function TrustLocalKernel(req: $models.TrustLocalKernelRequest): $CancellablePromise<$models.Result<$models.KernelAdapterStatus>> {

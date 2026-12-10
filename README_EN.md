@@ -55,7 +55,7 @@ definition in their own formats.
 
 Relayloom ships as a single-file Windows x64 portable archive (requires the WebView2 runtime, pre-installed on Windows 11):
 
-1. **Download & run**: grab `relayloom-v*-windows-x64.zip` from GitHub Releases, extract the single `relayloom.exe` anywhere, and run it. Workspace data lives in `%LOCALAPPDATA%\Relayloom`. You can enable the Start Menu shortcut, silent tray autostart (`--tray`), or clean up system traces directly in **Settings**; if you move `relayloom.exe`, any enabled shortcut or startup entry updates automatically on launch. *(Unsigned build, so SmartScreen may prompt on first launch.)*
+1. **Download & run**: grab `relayloom-v*-windows-x64.zip` from GitHub Releases, extract the single `relayloom.exe` anywhere, and run it. Launching automatically creates (and keeps up to date if moved) a Start Menu shortcut, while workspace data lives in `%LOCALAPPDATA%\Relayloom`. You can optionally enable silent tray autostart (`--tray`) or remove all system traces with **Settings → Uninstall Relayloom**. *(Unsigned build, so SmartScreen may prompt on first launch.)*
 2. **Import sources**: add your subscription URLs, node links or existing configs under **Sources & Nodes**.
 3. **Compose & deliver**: pick the nodes, rules and routing / DNS policies under **Configurations**, check the client formats you want to deliver, save, and copy the generated subscription URLs into your clients.
 

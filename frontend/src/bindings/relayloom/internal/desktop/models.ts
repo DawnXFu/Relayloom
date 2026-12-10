@@ -249,11 +249,11 @@ export interface DefinitionSummary {
 }
 
 /**
- * DesktopIntegrationStatus reports the current Windows Start Menu shortcut and
- * login autostart registration state.
+ * DesktopIntegrationStatus reports the user-controlled Windows desktop
+ * integration settings (login autostart). The Start Menu shortcut is managed
+ * automatically on launch and removed on uninstall.
  */
 export interface DesktopIntegrationStatus {
-    "startMenuShortcut": boolean;
     "autoStart": boolean;
 }
 

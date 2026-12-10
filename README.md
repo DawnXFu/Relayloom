@@ -51,7 +51,7 @@ Relayloom 把这两件事分开：**来源、代理组、规则集、分流策�
 
 当前提供 Windows x64 单文件便携包（需系统已安装 WebView2 运行时，Windows 11 默认自带）：
 
-1. **下载运行**：从 GitHub Releases 下载 `relayloom-v*-windows-x64.zip`，解压出单个 `relayloom.exe` 放到任意目录即可运行。数据统一保存在 `%LOCALAPPDATA%\Relayloom`，可在「设置」里随时开启开始菜单快捷方式、开机静默自启（`--tray`）或清理系统痕迹；移动 `relayloom.exe` 位置后，已启用的快捷方式与自启路径会在启动时自动更新。（未做代码签名，首次运行 SmartScreen 可能会提示。）
+1. **下载运行**：从 GitHub Releases 下载 `relayloom-v*-windows-x64.zip`，解压出单个 `relayloom.exe` 放到任意目录即可运行。首次启动会自动在开始菜单创建快捷方式，移动 `relayloom.exe` 后也会在启动时自动更新路径；数据统一保存在 `%LOCALAPPDATA%\Relayloom`。可在「设置」里按需开启开机静默自启（`--tray`），不用时点「设置 → 卸载 Relayloom」即可一键移除系统快捷方式与自启项并退出。（未做代码签名，首次运行 SmartScreen 可能会提示。）
 2. **导入来源**：在「来源与节点」导入你的订阅链接、节点链接或现有配置文件。
 3. **组合并交付**：在「配置」中选好节点、规则与策略，勾选要交付的客户端格式并保存，把底部生成的订阅地址复制到客户端即可拉取使用。
 

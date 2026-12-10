@@ -199,22 +199,30 @@ func (d *DesktopIntegration) SetAutoStart(enabled bool) (DesktopIntegrationState
 	return d.Status()
 }
 
-// Reconcile checks any already-enabled Start Menu shortcut or autostart entry
-// and updates it to the current executable path if the portable binary moved.
-// Disabled entries are never created.
+// Reconcile ensures the Start Menu shortcut exists and points to the current
+// executable (auto-creating on first launch and updating if the portable binary
+// moved). For login autostart (off by default), it only updates an already
+// enabled entry and never creates one when disabled.
 func (d *DesktopIntegration) Reconcile() error {
 	exe, err := d.currentExecutable()
 	if err != nil {
 		return err
 	}
 	var errs []error
-	if lnkPath, pathErr := d.shortcutPath(); pathErr == nil {
+	if lnkPath, pathErr := d.shortcutPath(); pathErr != nil {
+		errs = append(errs, pathErr)
+	} else {
+		needsWrite := true
 		if info, statErr := os.Stat(lnkPath); statErr == nil && !info.IsDir() {
-			target, readErr := readShortcutTarget(lnkPath)
-			if readErr != nil || !strings.EqualFold(filepath.Clean(target), exe) {
-				if writeErr := writeShortcut(lnkPath, exe, filepath.Dir(exe), shortcutDescription); writeErr != nil {
-					errs = append(errs, writeErr)
-				}
+			if target, readErr := readShortcutTarget(lnkPath); readErr == nil && strings.EqualFold(filepath.Clean(target), exe) {
+				needsWrite = false
+			}
+		}
+		if needsWrite {
+			if mkErr := os.MkdirAll(filepath.Dir(lnkPath), 0755); mkErr != nil {
+				errs = append(errs, mkErr)
+			} else if writeErr := writeShortcut(lnkPath, exe, filepath.Dir(exe), shortcutDescription); writeErr != nil {
+				errs = append(errs, writeErr)
 			}
 		}
 	}

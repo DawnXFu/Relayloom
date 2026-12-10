@@ -176,36 +176,20 @@ export function WorkspaceSettingsPanel() {
               value={value}
               update={draft.update}
               after={(
-                <>
-                  <SettingRow
-                    label={t('settings.desktop.startMenu.label')}
-                    description={t('settings.desktop.startMenu.description')}
-                  >
-                    <Switch
-                      checked={Boolean(integration.data?.startMenuShortcut)}
-                      disabled={integration.isPending || integration.isError || action.busy}
-                      ariaLabel={t('settings.desktop.startMenu.label')}
-                      onChange={(next) => action.run(async () => {
-                        const updated = await read(WorkspaceService.SetStartMenuShortcut(next));
-                        client.setQueryData(integrationKey, updated);
-                      })}
-                    />
-                  </SettingRow>
-                  <SettingRow
-                    label={t('settings.desktop.autoStart.label')}
-                    description={t('settings.desktop.autoStart.description')}
-                  >
-                    <Switch
-                      checked={Boolean(integration.data?.autoStart)}
-                      disabled={integration.isPending || integration.isError || action.busy}
-                      ariaLabel={t('settings.desktop.autoStart.label')}
-                      onChange={(next) => action.run(async () => {
-                        const updated = await read(WorkspaceService.SetAutoStart(next));
-                        client.setQueryData(integrationKey, updated);
-                      })}
-                    />
-                  </SettingRow>
-                </>
+                <SettingRow
+                  label={t('settings.desktop.autoStart.label')}
+                  description={t('settings.desktop.autoStart.description')}
+                >
+                  <Switch
+                    checked={Boolean(integration.data?.autoStart)}
+                    disabled={integration.isPending || integration.isError || action.busy}
+                    ariaLabel={t('settings.desktop.autoStart.label')}
+                    onChange={(next) => action.run(async () => {
+                      const updated = await read(WorkspaceService.SetAutoStart(next));
+                      client.setQueryData(integrationKey, updated);
+                    })}
+                  />
+                </SettingRow>
               )}
             >
               <AppearanceSetting />
@@ -328,11 +312,7 @@ export function WorkspaceSettingsPanel() {
               const updated = await read(WorkspaceService.CleanupSystemTraces(revealDataDir));
               client.setQueryData(integrationKey, updated);
               setCleanupOpen(false);
-              if (revealDataDir) {
-                await read(WorkspaceService.RequestQuit());
-                return;
-              }
-              setNotice(t('settings.desktop.cleanup.done'));
+              await read(WorkspaceService.RequestQuit());
             } finally {
               await client.invalidateQueries({ queryKey: integrationKey });
             }

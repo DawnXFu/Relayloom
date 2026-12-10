@@ -114,7 +114,7 @@ func TestDesktopIntegrationAutoStartLifecycle(t *testing.T) {
 	}
 }
 
-func TestDesktopIntegrationReconcileSelfHealsOnlyEnabledEntries(t *testing.T) {
+func TestDesktopIntegrationReconcileAutoCreatesStartMenuAndRespectsAutoStart(t *testing.T) {
 	dir := t.TempDir()
 	oldDir := filepath.Join(t.TempDir(), "old")
 	newDir := filepath.Join(t.TempDir(), "new")
@@ -135,32 +135,35 @@ func TestDesktopIntegrationReconcileSelfHealsOnlyEnabledEntries(t *testing.T) {
 
 	store := newMemoryRunStore()
 
-	// 1. Neither enabled: Reconcile must NOT create shortcut or autostart.
+	// 1. Fresh launch: Reconcile auto-creates Start Menu shortcut, but keeps AutoStart off.
+	diOld := NewDesktopIntegration(dir, store, func() (string, error) { return oldExe, nil })
+	if err := diOld.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	status, err := diOld.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.StartMenuShortcut || status.AutoStart {
+		t.Fatalf("expected StartMenuShortcut=true, AutoStart=false on fresh launch, got %+v", status)
+	}
+	target, err := readShortcutTarget(filepath.Join(dir, startMenuShortcutName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.EqualFold(filepath.Clean(target), filepath.Clean(oldExe)) {
+		t.Fatalf("unexpected initial shortcut target: got %q, want %q", target, oldExe)
+	}
+
+	// 2. Enable autostart at oldExe, then move binary to newExe and Reconcile.
+	if _, err := diOld.SetAutoStart(true); err != nil {
+		t.Fatal(err)
+	}
 	diNew := NewDesktopIntegration(dir, store, func() (string, error) { return newExe, nil })
 	if err := diNew.Reconcile(); err != nil {
 		t.Fatal(err)
 	}
-	status, err := diNew.Status()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status.StartMenuShortcut || status.AutoStart {
-		t.Fatalf("reconcile created disabled entries: %+v", status)
-	}
-
-	// 2. Enable both at oldExe, then move to newExe and Reconcile.
-	diOld := NewDesktopIntegration(dir, store, func() (string, error) { return oldExe, nil })
-	if _, err := diOld.SetStartMenuShortcut(true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := diOld.SetAutoStart(true); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := diNew.Reconcile(); err != nil {
-		t.Fatal(err)
-	}
-	target, err := readShortcutTarget(filepath.Join(dir, startMenuShortcutName))
+	target, err = readShortcutTarget(filepath.Join(dir, startMenuShortcutName))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -45,7 +45,7 @@ const subscriptions = new Set(['target-mihomo', 'target-singbox', 'target-uri'])
 // The mock gateway mirrors the real scope fields so the settings toggle, the tray
 // hint and the copy-path action render their external-access states in dev mode.
 let externalAccess = false;
-const desktopIntegration = { startMenuShortcut: false, autoStart: false };
+const desktopIntegration = { autoStart: false };
 const serverStatus = () => ({
   state: 'enabled',
   port: prefs.subscriptionPort,
@@ -693,16 +693,11 @@ const handlers = {
   'WorkspaceService.ListKernelAdapters': () => [kernel],
   'WorkspaceService.GetLicenseSummary': () => 'Virtual workspace · third-party licenses are available in the desktop client.',
   'WorkspaceService.GetDesktopIntegration': () => ({ ...desktopIntegration }),
-  'WorkspaceService.SetStartMenuShortcut': (enabled: boolean) => {
-    desktopIntegration.startMenuShortcut = Boolean(enabled);
-    return { ...desktopIntegration };
-  },
   'WorkspaceService.SetAutoStart': (enabled: boolean) => {
     desktopIntegration.autoStart = Boolean(enabled);
     return { ...desktopIntegration };
   },
   'WorkspaceService.CleanupSystemTraces': () => {
-    desktopIntegration.startMenuShortcut = false;
     desktopIntegration.autoStart = false;
     return { ...desktopIntegration };
   },
