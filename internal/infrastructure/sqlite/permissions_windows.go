@@ -12,16 +12,77 @@ import (
 
 type workspacePermissions struct {
 	user   *windows.SID
+	owner  *windows.SID
+	admins *windows.SID
 	system *windows.SID
 }
 
 func currentWorkspacePermissions() (workspacePermissions, error) {
-	tokenUser, err := windows.GetCurrentProcessToken().GetTokenUser()
+	token := windows.GetCurrentProcessToken()
+	tokenUser, err := token.GetTokenUser()
+	if err != nil {
+		return workspacePermissions{}, err
+	}
+	tokenOwner, err := tokenOwnerSID(token)
+	if err != nil {
+		return workspacePermissions{}, err
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
 	if err != nil {
 		return workspacePermissions{}, err
 	}
 	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	return workspacePermissions{user: tokenUser.User.Sid, system: system}, err
+	if err != nil {
+		return workspacePermissions{}, err
+	}
+	return workspacePermissions{
+		user:   tokenUser.User.Sid,
+		owner:  tokenOwner,
+		admins: admins,
+		system: system,
+	}, nil
+}
+
+func tokenOwnerSID(token windows.Token) (*windows.SID, error) {
+	var needed uint32
+	err := windows.GetTokenInformation(token, windows.TokenOwner, nil, 0, &needed)
+	if err != nil && !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) {
+		return nil, err
+	}
+	if needed < uint32(unsafe.Sizeof((*windows.SID)(nil))) {
+		return nil, errors.New("empty token owner information")
+	}
+	buf := make([]byte, needed)
+	if err := windows.GetTokenInformation(token, windows.TokenOwner, &buf[0], needed, &needed); err != nil {
+		return nil, err
+	}
+	owner := *(**windows.SID)(unsafe.Pointer(&buf[0]))
+	if owner == nil {
+		return nil, errors.New("missing token owner SID")
+	}
+	return owner.Copy()
+}
+
+// isAllowedOwner checks whether a workspace file or directory owner is trusted
+// for the current account. Under Windows UAC elevation, newly created objects
+// default to TokenOwner (BUILTIN\Administrators) rather than TokenUser; allowing
+// BUILTIN\Administrators also keeps workspaces usable when the same user
+// switches between elevated and non-elevated launches, while the strict 2-ACE
+// DACL check below still restricts actual access to the current user and SYSTEM.
+func (p workspacePermissions) isAllowedOwner(owner *windows.SID) bool {
+	if owner == nil {
+		return false
+	}
+	if p.user != nil && owner.Equals(p.user) {
+		return true
+	}
+	if p.owner != nil && owner.Equals(p.owner) {
+		return true
+	}
+	if p.admins != nil && owner.Equals(p.admins) {
+		return true
+	}
+	return false
 }
 
 func (p workspacePermissions) createDirectory(path string) error {
@@ -67,7 +128,7 @@ func (p workspacePermissions) check(path string, directory bool) error {
 	if err != nil {
 		return err
 	}
-	if !owner.Equals(p.user) {
+	if !p.isAllowedOwner(owner) {
 		return errors.New("workspace path belongs to another user")
 	}
 	acl, _, err := sd.DACL()
