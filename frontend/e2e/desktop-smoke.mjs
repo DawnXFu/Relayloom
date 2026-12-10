@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { connectDevTools, eventually } from './browser.mjs';
 
 if (process.platform !== 'win32') {
@@ -48,11 +48,36 @@ function locate(selector, text, root, rootText, scroll) {
   return { x, y, width, height };
 }
 
+const WEBVIEW2_POLICY_KEY = String.raw`HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`;
+
+// WebView2 Runtime v150+ ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS for
+// elevated (Administrator) host processes such as GitHub Actions windows-latest
+// runners, while still respecting per-executable HKLM policies.
+function setCiWebViewPolicy(exeName, args) {
+  if (process.env.CI !== 'true') return () => {};
+  try {
+    execFileSync('reg', ['add', WEBVIEW2_POLICY_KEY, '/v', exeName, '/t', 'REG_SZ', '/d', args, '/f'], { stdio: 'ignore' });
+  } catch {
+    return () => {};
+  }
+  let cleared = false;
+  return () => {
+    if (cleared) return;
+    cleared = true;
+    try {
+      execFileSync('reg', ['delete', WEBVIEW2_POLICY_KEY, '/v', exeName, '/f'], { stdio: 'ignore' });
+    } catch {
+      // Best-effort cleanup on CI runner teardown.
+    }
+  };
+}
+
 async function launchDesktopApp() {
   const port = await freeLoopbackPort();
   const extraArgs = [process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, `--remote-debugging-port=${port}`]
     .filter(Boolean)
     .join(' ');
+  const clearPolicy = setCiWebViewPolicy(basename(exePath), extraArgs);
   const child = spawn(exePath, [], {
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -61,7 +86,10 @@ async function launchDesktopApp() {
   child.stdout.on('data', (chunk) => { output = (output + chunk).slice(-4000); });
   child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-4000); });
   const exited = new Promise((resolveExit) => {
-    child.once('exit', (code, signal) => resolveExit({ code, signal }));
+    child.once('exit', (code, signal) => {
+      clearPolicy();
+      resolveExit({ code, signal });
+    });
   });
   let devtools;
 
@@ -71,6 +99,7 @@ async function launchDesktopApp() {
       spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
       await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
     }
+    clearPolicy();
   }
 
   try {
@@ -78,7 +107,10 @@ async function launchDesktopApp() {
       if (child.exitCode !== null) {
         throw new Error(`relayloom.exe exited before WebView2 attached (code=${child.exitCode})\n${output}`);
       }
-      return connectDevTools(port, { targetTimeout: 2500 }).catch(() => null);
+      return connectDevTools(port, {
+        targetTimeout: 2500,
+        match: (target) => typeof target.url === 'string' && target.url !== 'about:blank' && !target.url.includes('tray=1'),
+      }).catch(() => null);
     }, 'WebView2 DevTools attachment', 30000);
 
     devtools.on('Runtime.consoleAPICalled', ({ type, args }) => {
@@ -125,6 +157,15 @@ async function detectLocale(app) {
   }, 'initial Relayloom navigation render', 20000);
 }
 
+async function waitForLocale(app, expectedLocale) {
+  const expectedLabel = expectedLocale === 'zh-CN' ? '设置' : 'Settings';
+  return eventually(async () => {
+    const labels = await app.devtools.evaluate(() =>
+      [...document.querySelectorAll('.nav-link')].map((node) => node.textContent?.trim() ?? ''));
+    return labels.includes(expectedLabel) ? expectedLocale : null;
+  }, `persisted locale ${expectedLocale} render`, 20000);
+}
+
 async function quitCleanly(app, locale) {
   const settingsNav = locale === 'zh-CN' ? '设置' : 'Settings';
   const quitLabel = locale === 'zh-CN' ? '退出' : 'Quit';
@@ -168,7 +209,7 @@ try {
   console.log('PASS Clean quit via WorkspaceService.RequestQuit');
 
   app = await launchDesktopApp();
-  const restartedLocale = await detectLocale(app);
+  const restartedLocale = await waitForLocale(app, targetLocale);
   assert.equal(restartedLocale, targetLocale, `Expected persisted locale ${targetLocale} after restart, got ${restartedLocale}`);
   console.log(`PASS Restart persistence verified (locale=${restartedLocale})`);
 
