@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",
-    "@tanstack/react-query": "5.108.4",
+    "@tanstack/react-query": "5.108.6",
     "@wailsio/runtime": "3.0.0",
     "antd": "6.6.6",
     "react": "19.2.7",
