@@ -133,7 +133,42 @@ func (d *DesktopIntegration) currentExecutable() (string, error) {
 	if exe == "" {
 		return "", errors.New("executable path is empty")
 	}
-	return filepath.Clean(exe), nil
+	return canonicalWindowsPath(exe), nil
+}
+
+// canonicalWindowsPath expands Windows 8.3 short path components (for example
+// RUNNER~1) to their canonical long names when the path exists on disk, and
+// falls back to filepath.Clean for non-existent synthetic paths.
+func canonicalWindowsPath(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(trimmed)
+	if cleaned == "." {
+		return cleaned
+	}
+	src, err := windows.UTF16PtrFromString(cleaned)
+	if err != nil {
+		return cleaned
+	}
+	buf := make([]uint16, 260)
+	n, err := windows.GetLongPathName(src, &buf[0], uint32(len(buf)))
+	if err != nil || n == 0 {
+		return cleaned
+	}
+	if int(n) >= len(buf) {
+		buf = make([]uint16, n+1)
+		n, err = windows.GetLongPathName(src, &buf[0], uint32(len(buf)))
+		if err != nil || n == 0 || int(n) >= len(buf) {
+			return cleaned
+		}
+	}
+	return filepath.Clean(windows.UTF16ToString(buf[:n]))
+}
+
+func sameWindowsPath(a, b string) bool {
+	return strings.EqualFold(canonicalWindowsPath(a), canonicalWindowsPath(b))
 }
 
 func formatAutoStartCommand(exePath string) string {
@@ -214,7 +249,7 @@ func (d *DesktopIntegration) Reconcile() error {
 	} else {
 		needsWrite := true
 		if info, statErr := os.Stat(lnkPath); statErr == nil && !info.IsDir() {
-			if target, readErr := readShortcutTarget(lnkPath); readErr == nil && strings.EqualFold(filepath.Clean(target), exe) {
+			if target, readErr := readShortcutTarget(lnkPath); readErr == nil && sameWindowsPath(target, exe) {
 				needsWrite = false
 			}
 		}
