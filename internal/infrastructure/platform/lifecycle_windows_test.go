@@ -3,8 +3,10 @@ package platform
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 type memoryRunStore struct {
@@ -67,7 +69,7 @@ func TestDesktopIntegrationStartMenuShortcutLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read shortcut target failed: %v", err)
 	}
-	if !strings.EqualFold(filepath.Clean(target), filepath.Clean(exePath)) {
+	if !sameWindowsPath(target, exePath) {
 		t.Fatalf("expected shortcut target %q, got %q", exePath, target)
 	}
 
@@ -151,7 +153,7 @@ func TestDesktopIntegrationReconcileAutoCreatesStartMenuAndRespectsAutoStart(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.EqualFold(filepath.Clean(target), filepath.Clean(oldExe)) {
+	if !sameWindowsPath(target, oldExe) {
 		t.Fatalf("unexpected initial shortcut target: got %q, want %q", target, oldExe)
 	}
 
@@ -167,11 +169,11 @@ func TestDesktopIntegrationReconcileAutoCreatesStartMenuAndRespectsAutoStart(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.EqualFold(filepath.Clean(target), filepath.Clean(newExe)) {
+	if !sameWindowsPath(target, newExe) {
 		t.Fatalf("reconcile did not update shortcut target: got %q, want %q", target, newExe)
 	}
 	gotRun, ok, _ := store.Get(autoStartValueName)
-	wantRun := formatAutoStartCommand(newExe)
+	wantRun := formatAutoStartCommand(canonicalWindowsPath(newExe))
 	if !ok || gotRun != wantRun {
 		t.Fatalf("reconcile did not update autostart: got %q, want %q", gotRun, wantRun)
 	}
@@ -216,5 +218,63 @@ func TestDesktopIntegrationCleanupIsIdempotent(t *testing.T) {
 	}
 	if status.StartMenuShortcut || status.AutoStart {
 		t.Fatalf("idempotent cleanup returned unexpected status: %+v", status)
+	}
+}
+
+func TestDesktopIntegrationReconcileIsIdempotentAcrossShortAndLongPaths(t *testing.T) {
+	dir := t.TempDir()
+	exeDir := filepath.Join(t.TempDir(), "Long Folder Name Exceeding Eight Chars")
+	if err := os.MkdirAll(exeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	longExe := filepath.Join(exeDir, "relayloom.exe")
+	if err := os.WriteFile(longExe, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Convert to 8.3 short path when the volume supports 8.3 names; otherwise
+	// this still exercises canonicalWindowsPath and Reconcile idempotency.
+	shortExe := longExe
+	if src, err := windows.UTF16PtrFromString(longExe); err == nil {
+		buf := make([]uint16, 4096)
+		if n, err := windows.GetShortPathName(src, &buf[0], uint32(len(buf))); err == nil && n > 0 && int(n) < len(buf) {
+			shortExe = windows.UTF16ToString(buf[:n])
+		}
+	}
+
+	if !sameWindowsPath(shortExe, longExe) {
+		t.Fatalf("sameWindowsPath(%q, %q) = false, want true", shortExe, longExe)
+	}
+
+	store := newMemoryRunStore()
+	di := NewDesktopIntegration(dir, store, func() (string, error) { return shortExe, nil })
+	if err := di.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+
+	lnkPath := filepath.Join(dir, startMenuShortcutName)
+	target, err := readShortcutTarget(lnkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameWindowsPath(target, longExe) {
+		t.Fatalf("shortcut target %q does not match %q", target, longExe)
+	}
+
+	// Backdate the shortcut mtime and run Reconcile again with the 8.3 short
+	// path; it must recognize the existing shortcut and skip rewriting it.
+	past := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(lnkPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if err := di.Reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(lnkPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.ModTime().Equal(past) {
+		t.Fatalf("Reconcile rewrote matching shortcut across short/long path (mtime %v -> %v)", past, info.ModTime())
 	}
 }

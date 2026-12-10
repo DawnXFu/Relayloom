@@ -1,6 +1,6 @@
 import { deepEqual, equal, notEqual, ok } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import { getLocale, setLocale } from '../src/shared/i18nCore.ts';
 import {
   defaultDetectionTargets, detectionCounts, detectionUrlHost, diagnosticLabel, draftChanged, draftEquals,
@@ -8,6 +8,10 @@ import {
   logMatcher, missingKindLabel, missingReferenceLabel, refreshSummary, sameNameReplacement, subjectStatus,
   targetStatus, validDetectionTargetName, validDetectionTargetUrl,
 } from '../src/shared/presentation.ts';
+
+beforeEach(() => {
+  setLocale('zh-CN');
+});
 
 test('a draft detects ordered changes and becomes clean when an edit is undone', () => {
   const saved = { name: '工作', members: ['first', 'second'] };
@@ -236,4 +240,15 @@ test('0039 diagnostic codes translate in both locales and keep dictionary parity
   } finally {
     setLocale(previous);
   }
+});
+
+test('presentation helpers render English labels when locale is en-US', () => {
+  setLocale('en-US');
+  equal(diagnosticLabel('SUBSCRIPTION_PORT_CONFLICT'), 'Subscription port conflict');
+  equal(diagnosticLabel('KERNEL_BUSY'), 'A detection task is already running');
+  equal(subjectStatus('g1', []).text, 'Healthy');
+  equal(targetStatus('stale').color, 'warning');
+  notEqual(targetStatus('stale').text, '继续交付旧产物');
+  notEqual(refreshSummary(0), '关闭自动刷新');
+  notEqual(latencyDisplay(undefined).text, '未检测');
 });
