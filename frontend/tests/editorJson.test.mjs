@@ -1,10 +1,15 @@
 import { deepEqual, equal, notEqual, throws } from 'node:assert/strict';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
+import { setLocale } from '../src/shared/i18nCore.ts';
 import {
   atomToRuleLine, parseDNSJson, parseGroupJson, parseManualUrisJson, parseRuleSetJson,
   parseRoutingJson, reorderItems, ruleAtomLabel, serializeDNSJson, serializeGroupJson, serializeManualUrisJson,
   serializeRuleSetJson, serializeRoutingJson,
 } from '../src/shared/editorJson.ts';
+
+beforeEach(() => {
+  setLocale('zh-CN');
+});
 
 const ref = (kind, id) => ({ kind, id });
 const candidate = (kind, id, label) => ({ kind, id, label });
@@ -133,4 +138,18 @@ test('manual URI JSON accepts an object or a bare array and rejects empty entrie
   deepEqual(JSON.parse(serializeManualUrisJson(['anytls://a'])), { uris: ['anytls://a'] });
   throws(() => parseManualUrisJson('{"uris":[]}'), /为空/);
   throws(() => parseManualUrisJson('{"uris":[""]}'), /无效/);
+});
+
+test('editor JSON validation errors render in English when locale is en-US', () => {
+  setLocale('en-US');
+  throws(() => parseGroupJson(JSON.stringify({ name: '', members: [] })), /name cannot be empty/i);
+  throws(() => parseGroupJson(JSON.stringify({ name: 'Group', mode: 'bad', members: [] })), /selection mode/i);
+  throws(() => parseRuleSetJson('{ bad json'), /Invalid JSON/i);
+  throws(() => parseDNSJson(JSON.stringify({
+    name: 'DNS',
+    requirements: [{ id: 'req', name: 'Out' }],
+    resolvers: [{ id: 'r1', name: 'R1', protocol: 'udp', address: '1.1.1.1:53', requirementId: 'req' }],
+    matches: [],
+    defaultResolverId: 'nope',
+  })), /default resolver does not exist/i);
 });
