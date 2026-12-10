@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & Usage Help (Discussions)
+    url: https://github.com/DawnXFu/Relayloom/discussions
+    about: Ask questions about setup, client compatibility, or share rule and routing ideas.
+  - name: Security Vulnerability (Private Advisory)
+    url: https://github.com/DawnXFu/Relayloom/security/advisories/new
+    about: Report a security issue privately instead of opening a public issue.
