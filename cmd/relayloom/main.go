@@ -124,7 +124,10 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("locate local application data: %w", err)
 	}
-	return runWorkspace(filepath.Join(localData, "Relayloom-v2"), activation, opts.startInTray)
+	if err := desktop.ReconcileDesktopIntegration(); err != nil {
+		log.Printf("reconcile desktop integration: %v", err)
+	}
+	return runWorkspace(filepath.Join(localData, "Relayloom"), activation, opts.startInTray)
 }
 
 func runWorkspace(directory string, activation windows.Handle, startInTray bool) (err error) {

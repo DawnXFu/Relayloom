@@ -29,6 +29,7 @@ export const queryKeys = {
   diagnostics: (subjectId?: string) => ['diagnostics', subjectId] as const,
   workspaceSettings: () => ['workspace', 'settings'] as const,
   workspaceKernels: () => ['workspace', 'kernels'] as const,
+  desktopIntegration: () => ['workspace', 'desktopIntegration'] as const,
   activityLogs: () => ['logs'] as const,
   tasks: () => ['tasks'] as const,
   detectionResults: (sourceId: string) => ['detection', 'source', sourceId, 'results'] as const,

@@ -49,9 +49,9 @@ Relayloom 把这两件事分开：**来源、代理组、规则集、分流策�
 
 ## 下载与快速上手
 
-当前提供 Windows x64 **安装版**与**免安装便携版**（需系统已安装 WebView2 运行时，Windows 11 默认自带）：
+当前提供 Windows x64 单文件便携包（需系统已安装 WebView2 运行时，Windows 11 默认自带）：
 
-1. **下载安装**：从 GitHub Releases 下载 `relayloom-v*-windows-x64-setup.exe` 安装（支持开始菜单搜索、开机静默自启、系统「已安装的应用」卸载并可选清理数据），或下载便携压缩包 `relayloom-v*-windows-x64.zip` 解压即运行 `relayloom.exe`。数据存放在 `%LOCALAPPDATA%\Relayloom-v2`。（未做代码签名，首次运行 SmartScreen 可能会提示。）
+1. **下载运行**：从 GitHub Releases 下载 `relayloom-v*-windows-x64.zip`，解压出单个 `relayloom.exe` 放到任意目录即可运行。数据统一保存在 `%LOCALAPPDATA%\Relayloom`，可在「设置」里随时开启开始菜单快捷方式、开机静默自启（`--tray`）或清理系统痕迹；移动 `relayloom.exe` 位置后，已启用的快捷方式与自启路径会在启动时自动更新。（未做代码签名，首次运行 SmartScreen 可能会提示。）
 2. **导入来源**：在「来源与节点」导入你的订阅链接、节点链接或现有配置文件。
 3. **组合并交付**：在「配置」中选好节点、规则与策略，勾选要交付的客户端格式并保存，把底部生成的订阅地址复制到客户端即可拉取使用。
 
@@ -78,7 +78,7 @@ npm test --prefix frontend
 
 # 发布打包：必须显式版本号、要求工作区干净，输出到 release/
 # 只组装产物，不打 tag、不 push、不建 GitHub Release
-./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Installer
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip
 
 # 同时生成未签名 MSIX（需要 Windows SDK 的 makeappx）
 ./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Msix
@@ -127,7 +127,6 @@ node locales/merge.mjs
 | `locales/` | 前后端共用的中英文词典，见 [locales/README.md](locales/README.md) |
 | `assets/screenshots/` | README 截图，由前端 E2E 虚拟工作区生成 |
 | `scripts/` | 测试、Windows PE 资源生成与打包脚本 |
-| `packaging/` | 各平台安装器定义与分发素材（目前含 `windows/`） |
 | `licenses/` | 第三方许可声明 |
 
 ## 与这类工具的关系
@@ -141,4 +140,4 @@ node locales/merge.mjs
 - [贡献指南 (CONTRIBUTING)](CONTRIBUTING.md)
 - [安全策略 (SECURITY)](SECURITY.md)
 - [行为准则 (CODE OF CONDUCT)](CODE_OF_CONDUCT.md)
-- 开源协议：[MPL-2.0](LICENSE)（发布包内附 `THIRD_PARTY_LICENSES.md` 与 `SHA256SUMS.txt`）
+- 开源协议：[MPL-2.0](LICENSE)（`LICENSE` 与 `THIRD_PARTY_LICENSES.md` 已内嵌于 `relayloom.exe`，发行页附 `SHA256SUMS.txt`）

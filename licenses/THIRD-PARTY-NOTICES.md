@@ -1,6 +1,6 @@
 # Relayloom · Windows x64 第三方依赖与许可说明
 
-Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许可原文见仓库与分发包根目录 [LICENSE](../LICENSE)。版本来自 [go.mod](../go.mod) 与 [frontend/package-lock.json](../frontend/package-lock.json)。发布目录的 `THIRD_PARTY_LICENSES.md` 在构建时自动附随相应版本的许可和通知原文。
+Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许可原文见仓库根目录 [LICENSE](../LICENSE)。版本来自 [go.mod](../go.mod) 与 [frontend/package-lock.json](../frontend/package-lock.json)。构建发布包时，`LICENSE` 与完整 `THIRD_PARTY_LICENSES.md` 会自动内嵌进 `relayloom.exe`，可在软件「设置 → 查看开源许可」中查看。
 
 ## Go 宿主
 
@@ -36,7 +36,7 @@ Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许
 ## 系统运行时与外部程序
 
 - Windows 10 / 11 x64 分发包使用系统已安装的 Microsoft Edge WebView2 Runtime，不随包携带运行时或其安装程序。
-- Relayloom 仓库及便携分发包遵循零内核二进制分发原则，**不随包携带任何外部代理内核二进制**（如 `sing-box`、`Mihomo` 或 `Xray-core`）。来源导入、配置编排、三格式导出及本机订阅交付均不依赖外部内核即可运行；如需使用可选的主动连通性检测，用户可在设置页按需下载经清单校验的官方内核或显式信任本地导入的 `.exe`（存放于 `%LOCALAPPDATA%\Relayloom-v2\kernels\`）。
+- Relayloom 仓库及便携分发包遵循零内核二进制分发原则，**不随包携带任何外部代理内核二进制**（如 `sing-box`、`Mihomo` 或 `Xray-core`）。来源导入、配置编排、三格式导出及本机订阅交付均不依赖外部内核即可运行；如需使用可选的主动连通性检测，用户可在设置页按需下载经清单校验的官方内核或显式信任本地导入的 `.exe`（存放于 `%LOCALAPPDATA%\Relayloom\kernels\`）。
 
 ## 内置标准规则包
 

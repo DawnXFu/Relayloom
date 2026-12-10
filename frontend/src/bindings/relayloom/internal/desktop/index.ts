@@ -41,6 +41,7 @@ export type {
     ConfigurationTreeSource,
     CopyPolicyRequest,
     DefinitionSummary,
+    DesktopIntegrationStatus,
     DetectionScope,
     DetectionTarget,
     DetectionTaskList,

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Checkbox } from 'antd';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import type { DetectionTarget, RestorePreview, SettingsUpdate, WorkspaceSettings } from '../../bindings/relayloom/internal/desktop/models';
@@ -13,7 +14,7 @@ import { defaultDetectionTargets, draftChanged } from '../../shared/presentation
 import { useAction, useDraftGuard, useWorkbench } from '../../shared/workbench';
 import { ConfirmImpactModal, DetailModal, SectionGroup } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button, Notice } from '../../ui/primitives';
+import { Button, Notice, Switch } from '../../ui/primitives';
 import { SettingsPage } from '../../ui/templates';
 import { AppearanceSetting } from './AppearanceSetting';
 import { KernelManagerCard } from './KernelManagerCard';
@@ -28,6 +29,7 @@ import {
 import { TargetManager } from './TargetManager';
 
 const settingsKey = queryKeys.workspaceSettings();
+const integrationKey = queryKeys.desktopIntegration();
 const defaultDetectionUrl = 'https://www.gstatic.com/generate_204';
 
 function toDraft(settings: WorkspaceSettings): SettingsUpdate {
@@ -94,6 +96,10 @@ export function WorkspaceSettingsPanel() {
   const wb = useWorkbench();
   const action = useAction(queryScope.workspace, queryScope.subscription);
   const settings = useQuery({ queryKey: settingsKey, queryFn: () => read(WorkspaceService.GetSettings()) });
+  const integration = useQuery({
+    queryKey: integrationKey,
+    queryFn: () => read(WorkspaceService.GetDesktopIntegration()),
+  });
   // The gateway owns the listener, so the page reads its snapshot instead of
   // the saved port and toggles external access through the hook's actions.
   const gateway = useGatewayStatus();
@@ -101,6 +107,7 @@ export function WorkspaceSettingsPanel() {
   const [notice, setNotice] = useState('');
   const [license, setLicense] = useState<string>();
   const [managingTargets, setManagingTargets] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [quitCard, setQuitCard] = useState<ConfirmCard>();
   const draft = useSettingsDraft(settings.data);
   const value = draft.value;
@@ -155,6 +162,7 @@ export function WorkspaceSettingsPanel() {
         notice={
           <>
             {action.notice}
+            {integration.error != null && <Notice tone="error" title={failureMessage(integration.error)} />}
             {draft.error != null && <Notice tone="error" title={failureMessage(draft.error)} />}
             {notice && <Notice tone="success" title={notice} closable onClose={() => setNotice('')} />}
           </>
@@ -164,7 +172,42 @@ export function WorkspaceSettingsPanel() {
       >
         {value && (
           <>
-            <GeneralSettingsSection value={value} update={draft.update}>
+            <GeneralSettingsSection
+              value={value}
+              update={draft.update}
+              after={(
+                <>
+                  <SettingRow
+                    label={t('settings.desktop.startMenu.label')}
+                    description={t('settings.desktop.startMenu.description')}
+                  >
+                    <Switch
+                      checked={Boolean(integration.data?.startMenuShortcut)}
+                      disabled={integration.isPending || integration.isError || action.busy}
+                      ariaLabel={t('settings.desktop.startMenu.label')}
+                      onChange={(next) => action.run(async () => {
+                        const updated = await read(WorkspaceService.SetStartMenuShortcut(next));
+                        client.setQueryData(integrationKey, updated);
+                      })}
+                    />
+                  </SettingRow>
+                  <SettingRow
+                    label={t('settings.desktop.autoStart.label')}
+                    description={t('settings.desktop.autoStart.description')}
+                  >
+                    <Switch
+                      checked={Boolean(integration.data?.autoStart)}
+                      disabled={integration.isPending || integration.isError || action.busy}
+                      ariaLabel={t('settings.desktop.autoStart.label')}
+                      onChange={(next) => action.run(async () => {
+                        const updated = await read(WorkspaceService.SetAutoStart(next));
+                        client.setQueryData(integrationKey, updated);
+                      })}
+                    />
+                  </SettingRow>
+                </>
+              )}
+            >
               <AppearanceSetting />
             </GeneralSettingsSection>
 
@@ -194,6 +237,7 @@ export function WorkspaceSettingsPanel() {
                 const result = await read(WorkspaceService.RestorePreview());
                 if (!result.cancelled && result.token) setPreview(result);
               }))}
+              onCleanupTraces={() => wb.guard(() => setCleanupOpen(true))}
             />
 
             <SectionGroup title={t('settings.about.title')} surface="card">
@@ -272,6 +316,41 @@ export function WorkspaceSettingsPanel() {
       )}
 
       <ConfirmImpactModal card={quitCard} close={() => setQuitCard(undefined)} />
+
+      {cleanupOpen && (
+        <DetailModal
+          title={t('settings.desktop.cleanup.title')}
+          okText={t('settings.desktop.cleanup.confirm')}
+          initial={false}
+          close={() => setCleanupOpen(false)}
+          save={async (revealDataDir) => {
+            try {
+              const updated = await read(WorkspaceService.CleanupSystemTraces(revealDataDir));
+              client.setQueryData(integrationKey, updated);
+              setCleanupOpen(false);
+              if (revealDataDir) {
+                await read(WorkspaceService.RequestQuit());
+                return;
+              }
+              setNotice(t('settings.desktop.cleanup.done'));
+            } finally {
+              await client.invalidateQueries({ queryKey: integrationKey });
+            }
+          }}
+        >
+          {(revealDataDir, setRevealDataDir) => (
+            <div className="form-stack">
+              <Notice tone="warning" title={t('settings.desktop.cleanup.warning')} />
+              <Checkbox
+                checked={revealDataDir}
+                onChange={(event) => setRevealDataDir(event.target.checked)}
+              >
+                {t('settings.desktop.cleanup.revealDataDir')}
+              </Checkbox>
+            </div>
+          )}
+        </DetailModal>
+      )}
     </>
   );
 }

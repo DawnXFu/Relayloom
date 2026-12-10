@@ -54,14 +54,20 @@ try {
     }
     $stage = Join-Path $buildRoot ('stage-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
+    $licensesInjected = $false
     try {
         # The resource stamp is a release concern: a build leaves the tracked
         # icon and version resource files exactly as the checkout has them.
+        if (Test-RelayloomEmbeddedLicenseFilesClean) {
+            $licensesInjected = $true
+            Set-EmbeddedLicenses
+        }
         Build-RelayloomBinary -OutFile (Join-Path $stage 'relayloom.exe') -AppLabel $displayVersion
-        New-PortableLayout -Directory $stage -DisplayVersion $displayVersion -Zip:$Zip -Development
+        New-PortableLayout -Directory $stage -DisplayVersion $displayVersion -Zip:$Zip
         Publish-PortableLayout -Stage $stage -Destination $destination `
             -Payload (Get-RelayloomPayload -DisplayVersion $displayVersion -WithZip:$Zip)
     } finally {
+        if ($licensesInjected) { Restore-EmbeddedLicenses }
         Remove-BuildScratch $stage
     }
 

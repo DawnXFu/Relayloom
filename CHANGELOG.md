@@ -16,9 +16,9 @@ First release.
 - Target format compilers for Mihomo YAML, sing-box JSON, and URI / Base64 subscriptions.
 - Local loopback subscription delivery server with bearer token authentication.
 - Optional on-demand connectivity probing with user-managed external kernels (sing-box, Mihomo, Xray-core).
-- Bilingual Chinese / English UI, system tray support, `--tray` silent tray startup flag, single-instance guard, and embedded Windows PE version metadata & application manifest.
-- Automated Windows portable ZIP and Inno Setup installer packaging with GitHub Release workflow.
+- Bilingual Chinese / English UI, system tray support, `--tray` silent tray startup flag, in-app Start Menu shortcut & Windows startup management with automatic path self-healing, single-instance guard, embedded licenses, and embedded Windows PE version metadata & application manifest.
+- Automated single-file Windows portable ZIP packaging with GitHub Release workflow.
 
 ### Release notes
-- Windows x64 installer (`relayloom-v0.1.0-windows-x64-setup.exe`) and portable archive (`relayloom-v0.1.0-windows-x64.zip`). The binaries are unsigned; Windows SmartScreen may warn on first launch.
-- Release artifacts are assembled by `scripts/package-windows.ps1` from the committed `VERSION` (currently `0.1.0`); `SHA256SUMS.txt` covers every file in the portable layout.
+- Windows x64 single-file portable archive (`relayloom-v0.1.0-windows-x64.zip`, containing only `relayloom.exe` with embedded `LICENSE` and `THIRD_PARTY_LICENSES.md`). The binary is unsigned; Windows SmartScreen may warn on first launch.
+- Release artifacts are assembled by `scripts/package-windows.ps1` from the committed `VERSION` (currently `0.1.0`); `SHA256SUMS.txt` covers `relayloom.exe` and the portable archive.

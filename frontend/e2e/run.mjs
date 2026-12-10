@@ -304,6 +304,27 @@ try {
     'saved subscription port survives leaving settings');
   });
 
+  await test('Desktop lifecycle · Start Menu, autostart toggles, and cleanup modal', async () => {
+    await nav('设置');
+    const switchChecked = (label) => browser.evaluate((rowLabel) => {
+      const row = [...document.querySelectorAll('.setting-row')].find((el) => el.innerText.includes(rowLabel));
+      return row?.querySelector('button[role="switch"]')?.getAttribute('aria-checked') ?? null;
+    }, label);
+    assert.equal(await switchChecked('开始菜单快捷方式'), 'false');
+    assert.equal(await switchChecked('开机自动启动'), 'false');
+    await click('button[role="switch"]', '', '.setting-row', '开始菜单快捷方式');
+    await eventually(async () => (await switchChecked('开始菜单快捷方式')) === 'true', 'Start Menu shortcut toggled on');
+    await click('button[role="switch"]', '', '.setting-row', '开机自动启动');
+    await eventually(async () => (await switchChecked('开机自动启动')) === 'true', 'Auto-start toggled on');
+    await click('button', '清理', '.setting-row', '清理系统痕迹');
+    await waitText('将移除开始菜单快捷方式与开机自启注册表项。不会自动删除本地工作区数据。', '[role="dialog"]');
+    await click('button', '确认清理', '[role="dialog"]');
+    await waitText('已清理开始菜单快捷方式与开机自启项。');
+    await eventually(async () =>
+      (await switchChecked('开始菜单快捷方式')) === 'false' && (await switchChecked('开机自动启动')) === 'false',
+    'Cleanup resets both desktop lifecycle switches');
+  });
+
   await test('i18n · Chinese → English → Chinese, without raw keys', async () => {
     await nav('设置');
     await settingsLanguage('界面语言', 'English');

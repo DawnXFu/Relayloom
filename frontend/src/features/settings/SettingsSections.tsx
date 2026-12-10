@@ -61,10 +61,11 @@ export function SettingRow({ label, description, onClick, danger, buttonRole = t
 }
 
 /** Language and close-behaviour preferences. */
-export function GeneralSettingsSection({ value, update, children }: {
+export function GeneralSettingsSection({ value, update, children, after }: {
   value: SettingsUpdate;
   update: (next: SettingsUpdate) => void;
   children?: ReactNode;
+  after?: ReactNode;
 }) {
   const { setLocale } = useI18n();
   return (
@@ -96,6 +97,7 @@ export function GeneralSettingsSection({ value, update, children }: {
           onChange={(next) => update({ ...value, closeBehavior: next })}
         />
       </SettingRow>
+      {after}
     </SectionGroup>
   );
 }
@@ -309,12 +311,13 @@ export function GeoSettingsSection({ geo, updateGeo }: {
   );
 }
 
-/** Data-directory, backup and restore actions. */
-export function DataSettingsSection({ busy, onOpenDir, onBackup, onRestore }: {
+/** Data-directory, backup, restore and system-trace cleanup actions. */
+export function DataSettingsSection({ busy, onOpenDir, onBackup, onRestore, onCleanupTraces }: {
   busy: boolean;
   onOpenDir: () => void;
   onBackup: () => void;
   onRestore: () => void;
+  onCleanupTraces: () => void;
 }) {
   return (
     <SectionGroup title={t('settings.data.title')} surface="card">
@@ -327,6 +330,25 @@ export function DataSettingsSection({ busy, onOpenDir, onBackup, onRestore }: {
       </SettingRow>
       <SettingRow label={t('settings.data.restore.label')} description={t('settings.data.restore.description')} onClick={onRestore}>
         <RightOutlined className="setting-chevron" />
+      </SettingRow>
+      <SettingRow
+        label={t('settings.desktop.cleanup.label')}
+        description={t('settings.desktop.cleanup.description')}
+        danger
+        buttonRole={false}
+        onClick={onCleanupTraces}
+      >
+        <Button
+          variant="danger"
+          size="sm"
+          disabled={busy}
+          onClick={(event) => {
+            event.stopPropagation();
+            onCleanupTraces();
+          }}
+        >
+          {t('settings.desktop.cleanup.button')}
+        </Button>
       </SettingRow>
     </SectionGroup>
   );

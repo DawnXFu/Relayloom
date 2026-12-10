@@ -101,6 +101,7 @@ type WorkspaceService struct {
 	kernelManager          *kernel.Manager
 	background             backgroundServices
 	closeToTray            atomic.Bool
+	integration            *platform.DesktopIntegration
 	// OnLanguageChanged refreshes native chrome (tray menu) after the language
 	// preference changes. It is a field, not a method, so it never becomes a
 	// binding the frontend cannot call.

@@ -10,7 +10,7 @@ if (process.platform !== 'win32') {
 }
 if (process.env.CI !== 'true' && process.env.RELAYLOOM_DESKTOP_SMOKE_ALLOW_REAL_WORKSPACE !== '1') {
   throw new Error(
-    'Refusing to launch packaged relayloom.exe outside CI: it writes to %LOCALAPPDATA%\\Relayloom-v2. ' +
+    'Refusing to launch packaged relayloom.exe outside CI: it writes to %LOCALAPPDATA%\\Relayloom. ' +
     'Run on GitHub Actions (windows-latest), or set RELAYLOOM_DESKTOP_SMOKE_ALLOW_REAL_WORKSPACE=1 inside a disposable environment.',
   );
 }
@@ -158,7 +158,7 @@ try {
   await app.click('button', saveLabel);
   await eventually(async () => !await app.element('button', saveLabel), 'settings save completed', 15000);
 
-  const dbPath = join(process.env.LOCALAPPDATA ?? '', 'Relayloom-v2', 'workspace.sqlite');
+  const dbPath = join(process.env.LOCALAPPDATA ?? '', 'Relayloom', 'workspace.sqlite');
   assert.ok(existsSync(dbPath) && statSync(dbPath).size > 0, `Expected real SQLite workspace at ${dbPath}`);
   console.log(`PASS Save setting via real Wails bridge (switched to ${targetLocale}, workspace.sqlite verified)`);
 

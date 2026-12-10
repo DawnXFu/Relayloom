@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"relayloom/internal/domain/detection"
+	"relayloom/internal/infrastructure/platform"
 	"relayloom/internal/infrastructure/sqlite"
 )
 
@@ -23,9 +24,11 @@ func TestWorkspaceServiceAllowlist(t *testing.T) {
 		}
 	}
 	expected := []string{
-		"Backup", "CancelKernelInstall", "ClearLogs", "CloseToTray", "GetLicenseSummary", "GetSettings",
+		"Backup", "CancelKernelInstall", "CleanupSystemTraces", "ClearLogs", "CloseToTray",
+		"GetDesktopIntegration", "GetLicenseSummary", "GetSettings",
 		"InstallOfficialKernel", "ListKernelAdapters", "ListLogs", "OpenDataDir",
-		"PickLocalKernel", "RequestQuit", "RestoreConfirm", "RestorePreview", "SetActiveKernel",
+		"PickLocalKernel", "RequestQuit", "RestoreConfirm", "RestorePreview",
+		"SetActiveKernel", "SetAutoStart", "SetStartMenuShortcut",
 		"TrustLocalKernel", "UninstallKernel", "UpdateSettings",
 	}
 	if !slices.Equal(names, expected) {
@@ -470,5 +473,85 @@ func TestLegacyWorkspaceDefaultEndpointBecomesTestURL(t *testing.T) {
 	runtime.DefaultEndpointID = "default"
 	if got := runtime.testURL(); got != defaultTestURL {
 		t.Fatalf("default endpoint should fall back to built-in URL: %q", got)
+	}
+}
+
+type fakeRunKeyStore struct {
+	values map[string]string
+}
+
+func (f *fakeRunKeyStore) Get(name string) (string, bool, error) {
+	v, ok := f.values[name]
+	return v, ok, nil
+}
+
+func (f *fakeRunKeyStore) Set(name, value string) error {
+	f.values[name] = value
+	return nil
+}
+
+func (f *fakeRunKeyStore) Delete(name string) error {
+	delete(f.values, name)
+	return nil
+}
+
+func TestWorkspaceDesktopIntegrationAndCleanup(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	shortcutDir := t.TempDir()
+	exePath := filepath.Join(t.TempDir(), "relayloom.exe")
+	if err := os.WriteFile(exePath, []byte("stub"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	workspace, err := sqlite.OpenWorkspace(ctx, filepath.Join(t.TempDir(), "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workspace.Close()
+
+	store := &fakeRunKeyStore{values: map[string]string{}}
+	svc := NewWorkspaceServiceWithDir(workspace, dataDir)
+	svc.integration = platform.NewDesktopIntegration(shortcutDir, store, func() (string, error) { return exePath, nil })
+
+	var revealed string
+	origReveal := platform.RevealInExplorer
+	platform.RevealInExplorer = func(path string) error {
+		revealed = path
+		return nil
+	}
+	t.Cleanup(func() { platform.RevealInExplorer = origReveal })
+
+	initial := requireGenerationResult(t, svc.GetDesktopIntegration(ctx))
+	if initial.StartMenuShortcut || initial.AutoStart {
+		t.Fatalf("expected disabled initial state, got %+v", initial)
+	}
+	afterShortcut := requireGenerationResult(t, svc.SetStartMenuShortcut(ctx, true))
+	if !afterShortcut.StartMenuShortcut || afterShortcut.AutoStart {
+		t.Fatalf("unexpected state after enabling shortcut: %+v", afterShortcut)
+	}
+	afterAutoStart := requireGenerationResult(t, svc.SetAutoStart(ctx, true))
+	if !afterAutoStart.StartMenuShortcut || !afterAutoStart.AutoStart {
+		t.Fatalf("unexpected state after enabling autostart: %+v", afterAutoStart)
+	}
+	afterCleanup := requireGenerationResult(t, svc.CleanupSystemTraces(ctx, true))
+	if afterCleanup.StartMenuShortcut || afterCleanup.AutoStart {
+		t.Fatalf("cleanup did not clear desktop integration: %+v", afterCleanup)
+	}
+	if revealed != dataDir {
+		t.Fatalf("expected dataDir %q to be revealed, got %q", dataDir, revealed)
+	}
+}
+
+func TestFormatEmbeddedLicenses(t *testing.T) {
+	if _, ok := formatEmbeddedLicenses("  ", "\n"); ok {
+		t.Fatal("expected empty embedded license bundle to report false")
+	}
+	text, ok := formatEmbeddedLicenses("MPL-2.0 TEXT", "## Third-party\nMIT")
+	if !ok {
+		t.Fatal("expected non-empty embedded license bundle to report true")
+	}
+	if !strings.Contains(text, "# Relayloom License (MPL-2.0)") || !strings.Contains(text, "MPL-2.0 TEXT") || !strings.Contains(text, "## Third-party") {
+		t.Fatalf("unexpected formatted embedded license bundle: %q", text)
 	}
 }

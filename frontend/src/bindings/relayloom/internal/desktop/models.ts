@@ -248,6 +248,15 @@ export interface DefinitionSummary {
     "recordIndex": number;
 }
 
+/**
+ * DesktopIntegrationStatus reports the current Windows Start Menu shortcut and
+ * login autostart registration state.
+ */
+export interface DesktopIntegrationStatus {
+    "startMenuShortcut": boolean;
+    "autoStart": boolean;
+}
+
 export interface DetectionScope {
     "scope": string;
     "subjectId"?: string;

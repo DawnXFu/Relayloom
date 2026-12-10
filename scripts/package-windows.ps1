@@ -8,7 +8,7 @@
     clean working tree, stamps the embedded PE resources with that version and
     leaves the checkout clean again once the artifacts are assembled.
 
-    It publishes nothing: no tag, no push, no GitHub Release. -Zip, -Installer and -Msix
+    It publishes nothing: no tag, no push, no GitHub Release. -Zip and -Msix
     only decide which artifact shapes land in release/.
 
     For a throwaway build of the current worktree use scripts/build-windows.ps1;
@@ -17,9 +17,7 @@
     Release version, x.y.z or x.y.z.w. Mandatory, and it must match VERSION.
     Pre-release suffixes are rejected; they belong to development builds.
 .PARAMETER Zip
-    Also produce relayloom-v<version>-windows-x64.zip.
-.PARAMETER Installer
-    Also produce the Windows x64 Inno Setup installer (relayloom-v<version>-windows-x64-setup.exe).
+    Also produce relayloom-v<version>-windows-x64.zip (containing only relayloom.exe).
 .PARAMETER Msix
     Also produce an unsigned MSIX when makeappx.exe is available.
 .PARAMETER OutDir
@@ -31,7 +29,6 @@
 param(
     [Parameter(Mandatory)][string]$Version,
     [switch]$Zip,
-    [switch]$Installer,
     [switch]$Msix,
     [string]$OutDir = 'release'
 )
@@ -44,6 +41,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Push-Location (Get-RelayloomRepoRoot)
 $buildRoot = $null
 $stamped = $false
+$licensesInjected = $false
 try {
     Assert-RelayloomWorkspace
     Assert-RelayloomBuildHost
@@ -55,7 +53,6 @@ try {
     # commit it claims to represent disagree.
     Assert-RelayloomTreeClean 'Release packaging'
 
-    $iscc = if ($Installer) { Get-InnoSetupCompiler } else { $null }
     $buildRoot = Initialize-RelayloomBuildRoot
     Invoke-FrontendBuild $buildRoot
     Assert-BindingsCurrent $buildRoot
@@ -66,15 +63,17 @@ try {
     $stage = Join-Path $buildRoot ('stage-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
-        Set-WindowsResourceStamp $versions.Windows
         $stamped = $true
+        Set-WindowsResourceStamp $versions.Windows
+        $licensesInjected = $true
+        Set-EmbeddedLicenses
         Build-RelayloomBinary -OutFile (Join-Path $stage 'relayloom.exe') -AppLabel $versions.Display
-        New-PortableLayout -Directory $stage -DisplayVersion $versions.Display -Zip:$Zip `
-            -Installer:$Installer -InnoSetupCompiler $iscc -WindowsVersion $versions.Windows
+        New-PortableLayout -Directory $stage -DisplayVersion $versions.Display -Zip:$Zip
         Publish-PortableLayout -Stage $stage -Destination $destination `
-            -Payload (Get-RelayloomPayload -DisplayVersion $versions.Display -WithInstaller:$Installer -WithMsix:$Msix -WithZip:$Zip)
+            -Payload (Get-RelayloomPayload -DisplayVersion $versions.Display -WithMsix:$Msix -WithZip:$Zip)
     } finally {
-        if ($stamped) { Restore-WindowsResourceStamp }
+        if ($licensesInjected) { Restore-EmbeddedLicenses; $licensesInjected = $false }
+        if ($stamped) { Restore-WindowsResourceStamp; $stamped = $false }
         Remove-BuildScratch $stage
     }
     Write-Output "Portable release: $destination"
@@ -93,6 +92,7 @@ try {
     Assert-RelayloomTreeClean 'Release packaging'
     Write-Output "Version: $($versions.Display) (PE $($versions.Windows)); nothing was tagged or published."
 } finally {
+    if ($licensesInjected) { Restore-EmbeddedLicenses }
     if ($stamped) { Restore-WindowsResourceStamp }
     Pop-Location
 }

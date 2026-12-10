@@ -283,7 +283,11 @@
     "err.workspace.settingsSaveFailed": "无法保存工作区设置。",
     "err.workspace.staleConfirmation": "工作区已更改或确认已过期，请重新预览。",
     "err.workspace.workspaceUnavailable": "无法读取工作区设置。",
+    "err.workspacetools.autoStartUpdateFailed": "无法更新开机自启设置。",
+    "err.workspacetools.cleanupFailed": "无法清理系统快捷方式或自启项。",
+    "err.workspacetools.integrationReadFailed": "无法读取系统集成状态。",
     "err.workspacetools.openFailed": "无法打开数据目录。",
+    "err.workspacetools.shortcutUpdateFailed": "无法更新开始菜单快捷方式。",
     "err.workspacetools.workspaceUnavailable": "数据目录不可用。"
   },
   "en-US": {
@@ -570,7 +574,11 @@
     "err.workspace.settingsSaveFailed": "Cannot save the workspace settings.",
     "err.workspace.staleConfirmation": "The workspace has changed or the confirmation has expired. Preview again.",
     "err.workspace.workspaceUnavailable": "Cannot read the workspace settings.",
+    "err.workspacetools.autoStartUpdateFailed": "Cannot update the Windows startup entry.",
+    "err.workspacetools.cleanupFailed": "Cannot clean up system shortcuts or startup entries.",
+    "err.workspacetools.integrationReadFailed": "Cannot read desktop integration state.",
     "err.workspacetools.openFailed": "Cannot open the data directory.",
+    "err.workspacetools.shortcutUpdateFailed": "Cannot update the Start Menu shortcut.",
     "err.workspacetools.workspaceUnavailable": "The data directory is unavailable."
   }
 }

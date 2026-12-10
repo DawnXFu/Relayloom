@@ -18,6 +18,15 @@ export function CancelKernelInstall(adapterID: string): $CancellablePromise<$mod
 }
 
 /**
+ * CleanupSystemTraces removes the Start Menu shortcut and autostart registry
+ * entry. When revealDataDir is true and the data directory exists, Explorer is
+ * opened with the data directory selected so the user can delete it after quitting.
+ */
+export function CleanupSystemTraces(revealDataDir: boolean): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.CleanupSystemTraces", revealDataDir);
+}
+
+/**
  * ClearLogs empties only the in-memory view. Business objects, diagnostics and
  * persisted detection results are untouched.
  */
@@ -35,9 +44,18 @@ export function CloseToTray(): $CancellablePromise<boolean> {
 }
 
 /**
- * GetLicenseSummary returns the bundled third-party license text for the
- * settings dialog. Reads are capped and fall back to a short built-in notice in
- * development where the packaged file is absent.
+ * GetDesktopIntegration returns whether the Start Menu shortcut and login
+ * autostart entry are currently enabled.
+ */
+export function GetDesktopIntegration(): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetDesktopIntegration");
+}
+
+/**
+ * GetLicenseSummary returns the license and third-party notice text for the
+ * settings dialog. Release and scripted builds embed LICENSE and the generated
+ * THIRD_PARTY_LICENSES.md directly into relayloom.exe; uninjected development
+ * runs fall back to nearby files and then to a short built-in notice.
  */
 export function GetLicenseSummary(): $CancellablePromise<$models.Result<string>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.GetLicenseSummary");
@@ -100,6 +118,20 @@ export function RestorePreview(): $CancellablePromise<$models.Result<$models.Res
 
 export function SetActiveKernel(adapterID: string): $CancellablePromise<$models.Result<$models.WorkspaceSettings>> {
     return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetActiveKernel", adapterID);
+}
+
+/**
+ * SetAutoStart creates or removes Relayloom's HKCU Run autostart (--tray) entry.
+ */
+export function SetAutoStart(enabled: boolean): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetAutoStart", enabled);
+}
+
+/**
+ * SetStartMenuShortcut creates or removes Relayloom's Start Menu shortcut.
+ */
+export function SetStartMenuShortcut(enabled: boolean): $CancellablePromise<$models.Result<$models.DesktopIntegrationStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.WorkspaceService.SetStartMenuShortcut", enabled);
 }
 
 export function TrustLocalKernel(req: $models.TrustLocalKernelRequest): $CancellablePromise<$models.Result<$models.KernelAdapterStatus>> {

@@ -17,6 +17,13 @@ $script:RelayloomResourceFiles = @(
     'cmd/relayloom/tray_icon.png',
     'frontend/src/assets/logo.png'
 )
+# Build/release scripts populate these tracked placeholders before `go build` so
+# LICENSE and THIRD_PARTY_LICENSES.md are embedded into relayloom.exe, then
+# restore them to HEAD in a finally block.
+$script:RelayloomEmbeddedLicenseFiles = @(
+    'internal/desktop/embedded_licenses/LICENSE',
+    'internal/desktop/embedded_licenses/THIRD_PARTY_LICENSES.md'
+)
 
 function Get-RelayloomRepoRoot { $script:RelayloomRepoRoot }
 function Get-RelayloomBuildRoot { $script:RelayloomBuildRoot }
@@ -118,6 +125,12 @@ function Test-RelayloomResourceFilesClean {
     return $status.Count -eq 0
 }
 
+function Test-RelayloomEmbeddedLicenseFilesClean {
+    $status = @(& git status --porcelain -- $script:RelayloomEmbeddedLicenseFiles)
+    if ($LASTEXITCODE -ne 0) { throw 'git status failed; this must run inside the repository.' }
+    return $status.Count -eq 0
+}
+
 function Assert-RelayloomTreeClean([string]$Purpose) {
     $status = @(& git status --porcelain)
     if ($status.Count -ne 0) {
@@ -211,6 +224,19 @@ function Restore-WindowsResourceStamp {
     if ($LASTEXITCODE -ne 0) { throw 'Could not restore the stamped Windows resource files.' }
 }
 
+function Set-EmbeddedLicenses {
+    if (!(Test-Path -LiteralPath 'LICENSE')) { throw 'Missing root LICENSE file.' }
+    $embedDir = Join-Path $script:RelayloomRepoRoot 'internal/desktop/embedded_licenses'
+    New-Item -ItemType Directory -Path $embedDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $script:RelayloomRepoRoot 'LICENSE') -Destination (Join-Path $embedDir 'LICENSE') -Force
+    Write-ThirdPartyLicenses (Join-Path $embedDir 'THIRD_PARTY_LICENSES.md')
+}
+
+function Restore-EmbeddedLicenses {
+    & git restore --source=HEAD -- $script:RelayloomEmbeddedLicenseFiles
+    if ($LASTEXITCODE -ne 0) { throw 'Could not restore the embedded license placeholder files.' }
+}
+
 # Compiles the desktop binary. AppLabel is what the tray reports, so a
 # development build never shows a release version it does not have.
 function Build-RelayloomBinary([string]$OutFile, [string]$AppLabel) {
@@ -284,67 +310,21 @@ function Write-ThirdPartyLicenses([string]$Destination) {
 }
 
 # Writes the distributable layout (binary already in place):
-# LICENSE, README.txt, THIRD_PARTY_LICENSES.md, SHA256SUMS.txt, optional zip and optional installer.
+# relayloom.exe, optional single-exe zip, and SHA256SUMS.txt.
+# LICENSE and THIRD_PARTY_LICENSES.md are embedded inside relayloom.exe.
 function New-PortableLayout(
     [string]$Directory,
     [string]$DisplayVersion,
-    [switch]$Zip,
-    [switch]$Installer,
-    [string]$InnoSetupCompiler,
-    [string]$WindowsVersion,
-    [switch]$Development
+    [switch]$Zip
 ) {
-    if (!(Test-Path -LiteralPath 'LICENSE')) { throw 'Missing root LICENSE file.' }
-    if (!(Test-Path -LiteralPath (Join-Path $Directory 'relayloom.exe'))) { throw "relayloom.exe missing from $Directory" }
-    Copy-Item -LiteralPath LICENSE -Destination (Join-Path $Directory 'LICENSE')
-    $readme = if ($Development) {
-        @"
-Relayloom $DisplayVersion (Windows x64 development build)
-
-This is a local build of the current worktree. It is not a release: its PE
-version resource is whatever the checkout carries, and the tray reports the
-commit it was built from. Do not distribute it.
-
-Run relayloom.exe from this directory. Relayloom is licensed under the Mozilla
-Public License 2.0 (MPL-2.0; see LICENSE). The application uses the installed
-Microsoft Edge WebView2 Runtime and stores its workspace under
-%LOCALAPPDATA%\Relayloom-v2.
-"@
-    } else {
-        @"
-Relayloom $DisplayVersion (Windows x64)
-
-Launch relayloom.exe from the Start Menu or this directory. Relayloom is licensed under the Mozilla
-Public License 2.0 (MPL-2.0; see LICENSE). The application uses the installed
-Microsoft Edge WebView2 Runtime and stores its workspace under
-%LOCALAPPDATA%\Relayloom-v2. Closing the window keeps it running in the tray.
-Use Settings or the tray's Quit command to stop the local subscription listener.
-
-Source import, configuration authoring, target export (Mihomo YAML, sing-box
-JSON, URI/Base64), and local subscription delivery work without any external
-proxy kernel. No third-party kernel binary is bundled in this package.
-
-For optional in-app active connectivity probing, open Settings to download an
-official pinned kernel (sing-box, Mihomo, or Xray-core) on demand or import and
-explicitly trust a local executable into %LOCALAPPDATA%\Relayloom-v2\kernels\.
-
-SHA256SUMS.txt lists the SHA-256 checksums of the distributed files.
-"@
-    }
-    $readme | Set-Content -LiteralPath (Join-Path $Directory 'README.txt') -Encoding utf8
-    Write-ThirdPartyLicenses (Join-Path $Directory 'THIRD_PARTY_LICENSES.md')
-    $sumTargets = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md')
+    $exePath = Join-Path $Directory 'relayloom.exe'
+    if (!(Test-Path -LiteralPath $exePath)) { throw "relayloom.exe missing from $Directory" }
+    $sumTargets = @('relayloom.exe')
     if ($Zip) {
         $zipName = "relayloom-v$DisplayVersion-windows-x64.zip"
         $zipPath = Join-Path $Directory $zipName
-        Compress-Archive -Path ($sumTargets | ForEach-Object { Join-Path $Directory $_ }) -DestinationPath $zipPath -Force
+        Compress-Archive -Path $exePath -DestinationPath $zipPath -Force
         $sumTargets += $zipName
-    }
-    if ($Installer) {
-        $installerBase = "relayloom-v$DisplayVersion-windows-x64-setup"
-        New-WindowsInstaller -Compiler $InnoSetupCompiler -SourceDir $Directory -OutDir $Directory `
-            -DisplayVersion $DisplayVersion -WindowsVersion $WindowsVersion -BaseName $installerBase
-        $sumTargets += "$installerBase.exe"
     }
     $sums = foreach ($name in $sumTargets) {
         $hash = Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Directory $name)
@@ -423,7 +403,7 @@ function Publish-PortableLayout([string]$Stage, [string]$Destination, [string[]]
         $unexpected = $existing | Where-Object {
             ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $_.PSIsContainer -or
-            ($_.Name -notin $Payload -and $_.Name -notmatch '^relayloom.*(\.(zip|msix)|-setup\.exe)$')
+            ($_.Name -notin $Payload -and $_.Name -notmatch '^relayloom.*\.(zip|msix)$')
         }
         if ($unexpected) {
             $names = ($unexpected | ForEach-Object Name) -join ', '
@@ -473,8 +453,7 @@ function New-UnsignedMsix([string]$MakeAppx, [string]$Portable, [string]$Output,
     $stage = Join-Path $script:RelayloomBuildRoot ('msix-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
-        Copy-Item -LiteralPath (Join-Path $Portable 'relayloom.exe'), (Join-Path $Portable 'LICENSE'),
-            (Join-Path $Portable 'README.txt'), (Join-Path $Portable 'THIRD_PARTY_LICENSES.md') -Destination $stage
+        Copy-Item -LiteralPath (Join-Path $Portable 'relayloom.exe') -Destination $stage
         Add-Type -AssemblyName System.Drawing.Common
         $masterIcon = [Drawing.Image]::FromFile((Join-Path $script:RelayloomRepoRoot 'assets/icon.png'))
         try {
@@ -540,47 +519,10 @@ function Get-MakeAppx {
     return $makeAppx
 }
 
-# Resolves Inno Setup 6 compiler (ISCC.exe) from PATH or standard install locations.
-function Get-InnoSetupCompiler {
-    $candidates = [Collections.Generic.List[string]]::new()
-    $cmd = (Get-Command iscc.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-    if ($cmd) { $candidates.Add($cmd) }
-    foreach ($root in @("${env:LOCALAPPDATA}\Programs\Inno Setup 6", "${env:ProgramFiles(x86)}\Inno Setup 6", "${env:ProgramFiles}\Inno Setup 6")) {
-        if ($root) { $candidates.Add((Join-Path $root 'ISCC.exe')) }
-    }
-    $iscc = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
-    if (!$iscc) {
-        throw 'Inno Setup 6 (ISCC.exe) not found. Install it with: winget install --id JRSoftware.InnoSetup'
-    }
-    if ((Get-AuthenticodeSignature -LiteralPath $iscc).Status -ne 'Valid') { throw "ISCC signature is not valid: $iscc" }
-    return $iscc
-}
-
-function New-WindowsInstaller(
-    [string]$Compiler,
-    [string]$SourceDir,
-    [string]$OutDir,
-    [string]$DisplayVersion,
-    [string]$WindowsVersion,
-    [string]$BaseName
-) {
-    $iss = Join-Path $script:RelayloomRepoRoot 'packaging/windows/relayloom.iss'
-    if (!(Test-Path -LiteralPath $iss)) { throw "Missing Inno Setup definition: $iss" }
-    & $Compiler /Qp `
-        "/DMyAppVersion=$DisplayVersion" `
-        "/DMyWinVersion=$WindowsVersion" `
-        "/DMySourceDir=$SourceDir" `
-        "/DMyOutputDir=$OutDir" `
-        "/DMyOutputBaseFilename=$BaseName" `
-        $iss
-    if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
-}
-
 # The payload names a portable directory may contain; anything else means the
 # destination was not written by this flow and must not be replaced.
-function Get-RelayloomPayload([string]$DisplayVersion, [switch]$WithInstaller, [switch]$WithMsix, [switch]$WithZip) {
-    $payload = @('relayloom.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_LICENSES.md', 'SHA256SUMS.txt')
-    if ($WithInstaller) { $payload += "relayloom-v$DisplayVersion-windows-x64-setup.exe" }
+function Get-RelayloomPayload([string]$DisplayVersion, [switch]$WithMsix, [switch]$WithZip) {
+    $payload = @('relayloom.exe', 'SHA256SUMS.txt')
     if ($WithMsix) { $payload += 'relayloom-windows-x64.msix' }
     if ($WithZip) { $payload += "relayloom-v$DisplayVersion-windows-x64.zip" }
     return $payload

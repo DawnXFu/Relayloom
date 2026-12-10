@@ -53,9 +53,9 @@ definition in their own formats.
 
 ## Download & quick start
 
-Relayloom ships as both a Windows x64 **installer** and a **portable build** (requires the WebView2 runtime, pre-installed on Windows 11):
+Relayloom ships as a single-file Windows x64 portable archive (requires the WebView2 runtime, pre-installed on Windows 11):
 
-1. **Download & run**: grab `relayloom-v*-windows-x64-setup.exe` from GitHub Releases (adds Start Menu search, optional tray autostart, and standard Windows uninstall with optional data cleanup), or unzip the portable archive `relayloom-v*-windows-x64.zip` and run `relayloom.exe`. Workspace data lives in `%LOCALAPPDATA%\Relayloom-v2`. *(Unsigned build, so SmartScreen may prompt on first launch.)*
+1. **Download & run**: grab `relayloom-v*-windows-x64.zip` from GitHub Releases, extract the single `relayloom.exe` anywhere, and run it. Workspace data lives in `%LOCALAPPDATA%\Relayloom`. You can enable the Start Menu shortcut, silent tray autostart (`--tray`), or clean up system traces directly in **Settings**; if you move `relayloom.exe`, any enabled shortcut or startup entry updates automatically on launch. *(Unsigned build, so SmartScreen may prompt on first launch.)*
 2. **Import sources**: add your subscription URLs, node links or existing configs under **Sources & Nodes**.
 3. **Compose & deliver**: pick the nodes, rules and routing / DNS policies under **Configurations**, check the client formats you want to deliver, save, and copy the generated subscription URLs into your clients.
 
@@ -82,7 +82,7 @@ npm test --prefix frontend
 
 # Package a release: explicit version, clean worktree, writes release/
 # Assembly only — no tag, no push, no GitHub Release
-./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Installer
+./scripts/package-windows.ps1 -Version <x.y.z> -Zip
 
 # Optionally also produce an unsigned MSIX (needs makeappx from the Windows SDK)
 ./scripts/package-windows.ps1 -Version <x.y.z> -Zip -Msix
@@ -136,7 +136,6 @@ node locales/merge.mjs
 | `locales/` | Shared Chinese / English dictionaries (see [locales/README.md](locales/README.md)) |
 | `assets/screenshots/` | README screenshots generated from the frontend mock workspace |
 | `scripts/` | Testing, Windows PE resource generation and packaging scripts |
-| `packaging/` | Per-platform installer definitions and distribution assets (`windows/`) |
 | `licenses/` | Third-party license notices |
 
 ## How it relates to other tools
@@ -150,4 +149,4 @@ node locales/merge.mjs
 - [Contributing guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [Code of conduct](CODE_OF_CONDUCT.md)
-- License: [MPL-2.0](LICENSE) (`THIRD_PARTY_LICENSES.md` and `SHA256SUMS.txt` ship in each release archive)
+- License: [MPL-2.0](LICENSE) (`LICENSE` and `THIRD_PARTY_LICENSES.md` are embedded inside `relayloom.exe`; `SHA256SUMS.txt` ships alongside the release archive)
