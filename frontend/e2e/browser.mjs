@@ -25,12 +25,12 @@ export async function eventually(check, description, timeout = 8000) {
   throw new Error(`Timed out: ${description}`);
 }
 
-export async function connectDevTools(port, { targetTimeout = 15000 } = {}) {
+export async function connectDevTools(port, { targetTimeout = 15000, match = () => true } = {}) {
   const page = await eventually(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json/list`).catch(() => null);
     if (!response?.ok) return null;
     const targets = await response.json().catch(() => []);
-    return targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl) ?? null;
+    return targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl && match(target)) ?? null;
   }, `DevTools page target on port ${port}`, targetTimeout);
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
