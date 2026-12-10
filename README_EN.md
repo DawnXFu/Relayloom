@@ -4,11 +4,12 @@
 
 # Relayloom
 
-**An open-source, local-first proxy configuration workbench**
+**An open-source, local-first Windows proxy configuration workbench**
 
-Sources, nodes, proxy groups, rule sets, routing and DNS policies are maintained as
-independent parts, composed per configuration, and compiled into validated artifacts
-your clients can import directly.
+No server to self-host and no third-party converter: sources, nodes, proxy groups,
+rule sets, routing and DNS policies are maintained as independent parts, composed per
+configuration, and compiled into validated Mihomo (Clash), sing-box, and URI / Base64
+artifacts your clients can import directly.
 
 [简体中文](README.md) · English
 
@@ -141,7 +142,7 @@ node locales/merge.mjs
 ## How it relates to other tools
 
 - **Versus proxy clients** (Clash Verge Rev, FlClash, mihomo-party, sing-box, etc.): clients run the core, set the system proxy and forward traffic; Relayloom sits upstream and keeps their configurations in order.
-- **Versus subscription converters** (such as Sub-Store): converters focus on turning one subscription into another; Relayloom treats rules, groups, routing and DNS policies as durable local assets that survive subscription refreshes and feed multiple clients from one definition.
+- **Versus subscription converters** (such as Sub-Store, subconverter, and sublink-worker): converters typically require self-hosting a service or sending subscriptions to a third-party backend, relying on override scripts for one-shot format conversion; Relayloom is a zero-deploy native desktop app with a visual GUI — no server to host and no scripts to debug — treating rules, groups, routing and DNS policies as durable local assets that survive subscription refreshes and feed multiple clients from one definition.
 
 ## Community & license
 
