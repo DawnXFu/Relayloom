@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+- **Mihomo QUIC/UDP direct leak prevention**: Generated Mihomo configurations now enable domain sniffing (`sniffer` for HTTP, TLS, and QUIC with `force-dns-mapping` and `parse-pure-ip`) and default proxy `udp: true` when unspecified (matching sing-box TCP+UDP takeover while keeping explicit `udp: false` nodes guarded by `,REJECT` rules and UDP DNS checks). Bumped Mihomo compiler output version to `3` so previously cached Mihomo artifacts republish automatically, and stripped `sniffer` from throwaway loopback probe configs.
+
+### Testing
+- Extended the packaged desktop smoke test (`frontend/e2e/desktop-smoke.mjs`) and release policy documentation (`CONTRIBUTING.md`) to verify that settings and the `%LOCALAPPDATA%\Relayloom` workspace survive launching `relayloom.exe` from a relocated directory.
+
+### Release notes
+- Windows x64 single-file portable archive (`relayloom-v0.1.1-windows-x64.zip`, containing only `relayloom.exe` with embedded `LICENSE` and `THIRD_PARTY_LICENSES.md`). The binary is unsigned; Windows SmartScreen may warn on first launch.
+- Release artifacts are assembled by `scripts/package-windows.ps1` from `VERSION` (`0.1.1`); `SHA256SUMS.txt` covers `relayloom.exe` and the portable archive.
+
 ## [0.1.0] - 2026-12-10
 
 First release.
