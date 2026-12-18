@@ -64,6 +64,7 @@ Release artifacts are a separate, explicitly versioned flow: `./scripts/package-
 - **Binary & package version**: Plain three-part SemVer (`x.y.z`) stored in `VERSION` and mirrored in `frontend/package.json` (`frontend/package-lock.json`). Windows PE resources map this to `x.y.z.0`. Pre-release suffixes are reserved for local development builds (`scripts/build-windows.ps1`, which reports `0.0.0-dev+<commit>`).
 - **Batched iteration**: Collect fixes and changes under `## [Unreleased]` in `CHANGELOG.md` without bumping `VERSION` on everyday commits. Bump `VERSION` only when cutting a release (`PATCH` for fixes/tweaks/pinned-kernel updates, `MINOR` for new capabilities/protocols/DB migrations, `MAJOR` for `1.0.0` stability and breaking changes).
 - **GitHub Releases**: Git tags follow `v<x.y.z>`, while GitHub Release titles include the release date (`Relayloom YYYY-MM-DD (v<x.y.z>)`).
+- **Workspace location**: All Windows releases use `%LOCALAPPDATA%\Relayloom` for the current Windows account. Keep this path stable across upgrades, launch modes, and moves of `relayloom.exe`. The packaged desktop smoke test checks that settings survive a launch from a different executable directory.
 - **Schema decoupling**: SQLite workspace migrations, rule-pack schemas, and compiler cache versions evolve independently of the app version.
 
 ## Pull Requests

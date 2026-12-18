@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { basename, join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { connectDevTools, eventually } from './browser.mjs';
 
 if (process.platform !== 'win32') {
@@ -72,13 +73,14 @@ function setCiWebViewPolicy(exeName, args) {
   };
 }
 
-async function launchDesktopApp() {
+async function launchDesktopApp(executable) {
   const port = await freeLoopbackPort();
   const extraArgs = [process.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, `--remote-debugging-port=${port}`]
     .filter(Boolean)
     .join(' ');
-  const clearPolicy = setCiWebViewPolicy(basename(exePath), extraArgs);
-  const child = spawn(exePath, [], {
+  const clearPolicy = setCiWebViewPolicy(basename(executable), extraArgs);
+  const child = spawn(executable, [], {
+    cwd: dirname(executable),
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: extraArgs },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -180,9 +182,10 @@ async function quitCleanly(app, locale) {
 }
 
 let app;
+let relocatedDirectory;
 try {
   // 1. Launch packaged exe, verify real WebView2 + Wails render
-  app = await launchDesktopApp();
+  app = await launchDesktopApp(exePath);
   const initialLocale = await detectLocale(app);
   const targetLocale = initialLocale === 'zh-CN' ? 'en-US' : 'zh-CN';
   console.log(`PASS Boot & render (initial locale=${initialLocale})`);
@@ -203,15 +206,18 @@ try {
   assert.ok(existsSync(dbPath) && statSync(dbPath).size > 0, `Expected real SQLite workspace at ${dbPath}`);
   console.log(`PASS Save setting via real Wails bridge (switched to ${targetLocale}, workspace.sqlite verified)`);
 
-  // 3. Quit cleanly, relaunch, and verify setting persisted across restart
+  // 3. Quit cleanly and verify the same setting from a different executable directory
   await quitCleanly(app, targetLocale);
   app = null;
   console.log('PASS Clean quit via WorkspaceService.RequestQuit');
 
-  app = await launchDesktopApp();
+  relocatedDirectory = mkdtempSync(join(tmpdir(), 'relayloom-desktop-smoke-'));
+  const relocatedExecutable = join(relocatedDirectory, basename(exePath));
+  copyFileSync(exePath, relocatedExecutable);
+  app = await launchDesktopApp(relocatedExecutable);
   const restartedLocale = await waitForLocale(app, targetLocale);
-  assert.equal(restartedLocale, targetLocale, `Expected persisted locale ${targetLocale} after restart, got ${restartedLocale}`);
-  console.log(`PASS Restart persistence verified (locale=${restartedLocale})`);
+  assert.equal(restartedLocale, targetLocale, `Expected persisted locale ${targetLocale} after relocation, got ${restartedLocale}`);
+  console.log(`PASS Workspace reused from a different executable directory (locale=${restartedLocale})`);
 
   // 4. Clean teardown & health check
   await quitCleanly(app, restartedLocale);
@@ -220,4 +226,5 @@ try {
   console.log(`Desktop smoke passed in ${Math.round(performance.now() - started)} ms · 0 console/page errors`);
 } finally {
   if (app) await app.terminate();
+  if (relocatedDirectory) rmSync(relocatedDirectory, { recursive: true, force: true, maxRetries: 5 });
 }
