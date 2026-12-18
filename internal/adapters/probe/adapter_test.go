@@ -143,8 +143,8 @@ func TestMihomoAdapterBuildProbeConfig(t *testing.T) {
 		t.Fatal("mihomo probe config should not set mixed-port")
 	}
 	// A probe instance runs beside the live one, so it must own no inbound
-	// listener other than its own socks port and no controller API.
-	for _, key := range []string{"port", "redir-port", "tproxy-port", "external-controller", "external-ui"} {
+	// listener other than its own socks port, no controller API, and no sniffer.
+	for _, key := range []string{"port", "redir-port", "tproxy-port", "external-controller", "external-ui", "sniffer"} {
 		if _, present := doc[key]; present {
 			t.Fatalf("mihomo probe config should not set %s", key)
 		}
@@ -163,6 +163,27 @@ func TestMihomoAdapterBuildProbeConfig(t *testing.T) {
 	rules := doc["rules"].([]any)
 	if len(rules) != 1 {
 		t.Fatalf("expected 1 MATCH rule, got %v", rules)
+	}
+
+	// Non-hysteria2 connections with unspecified UDP should enable UDP by
+	// default in Mihomo probe configs and still strip sniffer.
+	_, ssData, _, err := adapter.BuildProbeConfig(conns["ss"], 10811, "u2", "p2")
+	if err != nil {
+		t.Fatalf("BuildProbeConfig(ss) failed: %v", err)
+	}
+	var ssDoc map[string]any
+	if err := yaml.Unmarshal(ssData, &ssDoc); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasSniffer := ssDoc["sniffer"]; hasSniffer {
+		t.Fatal("mihomo ss probe config should not set sniffer")
+	}
+	ssProxy := ssDoc["proxies"].([]any)[0].(map[string]any)
+	if ssProxy["udp"] != true {
+		t.Fatalf("expected ss probe proxy udp=true, got %v", ssProxy)
+	}
+	if ssRules := ssDoc["rules"].([]any); len(ssRules) != 1 {
+		t.Fatalf("expected 1 MATCH rule for UDP-enabled ss probe, got %v", ssRules)
 	}
 }
 

@@ -477,19 +477,31 @@ func i18AssertFormat(t *testing.T, format string, data []byte, group, final stri
 		}
 	case "mihomo":
 		var document struct {
-			Proxies []struct{ Port int }
-			Rules   []string
-			DNS     struct {
+			Sniffer struct {
+				Enable bool `yaml:"enable"`
+			} `yaml:"sniffer"`
+			Proxies []struct {
+				Port int
+				UDP  bool `yaml:"udp"`
+			}
+			Rules []string
+			DNS   struct {
 				Policy map[string]string `yaml:"nameserver-policy"`
 			}
 		}
 		if err := yaml.Unmarshal(data, &document); err != nil {
 			t.Fatal(err)
 		}
+		if !document.Sniffer.Enable {
+			t.Fatal("expected Mihomo delivery to enable sniffer")
+		}
 		for _, node := range document.Proxies {
+			if !node.UDP {
+				t.Fatalf("expected Mihomo ss proxy on port %d to enable UDP by default", node.Port)
+			}
 			ports = append(ports, node.Port)
 		}
-		if !slices.Equal(document.Rules, []string{"DOMAIN-SUFFIX,fixture.example," + group, "DOMAIN-SUFFIX,fixture.example,REJECT", "MATCH," + final}) ||
+		if !slices.Equal(document.Rules, []string{"DOMAIN-SUFFIX,fixture.example," + group, "MATCH," + final}) ||
 			document.DNS.Policy["+.fixture.example"] != "https://127.0.0.1:8543/dns-query#"+group {
 			t.Fatalf("expected Mihomo routing/DNS through %s and final %s; rules=%v DNS matches=%v", group, final, document.Rules, document.DNS.Policy)
 		}

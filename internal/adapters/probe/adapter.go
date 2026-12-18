@@ -109,11 +109,12 @@ func (mihomoAdapter) BuildProbeConfig(conn source.Connection, socksPort int, use
 		return "", nil, nil, errors.New("probe config is incompatible")
 	}
 	// A probe runs one throwaway instance beside the live one, so every
-	// listener key the target compiler emits has to go: a second process must
-	// never contend for the ports the real configuration owns, and an
-	// external controller would expose an unauthenticated API while the probe
-	// runs. The probe gets its own socks port and no other inbound.
-	for _, key := range []string{"port", "mixed-port", "redir-port", "tproxy-port", "external-controller", "external-ui"} {
+	// listener key and client sniffer the target compiler emits has to go: a
+	// second process must never contend for the ports the real configuration
+	// owns, an external controller would expose an unauthenticated API while
+	// the probe runs, and loopback probes do not need domain sniffing. The
+	// probe gets its own socks port and no other inbound.
+	for _, key := range []string{"port", "mixed-port", "redir-port", "tproxy-port", "external-controller", "external-ui", "sniffer"} {
 		delete(config, key)
 	}
 	config["socks-port"] = socksPort

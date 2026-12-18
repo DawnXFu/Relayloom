@@ -320,3 +320,125 @@ func TestMihomoReadableSanitizedAndDeduplicatedNames(t *testing.T) {
 		t.Fatalf("unexpected rules: %v", config["rules"])
 	}
 }
+
+func TestMihomoSnifferAndDefaultUDPTakeover(t *testing.T) {
+	t.Run("output-version", func(t *testing.T) {
+		if got := (Compiler{}).Version(); got != 3 {
+			t.Fatalf("Compiler.Version() = %d, want 3 to republish stored Mihomo artifacts", got)
+		}
+	})
+	unspecifiedCases := []struct {
+		name       string
+		connection source.Connection
+		expectUDP  bool
+	}{
+		{"ss", source.Connection{Protocol: "ss", Cipher: "aes-128-gcm"}, true},
+		{"vless", source.Connection{Protocol: "vless", TLS: &source.TLS{ServerName: "edge.example"}, Transport: source.Transport{Kind: "tcp"}}, true},
+		{"trojan", source.Connection{Protocol: "trojan", TLS: &source.TLS{ServerName: "edge.example"}, Transport: source.Transport{Kind: "tcp"}}, true},
+		{"anytls", source.Connection{Protocol: "anytls", TLS: &source.TLS{ServerName: "edge.example"}}, true},
+		{"hysteria2", source.Connection{Protocol: "hysteria2", TLS: &source.TLS{ServerName: "edge.example"}}, false},
+	}
+	for _, tc := range unspecifiedCases {
+		t.Run("default-udp/"+tc.name, func(t *testing.T) {
+			c := tc.connection
+			c.Server, c.Port, c.Credential = "127.0.0.1", 443, fixtureUUID
+			node := resources.Ref{Kind: "node", ID: "n1"}
+			s := mihomoFixture()
+			s.Nodes = []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{ID: "d1", Name: "Edge", Connection: c}}}
+			s.Routes = []generation.Route{
+				{ID: "r1", Outbound: node, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "claude.ai"})},
+				{ID: "final", Outbound: node, Final: true},
+			}
+			s.Resolvers = []generation.Resolver{
+				{DNSResolver: resources.DNSResolver{ID: "dns1", Protocol: "udp", Address: "1.1.1.1:53"}, Outbound: node},
+			}
+			s.DefaultResolverID = "dns1"
+			config := decodeMihomo(t, s)
+			p := config["proxies"].([]any)[0].(map[string]any)
+			if tc.expectUDP {
+				if p["udp"] != true {
+					t.Fatalf("%s proxy omitted udp: true: %v", tc.name, p)
+				}
+			} else if _, exists := p["udp"]; exists {
+				t.Fatalf("hysteria2 should not emit explicit udp field: %v", p)
+			}
+			wantRules := []any{"DOMAIN,claude.ai,Edge", "MATCH,Edge"}
+			if !reflect.DeepEqual(config["rules"], wantRules) {
+				t.Fatalf("unexpected rules for UDP-enabled %s: got %v, want %v", tc.name, config["rules"], wantRules)
+			}
+			wantSniffer := map[string]any{
+				"enable":               true,
+				"force-dns-mapping":    true,
+				"parse-pure-ip":        true,
+				"override-destination": true,
+				"sniff": map[string]any{
+					"HTTP": map[string]any{
+						"ports":                []any{80, "8080-8880"},
+						"override-destination": true,
+					},
+					"TLS": map[string]any{
+						"ports": []any{443, 8443},
+					},
+					"QUIC": map[string]any{
+						"ports": []any{443, 8443},
+					},
+				},
+				"skip-domain": []any{"+.local"},
+			}
+			if !reflect.DeepEqual(config["sniffer"], wantSniffer) {
+				t.Fatalf("sniffer mismatch:\ngot:  %#v\nwant: %#v", config["sniffer"], wantSniffer)
+			}
+		})
+	}
+
+	t.Run("explicit-udp-false-guards-anytls-from-direct-leak", func(t *testing.T) {
+		node := resources.Ref{Kind: "node", ID: "n1"}
+		s := mihomoFixture()
+		s.Nodes = []generation.Selection{{NodeID: node.ID, Definition: generation.Definition{ID: "d1", Name: "NoUDP", Connection: source.Connection{
+			Protocol: "anytls", Server: "127.0.0.1", Port: 443, Credential: fixtureUUID, TLS: &source.TLS{ServerName: "edge.example"}, UDP: new(false),
+		}}}}
+		s.Routes = []generation.Route{
+			{ID: "r1", Outbound: node, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "claude.ai"})},
+			{ID: "final", Outbound: node, Final: true},
+		}
+		config := decodeMihomo(t, s)
+		p := config["proxies"].([]any)[0].(map[string]any)
+		if p["udp"] != false {
+			t.Fatalf("explicit udp: false was lost: %v", p)
+		}
+		wantRules := []any{"DOMAIN,claude.ai,NoUDP", "DOMAIN,claude.ai,REJECT", "MATCH,NoUDP", "MATCH,REJECT"}
+		if !reflect.DeepEqual(config["rules"], wantRules) {
+			t.Fatalf("TCP-only anytls must guard both routes and MATCH: got %v, want %v", config["rules"], wantRules)
+		}
+		s.Resolvers = []generation.Resolver{
+			{DNSResolver: resources.DNSResolver{ID: "dns1", Protocol: "udp", Address: "1.1.1.1:53"}, Outbound: node},
+		}
+		s.DefaultResolverID = "dns1"
+		wantMihomoIssue(t, s, "TARGET_DNS_INCOMPATIBLE")
+	})
+
+	t.Run("mixed-group-guards-when-any-member-disables-udp", func(t *testing.T) {
+		udpNode := resources.Ref{Kind: "node", ID: "n-udp"}
+		tcpNode := resources.Ref{Kind: "node", ID: "n-tcp"}
+		group := resources.Ref{Kind: "group", ID: "g-mix"}
+		s := mihomoFixture()
+		s.Nodes = []generation.Selection{
+			{NodeID: udpNode.ID, Definition: generation.Definition{ID: "d1", Name: "AutoUDP", Connection: source.Connection{
+				Protocol: "anytls", Server: "127.0.0.1", Port: 443, Credential: fixtureUUID, TLS: &source.TLS{ServerName: "edge.example"},
+			}}},
+			{NodeID: tcpNode.ID, Definition: generation.Definition{ID: "d2", Name: "NoUDP", Connection: source.Connection{
+				Protocol: "anytls", Server: "127.0.0.2", Port: 443, Credential: fixtureUUID, TLS: &source.TLS{ServerName: "edge.example"}, UDP: new(false),
+			}}},
+		}
+		s.Groups = []resources.Group{{ID: group.ID, Name: "Mixed", Mode: "select", Members: []resources.Ref{udpNode, tcpNode}}}
+		s.Routes = []generation.Route{
+			{ID: "r1", Outbound: group, Conditions: generation.InlineConditions(resources.RuleAtom{Kind: "domain", Value: "claude.ai"})},
+			{ID: "final", Outbound: direct, Final: true},
+		}
+		config := decodeMihomo(t, s)
+		wantRules := []any{"DOMAIN,claude.ai,Mixed", "DOMAIN,claude.ai,REJECT", "MATCH,DIRECT"}
+		if !reflect.DeepEqual(config["rules"], wantRules) {
+			t.Fatalf("mixed group with one udp:false member must guard UDP: got %v, want %v", config["rules"], wantRules)
+		}
+	})
+}

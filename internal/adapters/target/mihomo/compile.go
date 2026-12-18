@@ -45,8 +45,16 @@ func proxy(node generation.Selection, name string) map[string]any {
 	if c.Protocol != "vless" {
 		p["password"] = c.Credential
 	}
-	if c.UDP != nil && c.Protocol != "hysteria2" {
-		p["udp"] = *c.UDP
+	if c.Protocol != "hysteria2" {
+		// Mihomo defaults proxy UDP to false when omitted, unlike sing-box
+		// which enables TCP+UDP by default. Emit udp: true unless the node
+		// explicitly disabled UDP so both targets take over TCP and UDP
+		// consistently and never leak UDP past matching rules.
+		udp := true
+		if c.UDP != nil {
+			udp = *c.UDP
+		}
+		p["udp"] = udp
 	}
 	if c.Protocol == "ss" {
 		p["cipher"] = c.Cipher
@@ -155,6 +163,7 @@ func BuildConfigMap(s generation.FullSnapshot) (map[string]any, []generation.Dia
 	rules, hasGeo := compileRoutes(s, out, providerTags, report)
 	config := map[string]any{
 		"mode": "rule", "bind-address": "127.0.0.1", "allow-lan": false, "mixed-port": 7890,
+		"sniffer": defaultSniffer(),
 		"proxies": proxies, "proxy-groups": groups, "rules": rules,
 	}
 	if hasGeo {
@@ -205,6 +214,9 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	}
 	var parsed struct {
 		Mode    string `yaml:"mode"`
+		Sniffer struct {
+			Enable bool `yaml:"enable"`
+		} `yaml:"sniffer"`
 		Proxies *[]struct {
 			Name string `yaml:"name"`
 			Type string `yaml:"type"`
@@ -215,7 +227,7 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 		} `yaml:"proxy-groups"`
 		Rules []string `yaml:"rules"`
 	}
-	if err := yaml.Unmarshal(data, &parsed); err != nil || parsed.Mode != "rule" ||
+	if err := yaml.Unmarshal(data, &parsed); err != nil || parsed.Mode != "rule" || !parsed.Sniffer.Enable ||
 		parsed.Proxies == nil || len(*parsed.Proxies) != len(proxies) || parsed.Groups == nil ||
 		len(*parsed.Groups) != len(groups) ||
 		(len(parsed.Rules) > 0 && !strings.HasPrefix(parsed.Rules[len(parsed.Rules)-1], "MATCH,")) {
@@ -237,9 +249,29 @@ func Compile(s generation.FullSnapshot) ([]byte, []generation.Diagnostic, error)
 	return data, issues, nil
 }
 
-func defaultUDP(c source.Connection) bool {
-	return c.Protocol == "hysteria2" || c.Protocol == "anytls"
+func defaultSniffer() map[string]any {
+	return map[string]any{
+		"enable":               true,
+		"force-dns-mapping":    true,
+		"parse-pure-ip":        true,
+		"override-destination": true,
+		"sniff": map[string]any{
+			"HTTP": map[string]any{
+				"ports":                []any{80, "8080-8880"},
+				"override-destination": true,
+			},
+			"TLS": map[string]any{
+				"ports": []int{443, 8443},
+			},
+			"QUIC": map[string]any{
+				"ports": []int{443, 8443},
+			},
+		},
+		"skip-domain": []string{"+.local"},
+	}
 }
+
+func defaultUDP(source.Connection) bool { return true }
 
 // outboundNameOptions removes the characters Mihomo's rule and DNS syntax
 // reserves: commas separate route fields and '#' separates a DNS endpoint from
