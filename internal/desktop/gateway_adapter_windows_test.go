@@ -25,7 +25,7 @@ type fakeGatewayListener struct {
 	fail      func(gateway.BindSpec) *gateway.BindError
 }
 
-func (f *fakeGatewayListener) Bind(spec gateway.BindSpec, _ func()) *gateway.BindError {
+func (f *fakeGatewayListener) Bind(spec gateway.BindSpec, _ func(gateway.StopKind)) *gateway.BindError {
 	f.mu.Lock()
 	f.binds = append(f.binds, spec)
 	fail := f.fail
@@ -103,6 +103,7 @@ func (f *fakeGatewayPort) currentPort() int {
 type fakeGatewayPolicyStore struct {
 	mu    sync.Mutex
 	scope gateway.BindScope
+	host  string
 	saves []gateway.BindScope
 	err   error
 }
@@ -110,7 +111,7 @@ type fakeGatewayPolicyStore struct {
 func (f *fakeGatewayPolicyStore) Load(context.Context) (gateway.Policy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return gateway.Policy{Scope: f.scope}, f.err
+	return gateway.Policy{Scope: f.scope, Host: f.host}, f.err
 }
 
 func (f *fakeGatewayPolicyStore) Save(_ context.Context, policy gateway.Policy) error {
@@ -121,6 +122,7 @@ func (f *fakeGatewayPolicyStore) Save(_ context.Context, policy gateway.Policy) 
 		return f.err
 	}
 	f.scope = policy.Scope
+	f.host = policy.Host
 	return nil
 }
 
@@ -142,8 +144,13 @@ func (f *fakeGatewayPolicyStore) savedScopes() []gateway.BindScope {
 // machine from newConfigService.
 func useGateway(t *testing.T, service *ConfigService, listener gateway.Listener, ports gateway.PortReader, store gateway.PolicyStore) *gateway.Manager {
 	t.Helper()
-	manager := gateway.NewManager(listener, ports, store,
-		gatewayObserver{workspace: service.workspace, notify: service.notifyTrayState})
+	manager := gateway.NewManagerWithOptions(
+		listener,
+		ports,
+		store,
+		gateway.WithInterfaceLister(gatewayInterfaceListerAdapter{list: service.rawInterfaces}),
+		gateway.WithObserver(gatewayObserver{workspace: service.workspace, notify: service.notifyTrayState}),
+	)
 	service.gateway = manager
 	return manager
 }
@@ -171,6 +178,9 @@ func TestGatewayBindOptionsMapsScopesNoSocketOpened(t *testing.T) {
 	}{
 		{"loopback", gateway.BindSpec{Scope: gateway.ScopeLoopback, Port: 27891}, "127.0.0.1", false},
 		{"all ipv4", gateway.BindSpec{Scope: gateway.ScopeAllIPv4, Port: 27891}, "0.0.0.0", true},
+		{"single interface", gateway.BindSpec{Scope: gateway.ScopeInterface, Host: "10.66.66.4", Port: 27891}, "10.66.66.4", true},
+		{"interface without host fails closed", gateway.BindSpec{Scope: gateway.ScopeInterface, Port: 27891}, "127.0.0.1", false},
+		{"interface with loopback fails closed", gateway.BindSpec{Scope: gateway.ScopeInterface, Host: "127.0.0.1", Port: 27891}, "127.0.0.1", false},
 		{"unknown scope fails closed", gateway.BindSpec{Scope: "everywhere", Port: 27891}, "127.0.0.1", false},
 		{"empty scope fails closed", gateway.BindSpec{Port: 27891}, "127.0.0.1", false},
 	}
@@ -235,11 +245,11 @@ func TestGatewayPolicyStoreNeedsADataDirectory(t *testing.T) {
 
 	dir := t.TempDir()
 	persisted := gatewayPolicyStoreAdapter{store: localprefs.NewGatewayStore(dir), dataDir: dir}
-	if err := persisted.Save(t.Context(), gateway.Policy{Scope: gateway.ScopeAllIPv4}); err != nil {
+	if err := persisted.Save(t.Context(), gateway.Policy{Scope: gateway.ScopeInterface, Host: "10.66.66.4"}); err != nil {
 		t.Fatal(err)
 	}
 	policy, err = persisted.Load(t.Context())
-	if err != nil || policy.Scope != gateway.ScopeAllIPv4 {
+	if err != nil || policy.Scope != gateway.ScopeInterface || policy.Host != "10.66.66.4" {
 		t.Fatalf("round trip = %+v, %v", policy, err)
 	}
 }
@@ -271,12 +281,12 @@ func TestGatewayObserverRendersEveryTransition(t *testing.T) {
 	}
 
 	observer.OnGatewayEvent(gateway.Event{Kind: gateway.EventRebound, Snapshot: gateway.Snapshot{
-		Active: true, Listening: true, DesiredScope: gateway.ScopeAllIPv4, ActualScope: gateway.ScopeAllIPv4, Port: 27892, ConfiguredPort: 27892,
+		Active: true, Listening: true, DesiredScope: gateway.ScopeInterface, ActualScope: gateway.ScopeInterface, DesiredHost: "10.66.66.4", ActualHost: "10.66.66.4", Port: 27892, ConfiguredPort: 27892,
 	}})
 	if len(entries()) != 2 {
 		t.Fatalf("rebound added %d entries, want 2 in total", len(entries()))
 	}
-	if last := tray[len(tray)-1]; !last.ExternalAccess || last.Port != 27892 {
+	if last := tray[len(tray)-1]; !last.ExternalAccess || last.Port != 27892 || last.BindHost != "10.66.66.4" {
 		t.Fatalf("tray after rebind = %+v", last)
 	}
 

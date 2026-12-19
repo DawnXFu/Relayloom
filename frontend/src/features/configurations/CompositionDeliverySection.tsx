@@ -1,19 +1,26 @@
-import { useState } from 'react';
-import { App, Checkbox, Space, Tooltip } from 'antd';
+import { useEffect, useState } from 'react';
+import { App, Checkbox, Select, Space, Tooltip } from 'antd';
 import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ConfigService } from '../../bindings/relayloom/internal/desktop';
 import type { Configuration, Target } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
 import { useResourceNames } from '../../shared/catalog';
-import { canCopySubscriptionPath, useGatewayStatus } from '../../shared/useGatewayStatus';
-import type { GatewayStatus } from '../../shared/useGatewayStatus';
+import {
+  canCopySubscriptionLANURL,
+  canCopySubscriptionPath,
+  gatewayBaseUrl,
+  resolveEffectiveCopyMode,
+  resolveSubscriptionCopyState,
+  useGatewayStatus,
+} from '../../shared/useGatewayStatus';
+import type { CopyAddressMode, GatewayStatus } from '../../shared/useGatewayStatus';
 import { t } from '../../shared/i18nCore';
 import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
 import { useAction, useWorkbench } from '../../shared/workbench';
 import { ConfirmImpactModal, DataState, SectionGroup } from '../../ui/patterns';
 import type { ConfirmCard } from '../../ui/patterns';
-import { Button, IconButton, Pill } from '../../ui/primitives';
+import { Button, IconButton, Notice, Pill } from '../../ui/primitives';
 import { capabilityLabel, clientApps, clientName, clientsForFormat } from './deliveryClients';
 import { ClientAppIcon } from './presentation/ClientAppIcon';
 import { buildDeliveryTargetView, buildDiagnosticView } from './presentation/configurationViewModels';
@@ -52,9 +59,37 @@ export function CompositionDeliverySection({
   const names = useResourceNames();
   const { message } = App.useApp();
   // The gateway snapshot decides whether a phone on the LAN can reach this
-  // machine, which is exactly when the `/s/{token}` path is worth copying.
+  // machine, and which concrete IPv4 interface is bound for full LAN links.
   const gateway = useGatewayStatus();
+  const [copyMode, setCopyMode] = useState<CopyAddressMode>('lan');
   const [copiedFormat, setCopiedFormat] = useState<string>();
+  // When external access or the bound NIC changes (including from Settings or
+  // the Tray), default back to LAN mode so the newly chosen NIC is immediately
+  // reflected in the copied links.
+  useEffect(() => {
+    setCopyMode('lan');
+  }, [gateway.externalActual, gateway.lanHost]);
+
+  const effectiveCopyMode = resolveEffectiveCopyMode(copyMode, gateway);
+  const useLanAddress = effectiveCopyMode === 'lan';
+  const showEndpointSwitcher = gateway.externalDesired;
+  const selectedNicHost = gateway.lanHost || gateway.desiredHost;
+  const nicOptions = gateway.interfaces.map((iface) => ({
+    value: iface.address,
+    label: gatewayBaseUrl(iface.address, gateway.port) || iface.address,
+    adapterName: iface.name,
+    unavailable: false,
+  }));
+  if (selectedNicHost && !nicOptions.some((item) => item.value === selectedNicHost)) {
+    nicOptions.push({
+      value: selectedNicHost,
+      label: t('settings.subscriptionExternal.unavailableOption', {
+        address: gatewayBaseUrl(selectedNicHost, gateway.port) || selectedNicHost,
+      }),
+      adapterName: '',
+      unavailable: true,
+    });
+  }
   const action = useAction(
     queryScope.configurations, queryScope.artifact, queryScope.subscription, queryScope.ruleSets,
   );
@@ -104,7 +139,9 @@ export function CompositionDeliverySection({
       return;
     }
     try {
-      const url = await read(ConfigService.GetSubscriptionURL({ id: targetId }));
+      const url = useLanAddress
+        ? await read(ConfigService.GetSubscriptionLANURL({ id: targetId }))
+        : await read(ConfigService.GetSubscriptionURL({ id: targetId }));
       await navigator.clipboard.writeText(url);
       setCopiedFormat(targetId);
       void message.success(t('cfg.client.copied', { client: label }));
@@ -163,6 +200,80 @@ export function CompositionDeliverySection({
             </Button>
           </Space>
         </div>
+      )}
+
+      {showEndpointSwitcher && (
+        <div className="rl-delivery-endpoint-bar">
+          <div className="rl-delivery-endpoint-meta">
+            <span className="rl-delivery-endpoint-label">{t('cfg.detail.delivery.endpointLabel')}</span>
+            <span className="rl-delivery-endpoint-hint">{t('cfg.detail.delivery.endpointSwitchHint')}</span>
+          </div>
+          <div className="rl-delivery-endpoint-controls">
+            <div className="rl-delivery-mode-toggle" role="group" aria-label={t('cfg.detail.delivery.copyModeAria')}>
+              <button
+                type="button"
+                className={`rl-delivery-mode-btn${effectiveCopyMode === 'local' ? ' is-active' : ''}`}
+                aria-pressed={effectiveCopyMode === 'local'}
+                onClick={() => setCopyMode('local')}
+              >
+                {t('cfg.detail.delivery.endpointLoopback')}
+              </button>
+              <button
+                type="button"
+                className={`rl-delivery-mode-btn${effectiveCopyMode === 'lan' ? ' is-active' : ''}`}
+                aria-pressed={effectiveCopyMode === 'lan'}
+                disabled={!gateway.externalActual || !gateway.lanHost}
+                onClick={() => setCopyMode('lan')}
+              >
+                {t('cfg.detail.delivery.endpointLan')}
+              </button>
+            </div>
+            <Select
+              size="small"
+              className="rl-delivery-endpoint-select"
+              value={selectedNicHost || undefined}
+              placeholder={t('settings.subscriptionExternal.selectPlaceholder')}
+              aria-label={t('cfg.detail.delivery.endpointAria')}
+              disabled={gateway.busy || nicOptions.length === 0}
+              loading={gateway.busy}
+              options={nicOptions.map((item) => ({
+                value: item.value,
+                label: item.label,
+                disabled: item.unavailable,
+              }))}
+              optionRender={(option) => {
+                const item = nicOptions.find((entry) => entry.value === option.value);
+                return (
+                  <div className="setting-lan-option">
+                    <span className="setting-lan-option-url">{item?.label ?? String(option.label)}</span>
+                    {item?.adapterName && <span className="setting-lan-option-name">{item.adapterName}</span>}
+                  </div>
+                );
+              }}
+              onChange={(next) => {
+                if (next && next !== gateway.lanHost) {
+                  void gateway.selectExternalHost(next).then((ok) => {
+                    if (ok) setCopyMode('lan');
+                  });
+                }
+              }}
+            />
+            <IconButton
+              title={t('settings.subscriptionExternal.refreshInterfaces')}
+              icon={<ReloadOutlined spin={gateway.isFetching} />}
+              disabled={gateway.busy || gateway.isFetching}
+              onClick={() => { void gateway.refresh(); }}
+            />
+          </div>
+        </div>
+      )}
+      {gateway.actionError && <Notice tone="error" title={gateway.actionError} />}
+      {gateway.fallbackToLoopback && (
+        <Notice
+          tone="warning"
+          title={t('settings.subscriptionExternal.fallback')}
+          description={gateway.diagnostic?.reason}
+        />
       )}
 
       <div className="rl-delivery-client-shelf" aria-label={t('cfg.config.field.clients')}>
@@ -233,6 +344,7 @@ export function CompositionDeliverySection({
               configDiagnostics={diagnostics}
               names={names}
               gateway={gateway}
+              useLanAddress={useLanAddress}
             />
           ))}
         </div>
@@ -262,12 +374,14 @@ function DeliveryTargetRow({
   configDiagnostics,
   names,
   gateway,
+  useLanAddress,
 }: {
   configId: string;
   target: Target;
   configDiagnostics: DiagnosticLike[];
   names: Map<string, string>;
   gateway: GatewayStatus;
+  useLanAddress: boolean;
 }) {
   const wb = useWorkbench();
   const client = useQueryClient();
@@ -288,11 +402,26 @@ function DeliveryTargetRow({
     queryKey: queryKeys.subscription(target.id),
     queryFn: () => read(ConfigService.GetSubscriptionStatus(request)),
   });
+  const subEnabled = subscription.data?.state === 'enabled';
   const subUrl = useQuery({
     queryKey: queryKeys.subscriptionURL(target.id),
     queryFn: () => read(ConfigService.GetSubscriptionURL(request)),
-    enabled: subscription.data?.state === 'enabled',
+    enabled: subEnabled,
   });
+  const lanEligible = useLanAddress && canCopySubscriptionLANURL(gateway, subEnabled);
+  const subLanUrl = useQuery({
+    queryKey: [...queryKeys.subscriptionLANURL(target.id), gateway.lanHost, gateway.port],
+    queryFn: () => read(ConfigService.GetSubscriptionLANURL(request)),
+    enabled: lanEligible,
+  });
+  const copyState = resolveSubscriptionCopyState({
+    useLan: lanEligible,
+    localUrl: subUrl.data,
+    lanUrl: subLanUrl.data,
+    lanLoading: subLanUrl.isPending || subLanUrl.isFetching,
+    lanError: subLanUrl.isError,
+  });
+  const activeSubscriptionUrl = copyState.url;
 
   const formatLabel = TargetBadgeFormats[target.format] ?? target.format;
   const targetView = buildDeliveryTargetView({
@@ -315,7 +444,8 @@ function DeliveryTargetRow({
           diagnostic: subscription.data.diagnostic,
         }
       : undefined,
-    subscriptionUrl: subUrl.data,
+    subscriptionUrl: activeSubscriptionUrl,
+    subscriptionUrlStatus: copyState.pending ? 'pending' : copyState.error ? 'error' : 'ready',
     configDiagnostics,
     names,
     configId,
@@ -404,7 +534,7 @@ function DeliveryTargetRow({
         }}
         onExport={handleExport}
         onRotateCredential={handleRotate}
-        canCopyPath={canCopySubscriptionPath(gateway, subscription.data?.state === 'enabled')}
+        canCopyPath={canCopySubscriptionPath(gateway, subEnabled) && !gateway.lanHost}
         onCopyPath={() => { void handleCopyPath(); }}
         onNavigateRepair={(intent) => wb.navigate(intent)}
       />

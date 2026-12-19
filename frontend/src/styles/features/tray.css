@@ -229,16 +229,160 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .rl-tray-body-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--rl-space-2);
+  gap: 6px;
   flex: none;
   padding: 8px 14px 4px;
+}
+
+.rl-tray-body-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rl-tray-endpoint-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.rl-tray-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px;
+  border: 1px solid var(--rl-border-control);
+  border-radius: var(--rl-radius-md);
+  background: var(--rl-surface-card);
+}
+
+.rl-tray-mode-btn {
+  appearance: none;
+  border: none;
+  border-radius: calc(var(--rl-radius-md) - 2px);
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.rl-tray-mode-btn:hover:not(:disabled) {
+  color: var(--rl-text-primary);
+}
+
+.rl-tray-mode-btn.is-active {
+  background: var(--rl-brand-soft);
+  color: var(--rl-brand-primary);
+}
+
+.rl-tray-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rl-tray-notice {
+  margin: 2px 14px 4px;
+  padding: 4px 8px;
+  border-radius: var(--rl-radius-md);
+  border: 1px solid var(--rl-status-warning-border);
+  background: var(--rl-status-warning-bg);
+  color: var(--rl-status-warning);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.rl-tray-endpoint-picker {
+  position: relative;
+  flex: none;
+}
+
+.rl-tray-endpoint-trigger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  max-width: 152px;
+  padding: 0 8px;
+  border: 1px solid var(--rl-border-control);
+  border-radius: var(--rl-radius-pill);
+  background: var(--rl-surface-card);
+  color: var(--rl-text-secondary);
+  font-family: var(--rl-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--rl-duration-fast) var(--rl-ease), background var(--rl-duration-fast) var(--rl-ease), color var(--rl-duration-fast) var(--rl-ease);
+}
+
+.rl-tray-endpoint-trigger:hover:not(:disabled),
+.rl-tray-endpoint-trigger.is-open {
+  border-color: var(--rl-brand-selected-border);
+  background: var(--rl-surface-hover);
+  color: var(--rl-text-primary);
+}
+
+.rl-tray-endpoint-trigger:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.rl-tray-endpoint-trigger-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rl-tray-endpoint-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 25;
+  min-width: 210px;
+  max-width: 280px;
+  max-height: 168px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--rl-border-global);
+  border-radius: var(--rl-radius-lg);
+  background: var(--rl-surface-card);
+  box-shadow: var(--rl-shadow-float);
+}
+
+.rl-tray-endpoint-option-text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rl-tray-endpoint-option-ip {
+  font-family: var(--rl-font-mono);
+  font-size: 11.5px;
+  flex: none;
+}
+
+.rl-tray-endpoint-option-nic {
+  font-size: 11px;
+  color: var(--rl-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rl-tray-body-title {
@@ -562,6 +706,8 @@
 .rl-tray-icon-btn:focus-visible,
 .rl-tray-select-trigger:focus-visible,
 .rl-tray-select-option:focus-visible,
+.rl-tray-mode-btn:focus-visible,
+.rl-tray-endpoint-trigger:focus-visible,
 .rl-tray-copy:focus-visible,
 .rl-tray-retry:focus-visible,
 .rl-tray-btn:focus-visible {
@@ -570,6 +716,7 @@
 }
 
 .rl-tray-select-trigger:focus-visible,
+.rl-tray-endpoint-trigger:focus-visible,
 .rl-tray-retry:focus-visible {
   outline-offset: 2px;
 }
@@ -592,6 +739,8 @@
   .rl-tray-btn,
   .rl-tray-icon-btn,
   .rl-tray-retry,
+  .rl-tray-mode-btn,
+  .rl-tray-endpoint-trigger,
   .rl-tray-select-trigger,
   .rl-tray-select-chevron,
   .rl-tray-select-option {

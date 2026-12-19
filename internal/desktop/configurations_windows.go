@@ -54,7 +54,8 @@ type ConfigService struct {
 	// serves, whether another machine may reach it and what the window shows
 	// while it retries. It binds and drains outside workspace.mu, so every read
 	// here is a Snapshot that never waits for a retry.
-	gateway *gateway.Manager
+	gateway        *gateway.Manager
+	listInterfaces func() []deliveryserver.ExternalInterface
 	// artifactDelivery owns artifact selection, digest verification and the
 	// subscription credential lifecycle. It reads the same published state the
 	// generation runtime writes.
@@ -94,6 +95,7 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 		func(id string) bool { return s.refreshingConfigs[id] != nil },
 	)
 	s.subscriptions = deliveryserver.NewServer(s.subscriptionContent)
+	s.listInterfaces = deliveryserver.ListExternalInterfaces
 	s.gateway = s.gatewayManager(gatewayListenerAdapter{server: s.subscriptions})
 	s.artifactDelivery = delivery.New(deliveryPorts{workspace: workspace.workspace}, s.refreshInFlight)
 	s.generationService = generation.NewService(generationPort{workspace: workspace.workspace}, targetCompilers)
@@ -114,12 +116,20 @@ func newConfigService(workspace *WorkspaceService) *ConfigService {
 // own so the scope machine is exercised without opening a socket.
 func (s *ConfigService) gatewayManager(listener gateway.Listener) *gateway.Manager {
 	dataDir := s.workspace.dataDir
-	return gateway.NewManager(
+	return gateway.NewManagerWithOptions(
 		listener,
 		gatewayPortReaderAdapter{workspace: s.workspace.workspace},
 		gatewayPolicyStoreAdapter{store: localprefs.NewGatewayStore(dataDir), dataDir: dataDir},
-		gatewayObserver{workspace: s.workspace, notify: s.notifyTrayState},
+		gateway.WithInterfaceLister(gatewayInterfaceListerAdapter{list: s.rawInterfaces}),
+		gateway.WithObserver(gatewayObserver{workspace: s.workspace, notify: s.notifyTrayState}),
 	)
+}
+
+func (s *ConfigService) rawInterfaces() []deliveryserver.ExternalInterface {
+	if s.listInterfaces != nil {
+		return s.listInterfaces()
+	}
+	return deliveryserver.ListExternalInterfaces()
 }
 
 // cancelRefreshes stops every in-flight configuration refresh.

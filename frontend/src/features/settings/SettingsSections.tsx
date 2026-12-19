@@ -1,15 +1,16 @@
+import { useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { Input, InputNumber, Select } from 'antd';
-import { RightOutlined } from '@ant-design/icons';
+import { App, Input, InputNumber, Select } from 'antd';
+import { CheckOutlined, CopyOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import type { DetectionTarget, SettingsUpdate } from '../../bindings/relayloom/internal/desktop/models';
 import type { GeoSettings } from '../../bindings/relayloom/internal/application/generation/models';
 import { defaultGeoSettings, geoURLIssue } from '../../shared/geo';
-import { externalStatusKey } from '../../shared/gatewayStatusModel';
+import { externalStatusKey, gatewayBaseUrl } from '../../shared/gatewayStatusModel';
 import type { GatewayStatusView } from '../../shared/gatewayStatusModel';
 import { resolveLanguage, t, useI18n } from '../../shared/i18n';
 import type { MessageKey } from '../../shared/i18n';
 import { SectionGroup } from '../../ui/patterns';
-import { Button, Notice, StatusPill, Switch } from '../../ui/primitives';
+import { Button, IconButton, Notice, StatusPill, Switch } from '../../ui/primitives';
 import type { StatusTone } from '../../ui/primitives';
 
 export const refreshPresets: { value: number; label: MessageKey }[] = [
@@ -108,11 +109,14 @@ export function GeneralSettingsSection({ value, update, children, after }: {
  */
 export type SubscriptionGatewayStatus = GatewayStatusView & {
   isPending: boolean;
+  isFetching: boolean;
   error: unknown;
   busy: boolean;
   actionError: string | null;
   toggleExternalAccess: (enabled: boolean) => void;
+  selectExternalHost: (host: string) => void;
   rebind: () => void;
+  refresh: () => void;
 };
 
 /** Subscription refresh cadence, gateway binding and detection target. */
@@ -126,6 +130,8 @@ export function SubscriptionSettingsSection({ value, update, gateway, portChange
   activeTargetId: string;
   onManageTargets: () => void;
 }) {
+  const { message } = App.useApp();
+  const [copiedLan, setCopiedLan] = useState(false);
   const refreshPreset = refreshPresets.some((item) => item.value === value.refreshMinutes)
     ? value.refreshMinutes : 'custom';
   const statusMatchesPort = !portChanged && gateway.port === value.subscriptionPort;
@@ -140,6 +146,40 @@ export function SubscriptionSettingsSection({ value, update, gateway, portChange
       : gateway.fallbackToLoopback
         ? 'warning'
         : gateway.externalActual ? 'success' : 'neutral';
+  const displayPort = gateway.port > 0 ? gateway.port : (value.subscriptionPort ?? 0);
+  const selectedExternalHost = gateway.lanHost || gateway.desiredHost;
+  const interfaceOptions = gateway.interfaces.map((iface) => ({
+    value: iface.address,
+    label: gatewayBaseUrl(iface.address, displayPort) || iface.address,
+    adapterName: iface.name,
+    unavailable: false,
+  }));
+  if (
+    selectedExternalHost &&
+    !interfaceOptions.some((item) => item.value === selectedExternalHost)
+  ) {
+    interfaceOptions.push({
+      value: selectedExternalHost,
+      label: t('settings.subscriptionExternal.unavailableOption', {
+        address: gatewayBaseUrl(selectedExternalHost, displayPort) || selectedExternalHost,
+      }),
+      adapterName: '',
+      unavailable: true,
+    });
+  }
+  const copyableLanUrl = gateway.lanBaseUrl;
+
+  async function handleCopyLanAddress() {
+    if (!copyableLanUrl) return;
+    try {
+      await navigator.clipboard.writeText(copyableLanUrl);
+      setCopiedLan(true);
+      void message.success(t('settings.subscriptionExternal.copiedAddress', { address: copyableLanUrl }));
+      setTimeout(() => setCopiedLan(false), 1600);
+    } catch {
+      void message.error(t('ui.address.copyFailed'));
+    }
+  }
   return (
     <SectionGroup title={t('settings.subscription.title')} surface="card">
       <SettingRow label={t('settings.refresh.label')} description={t('settings.refresh.description')}>
@@ -189,7 +229,7 @@ export function SubscriptionSettingsSection({ value, update, gateway, portChange
               value={value.subscriptionPort}
               onChange={(next) => { if (next !== null) update({ ...value, subscriptionPort: next }); }}
             />
-            <Button size="sm" loading={gateway.busy} disabled={portChanged || saving} onClick={gateway.rebind}>
+            <Button size="sm" loading={gateway.busy} disabled={portChanged || saving} onClick={() => { void gateway.rebind(); }}>
               {t('settings.subscriptionServer.rebind')}
             </Button>
           </>
@@ -214,11 +254,60 @@ export function SubscriptionSettingsSection({ value, update, gateway, portChange
           disabled={gateway.isPending || readFailed || gateway.busy || saving}
           loading={gateway.busy}
           ariaLabel={t('settings.subscriptionExternal.toggleAria')}
-          onChange={(next) => gateway.toggleExternalAccess(next)}
+          onChange={(next) => { void gateway.toggleExternalAccess(next); }}
         />
       </SettingRow>
+      {gateway.externalDesired && !gateway.isPending && !readFailed && (
+        <SettingRow
+          label={t('settings.subscriptionExternal.addressLabel')}
+          description={t('settings.subscriptionExternal.addressDesc')}
+        >
+          <div className="setting-lan-address">
+            <Select
+              className="setting-lan-select"
+              value={selectedExternalHost || undefined}
+              placeholder={t('settings.subscriptionExternal.selectPlaceholder')}
+              aria-label={t('settings.subscriptionExternal.selectAria')}
+              disabled={gateway.busy || saving || interfaceOptions.length === 0}
+              loading={gateway.busy}
+              options={interfaceOptions.map((item) => ({
+                value: item.value,
+                label: item.label,
+                disabled: item.unavailable,
+              }))}
+              optionRender={(option) => {
+                const item = interfaceOptions.find((entry) => entry.value === option.value);
+                return (
+                  <div className="setting-lan-option">
+                    <span className="setting-lan-option-url">{item?.label ?? String(option.label)}</span>
+                    {item?.adapterName && <span className="setting-lan-option-name">{item.adapterName}</span>}
+                  </div>
+                );
+              }}
+              onChange={(next) => {
+                if (next && next !== gateway.lanHost) void gateway.selectExternalHost(next);
+              }}
+            />
+            <IconButton
+              title={copiedLan ? t('ui.address.copied') : t('settings.subscriptionExternal.copyAddress')}
+              icon={copiedLan ? <CheckOutlined /> : <CopyOutlined />}
+              disabled={!copyableLanUrl || gateway.busy}
+              onClick={() => { void handleCopyLanAddress(); }}
+            />
+            <IconButton
+              title={t('settings.subscriptionExternal.refreshInterfaces')}
+              icon={<ReloadOutlined spin={gateway.isFetching} />}
+              disabled={gateway.busy || gateway.isFetching}
+              onClick={() => { void gateway.refresh(); }}
+            />
+          </div>
+        </SettingRow>
+      )}
+      {gateway.externalDesired && !gateway.isPending && !readFailed && gateway.interfaces.length === 0 && (
+        <Notice tone="warning" title={t('settings.subscriptionExternal.noInterfaces')} />
+      )}
       {gateway.actionError && <Notice tone="error" title={gateway.actionError} />}
-      {gateway.fallbackToLoopback && (
+      {gateway.fallbackToLoopback && gateway.interfaces.length > 0 && (
         <Notice
           tone="warning"
           title={t('settings.subscriptionExternal.fallback')}

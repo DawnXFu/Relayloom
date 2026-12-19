@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"relayloom/internal/application/gateway"
+	"relayloom/internal/domain/netaddr"
 	deliveryserver "relayloom/internal/infrastructure/delivery"
 	"relayloom/internal/infrastructure/localprefs"
 	"relayloom/internal/infrastructure/sqlite"
@@ -30,20 +32,49 @@ type gatewayListenerAdapter struct{ server *deliveryserver.Server }
 
 // gatewayBindOptions maps a scope onto the delivery address it serves. Loopback
 // is the default for every value the gateway does not recognize: an unknown
-// scope must never widen the exposure.
+// scope or an invalid ScopeInterface host must never widen the exposure.
 func gatewayBindOptions(spec gateway.BindSpec) deliveryserver.BindOptions {
 	options := deliveryserver.BindOptions{Host: "127.0.0.1", Port: spec.Port}
-	if spec.Scope == gateway.ScopeAllIPv4 {
+	switch spec.Scope {
+	case gateway.ScopeInterface:
+		host := strings.TrimSpace(spec.Host)
+		if netaddr.IsConcreteExternalIPv4(host) {
+			options.Host, options.External = host, true
+		}
+	case gateway.ScopeAllIPv4:
 		options.Host, options.External = "0.0.0.0", true
 	}
 	return options
 }
 
-func (a gatewayListenerAdapter) Bind(spec gateway.BindSpec, onStopped func()) *gateway.BindError {
-	if err := a.server.BindWithOptions(gatewayBindOptions(spec), onStopped); err != nil {
+func (a gatewayListenerAdapter) Bind(spec gateway.BindSpec, onStopped func(gateway.StopKind)) *gateway.BindError {
+	var stop func(deliveryserver.StopKind)
+	if onStopped != nil {
+		stop = func(kind deliveryserver.StopKind) {
+			if kind == deliveryserver.StopExternal {
+				onStopped(gateway.StopExternal)
+				return
+			}
+			onStopped(gateway.StopLoopback)
+		}
+	}
+	if err := a.server.BindWithOptionsStop(gatewayBindOptions(spec), stop); err != nil {
 		return gatewayBindError(err, spec.Port)
 	}
 	return nil
+}
+
+// gatewayInterfaceListerAdapter bridges the host's network-interface enumeration
+// into gateway.InterfaceLister without leaking OS networking into application/.
+type gatewayInterfaceListerAdapter struct {
+	list func() []deliveryserver.ExternalInterface
+}
+
+func (a gatewayInterfaceListerAdapter) ListExternalInterfaces() []netaddr.ExternalInterface {
+	if a.list == nil {
+		return deliveryserver.ListExternalInterfaces()
+	}
+	return a.list()
 }
 
 func (a gatewayListenerAdapter) Drain(ctx context.Context) { a.server.Drain(ctx) }
@@ -106,17 +137,19 @@ func (a gatewayPolicyStoreAdapter) Load(ctx context.Context) (gateway.Policy, er
 	}
 	prefs, err := a.store.Load(ctx)
 	scope := gateway.BindScope(prefs.Scope)
-	if !scope.Valid() {
+	host := strings.TrimSpace(prefs.Host)
+	if !scope.Valid() || !gateway.ValidExternalHost(host) || (scope == gateway.ScopeInterface && !netaddr.IsConcreteExternalIPv4(host)) {
 		scope = gateway.ScopeLoopback
+		host = ""
 	}
-	return gateway.Policy{Scope: scope}, err
+	return gateway.Policy{Scope: scope, Host: host}, err
 }
 
 func (a gatewayPolicyStoreAdapter) Save(ctx context.Context, policy gateway.Policy) error {
 	if a.dataDir == "" || a.store == nil {
 		return errNoGatewayDataDir
 	}
-	return a.store.Save(ctx, localprefs.GatewayPrefs{Scope: string(policy.Scope)})
+	return a.store.Save(ctx, localprefs.GatewayPrefs{Scope: string(policy.Scope), Host: strings.TrimSpace(policy.Host)})
 }
 
 // gatewayObserver renders every gateway transition into the surfaces the
@@ -191,6 +224,7 @@ func (o gatewayObserver) notifyTray(snapshot gateway.Snapshot) {
 	o.notify(TrayState{
 		Listening:      snapshot.Listening,
 		Port:           port,
-		ExternalAccess: snapshot.ActualScope == gateway.ScopeAllIPv4,
+		ExternalAccess: snapshot.ActualScope.IsExternal(),
+		BindHost:       snapshot.ActualHost,
 	})
 }

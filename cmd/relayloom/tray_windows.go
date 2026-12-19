@@ -66,7 +66,11 @@ func trayTooltipFor(state desktop.TrayState) string {
 	}
 	ready := locales.T("tray.tooltipReady", params)
 	if state.ExternalAccess {
-		return strings.ReplaceAll(ready, "127.0.0.1:", "0.0.0.0:")
+		host := state.BindHost
+		if host == "" {
+			host = "0.0.0.0"
+		}
+		return strings.ReplaceAll(ready, "127.0.0.1:", host+":")
 	}
 	return ready
 }

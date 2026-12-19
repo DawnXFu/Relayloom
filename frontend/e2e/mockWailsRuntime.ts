@@ -43,15 +43,24 @@ const suppressed = [held, ghost];
 const deletedNames = new Map([['node/retired-node', '已退役线路'], ['node/inline-stale', '失效行内节点']]);
 const subscriptions = new Set(['target-mihomo', 'target-singbox', 'target-uri']);
 // The mock gateway mirrors the real scope fields so the settings toggle, the tray
-// hint and the copy-path action render their external-access states in dev mode.
+// hint and the LAN NIC switcher render their external-access states in dev mode.
 let externalAccess = false;
+const mockInterfaces = [
+  { name: 'WLAN', address: '192.168.1.10' },
+  { name: 'Tailscale', address: '100.64.0.2' },
+  { name: 'vEthernet (WSL)', address: '172.27.179.150' },
+];
+let externalHost = mockInterfaces[0].address;
 const desktopIntegration = { autoStart: false };
 const serverStatus = () => ({
   state: 'enabled',
   port: prefs.subscriptionPort,
   configuredPort: prefs.subscriptionPort,
-  desiredScope: externalAccess ? 'all_ipv4' : 'loopback',
-  actualScope: externalAccess ? 'all_ipv4' : 'loopback',
+  desiredScope: externalAccess ? 'interface' : 'loopback',
+  actualScope: externalAccess ? 'interface' : 'loopback',
+  desiredHost: externalHost,
+  actualHost: externalAccess ? externalHost : '127.0.0.1',
+  interfaces: mockInterfaces,
 });
 const kernel = {
   id: 'sing-box', name: 'sing-box', license: 'GPL-3.0', officialVersion: '1.12.0',
@@ -501,10 +510,21 @@ const handlers = {
   }),
   'ConfigService.GetSubscriptionURL': ({ id }: { id: string }) =>
     `http://127.0.0.1:${prefs.subscriptionPort}/virtual/${id}/${credentialRevisions.get(id) ?? '1'}`,
+  'ConfigService.GetSubscriptionLANURL': ({ id }: { id: string }) => {
+    if (!externalAccess || !externalHost) throw new MockProblem('DELIVERY_UNAVAILABLE', 'External access is off.');
+    return `http://${externalHost}:${prefs.subscriptionPort}/s/${id}-${credentialRevisions.get(id) ?? '1'}`;
+  },
   'ConfigService.GetSubscriptionPath': ({ id }: { id: string }) =>
     `/s/${id}-${credentialRevisions.get(id) ?? '1'}`,
   'ConfigService.SetSubscriptionExternalAccess': (enabled: boolean) => {
     externalAccess = enabled;
+    if (enabled && !externalHost) externalHost = mockInterfaces[0].address;
+    emit('delivery.changed');
+    return serverStatus();
+  },
+  'ConfigService.SetSubscriptionExternalHost': (host: string) => {
+    externalHost = host;
+    externalAccess = true;
     emit('delivery.changed');
     return serverStatus();
   },

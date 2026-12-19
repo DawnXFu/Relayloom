@@ -21,5 +21,9 @@ func PortOwners(port int) ([]PortOwner, error) { return PortOwnersForScope(port,
 // empty and the bind failure is reported without process details.
 func PortOwnersForScope(int, bool) ([]PortOwner, error) { return nil, nil }
 
+// PortOwnersForHost reports the processes holding a TCP port for one IPv4 bind
+// host. Only Windows resolves process owners.
+func PortOwnersForHost(int, string) ([]PortOwner, error) { return nil, nil }
+
 // TerminateOwner ends one process by id. Only the Windows build performs it.
 func TerminateOwner(int) error { return nil }

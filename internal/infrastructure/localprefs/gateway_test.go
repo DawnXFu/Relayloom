@@ -192,3 +192,45 @@ func TestGatewayStoreConcurrentAccess(t *testing.T) {
 		t.Fatalf("concurrent saves stored %q", prefs.Scope)
 	}
 }
+
+func TestGatewayStoreRoundTripsInterfaceScopeAndFailsClosedOnDowngrade(t *testing.T) {
+	ctx := context.Background()
+	store := NewGatewayStore(t.TempDir())
+	if err := store.Save(ctx, GatewayPrefs{Scope: ScopeInterface, Host: "10.66.66.4"}); err != nil {
+		t.Fatalf("save interface scope: %v", err)
+	}
+	prefs, err := store.Load(ctx)
+	if err != nil {
+		t.Fatalf("load interface scope: %v", err)
+	}
+	if prefs.Scope != ScopeInterface || prefs.Host != "10.66.66.4" {
+		t.Fatalf("round trip returned %+v, want interface + 10.66.66.4", prefs)
+	}
+	// v0.1.0 only accepts "loopback" and "all_ipv4", so persisting "interface"
+	// guarantees a downgrade fails closed to loopback instead of widening to 0.0.0.0.
+	if prefs.Scope == ScopeAllIPv4 {
+		t.Fatal("single-NIC preference must not reuse all_ipv4")
+	}
+
+	// ScopeInterface requires a concrete external IPv4 host (rejects empty, TUN, broadcast, loopback).
+	for _, bad := range []string{"", "0.0.0.0", "127.0.0.1", "169.254.1.2", "198.18.0.1", "255.255.255.255", "::1", "not-an-ip"} {
+		if err := store.Save(ctx, GatewayPrefs{Scope: ScopeInterface, Host: bad}); !errors.Is(err, ErrInvalidHost) {
+			t.Fatalf("Save(interface, host=%q) = %v, want ErrInvalidHost", bad, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"version":1,"scope":"interface"}`,
+		`{"version":1,"scope":"interface","host":"127.0.0.1"}`,
+		`{"version":1,"scope":"interface","host":"198.18.0.1"}`,
+	} {
+		corruptDir := t.TempDir()
+		writeRaw(t, corruptDir, raw)
+		loaded, err := NewGatewayStore(corruptDir).Load(ctx)
+		if !errors.Is(err, ErrInvalidHost) {
+			t.Fatalf("corrupt %s returned %v, want ErrInvalidHost", raw, err)
+		}
+		if loaded.Scope != ScopeLoopback || loaded.Host != "" {
+			t.Fatalf("corrupt %s did not fail closed: %+v", raw, loaded)
+		}
+	}
+}

@@ -59,6 +59,10 @@ func TestTrayTooltipAdvertisesTheExternalScope(t *testing.T) {
 		if strings.Contains(got, "127.0.0.1") {
 			t.Fatalf("%s external tooltip still advertises loopback: %q", locale, got)
 		}
+		concrete := trayTooltipFor(desktop.TrayState{Listening: true, Port: 17891, ExternalAccess: true, BindHost: "10.66.66.4"})
+		if !strings.Contains(concrete, "10.66.66.4:17891") {
+			t.Fatalf("%s concrete external tooltip = %q, want 10.66.66.4:17891", locale, concrete)
+		}
 		// A stopped listener shows the port only: the scope is meaningless
 		// while nothing serves.
 		if got := trayTooltipFor(desktop.TrayState{Port: 17891, ExternalAccess: true}); strings.Contains(got, "0.0.0.0") {

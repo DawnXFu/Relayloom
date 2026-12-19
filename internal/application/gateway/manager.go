@@ -2,9 +2,12 @@ package gateway
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"relayloom/internal/domain/netaddr"
 )
 
 // drainTimeout bounds one drain. A rebind releases the address before it binds
@@ -19,10 +22,11 @@ const drainTimeout = 5 * time.Second
 //
 // The zero value is not usable: build one with NewManager.
 type Manager struct {
-	listener  Listener
-	ports     PortReader
-	store     PolicyStore
-	observers []Observer
+	listener   Listener
+	ports      PortReader
+	store      PolicyStore
+	interfaces InterfaceLister
+	observers  []Observer
 
 	// opMu serializes the lifecycle transitions: Start, SetExternalAccess,
 	// Rebind, Suspend, ResumeAfterRestore and the unexpected-stop callback. It
@@ -48,19 +52,59 @@ type Manager struct {
 	closed atomic.Bool
 }
 
+// ManagerOption configures optional collaborators on a gateway Manager.
+type ManagerOption func(*Manager)
+
+// WithInterfaceLister supplies the host's external network-interface lister so
+// Manager owns single-NIC selection and remembered-host reuse atomically.
+func WithInterfaceLister(lister InterfaceLister) ManagerOption {
+	return func(m *Manager) {
+		m.interfaces = lister
+	}
+}
+
+// WithObserver registers a lifecycle event observer. Nil observers are ignored.
+func WithObserver(observer Observer) ManagerOption {
+	return func(m *Manager) {
+		if observer != nil {
+			m.observers = append(m.observers, observer)
+		}
+	}
+}
+
 // NewManager assembles the state machine over the host's ports. The listener,
 // the port source and the store are required; observers may be added, and a nil
 // observer is ignored so a host can pass an optional collaborator.
 func NewManager(listener Listener, ports PortReader, store PolicyStore, observers ...Observer) *Manager {
-	manager := &Manager{listener: listener, ports: ports, store: store}
-	manager.observers = make([]Observer, 0, len(observers))
+	opts := make([]ManagerOption, 0, len(observers))
 	for _, observer := range observers {
 		if observer != nil {
-			manager.observers = append(manager.observers, observer)
+			opts = append(opts, WithObserver(observer))
+		}
+	}
+	return NewManagerWithOptions(listener, ports, store, opts...)
+}
+
+// NewManagerWithOptions assembles the state machine with optional collaborators
+// such as InterfaceLister and lifecycle observers.
+func NewManagerWithOptions(listener Listener, ports PortReader, store PolicyStore, opts ...ManagerOption) *Manager {
+	manager := &Manager{listener: listener, ports: ports, store: store}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(manager)
 		}
 	}
 	manager.state = Snapshot{DesiredScope: ScopeLoopback}
 	return manager
+}
+
+// Interfaces returns the ranked concrete external IPv4 interfaces currently
+// available on the host. It runs without holding opMu or stateMu.
+func (m *Manager) Interfaces() []netaddr.ExternalInterface {
+	if m.interfaces == nil {
+		return nil
+	}
+	return m.interfaces.ListExternalInterfaces()
 }
 
 // Snapshot returns the current state. It takes only the state read lock, so a
@@ -84,11 +128,13 @@ func (m *Manager) Start(ctx context.Context, seq string) Snapshot {
 	return snapshot
 }
 
-// SetExternalAccess turns external access on or off. Enabling persists the
-// choice and then binds 0.0.0.0, falling back to loopback when the external
-// address cannot be taken. Disabling closes the exposure first — the socket is
-// drained and rebound to 127.0.0.1 before anything is written — because a policy
-// write that fails must never leave the gateway reachable from the network.
+// SetExternalAccess turns external access on or off. When an InterfaceLister is
+// configured, enabling atomically picks the remembered interface host if still
+// present or the top-ranked detected interface and binds ScopeInterface (falling
+// back to loopback without widening to 0.0.0.0 if no interface is available).
+// Disabling closes the exposure first — the socket is drained and rebound to
+// 127.0.0.1 before anything is written — because a policy write that fails must
+// never leave the gateway reachable from the network.
 func (m *Manager) SetExternalAccess(ctx context.Context, enabled bool, seq string) Snapshot {
 	ctx = useContext(ctx)
 	m.opMu.Lock()
@@ -97,6 +143,20 @@ func (m *Manager) SetExternalAccess(ctx context.Context, enabled bool, seq strin
 	m.opMu.Unlock()
 	m.emit(events)
 	return snapshot
+}
+
+// SetExternalHost binds external access to one concrete IPv4 interface address.
+// If already serving another concrete interface on the same port, the swap runs
+// without tearing down the active interface first: a failed bind leaves the
+// previous interface and saved policy intact and returns the bind error.
+func (m *Manager) SetExternalHost(ctx context.Context, host string, seq string) (Snapshot, *BindError) {
+	ctx = useContext(ctx)
+	m.opMu.Lock()
+	events, bindErr := m.setExternalHostLocked(ctx, host, seq, true)
+	snapshot := m.snapshot()
+	m.opMu.Unlock()
+	m.emit(events)
+	return snapshot, bindErr
 }
 
 // Rebind re-reads the port from the port source and binds the desired scope
@@ -155,6 +215,7 @@ func (m *Manager) Shutdown() {
 		state.Active = false
 		state.Listening = false
 		state.ActualScope = ""
+		state.ActualHost = ""
 		state.Port = 0
 	})
 	m.emit([]Event{{Kind: EventClosed, Snapshot: snapshot}})
@@ -175,41 +236,191 @@ func (m *Manager) startLocked(ctx context.Context, seq string) []Event {
 	m.updateState(func(state *Snapshot) {
 		state.Active = true
 		state.DesiredScope = policy.Scope
+		state.DesiredHost = policy.Host
 		state.ConfiguredPort = port
 	})
-	return m.apply(ctx, seq, policy.Scope, port, EventStarted)
+	return m.apply(ctx, seq, policy.Scope, policy.Host, port, EventStarted)
 }
 
-// setExternalAccessLocked is SetExternalAccess without the locking or the
-// notification.
+// setExternalAccessLocked is SetExternalAccess without locking or notification.
 func (m *Manager) setExternalAccessLocked(ctx context.Context, enabled bool, seq string) []Event {
 	if m.closed.Load() || m.suspended {
 		return nil
 	}
-	scope := ScopeLoopback
-	if enabled {
-		scope = ScopeAllIPv4
-	}
 	state := m.currentState()
-	if !state.Active {
-		// Nothing is bound yet: remember the choice so the next Start honours
-		// it, but install no socket.
-		m.updateState(func(state *Snapshot) { state.DesiredScope = scope })
-		m.persistPolicy(ctx, scope)
-		return nil
-	}
 	if !enabled {
-		// Closing exposure comes first and does not depend on the write. The
-		// fallback scope is loopback, so there is nothing to fall back to: a
-		// failed bind leaves the gateway not listening rather than exposed.
-		m.updateState(func(state *Snapshot) { state.DesiredScope = scope })
-		events := m.apply(ctx, seq, scope, state.ConfiguredPort, EventRebound)
-		m.persistPolicy(ctx, scope)
+		rememberedHost := ""
+		if netaddr.IsConcreteExternalIPv4(state.DesiredHost) {
+			rememberedHost = strings.TrimSpace(state.DesiredHost)
+		}
+		if !state.Active {
+			m.updateState(func(s *Snapshot) {
+				s.DesiredScope = ScopeLoopback
+				s.DesiredHost = rememberedHost
+			})
+			m.persistPolicy(ctx, Policy{Scope: ScopeLoopback, Host: rememberedHost})
+			return nil
+		}
+		if state.Warning == WarningNone && state.Listening && state.DesiredScope == ScopeLoopback && state.ActualScope == ScopeLoopback && state.ActualHost == "127.0.0.1" && state.Port == state.ConfiguredPort && state.Issue == nil {
+			return nil
+		}
+		// Closing exposure comes first and does not depend on the write.
+		m.updateState(func(s *Snapshot) {
+			s.DesiredScope = ScopeLoopback
+			s.DesiredHost = rememberedHost
+		})
+		events := m.apply(ctx, seq, ScopeLoopback, "", state.ConfiguredPort, EventRebound)
+		m.persistPolicy(ctx, Policy{Scope: ScopeLoopback, Host: rememberedHost})
 		return m.stamp(events)
 	}
-	m.updateState(func(state *Snapshot) { state.DesiredScope = scope })
-	m.persistPolicy(ctx, scope)
-	return m.apply(ctx, seq, scope, state.ConfiguredPort, EventRebound)
+	if m.interfaces != nil {
+		detected := m.interfaces.ListExternalInterfaces()
+		if len(detected) == 0 {
+			return m.fallbackNoInterfacesLocked(ctx, seq)
+		}
+		chosen := pickDetectedHost(detected, state.DesiredHost)
+		events, _ := m.setExternalHostLocked(ctx, chosen, seq, false)
+		return events
+	}
+	// Legacy headless path when no InterfaceLister is configured: preserve
+	// ScopeAllIPv4 (0.0.0.0) semantics.
+	if !state.Active {
+		m.updateState(func(s *Snapshot) {
+			s.DesiredScope = ScopeAllIPv4
+			s.DesiredHost = ""
+		})
+		m.persistPolicy(ctx, Policy{Scope: ScopeAllIPv4})
+		return nil
+	}
+	m.updateState(func(s *Snapshot) {
+		s.DesiredScope = ScopeAllIPv4
+		s.DesiredHost = ""
+	})
+	m.persistPolicy(ctx, Policy{Scope: ScopeAllIPv4})
+	return m.apply(ctx, seq, ScopeAllIPv4, "", state.ConfiguredPort, EventRebound)
+}
+
+// setExternalHostLocked is SetExternalHost without locking or notification.
+func (m *Manager) setExternalHostLocked(ctx context.Context, host string, seq string, checkDetected bool) ([]Event, *BindError) {
+	trimmed := strings.TrimSpace(host)
+	state := m.currentState()
+	if m.closed.Load() {
+		return nil, &BindError{Kind: ErrKindClosed, Port: state.ConfiguredPort}
+	}
+	if m.suspended {
+		return nil, &BindError{Kind: ErrKindUnavailable, Port: state.ConfiguredPort}
+	}
+	if !netaddr.IsConcreteExternalIPv4(trimmed) {
+		return nil, &BindError{Kind: ErrKindUnavailable, Port: state.ConfiguredPort}
+	}
+	if checkDetected && m.interfaces != nil {
+		detected := m.interfaces.ListExternalInterfaces()
+		if !hasDetectedHost(detected, trimmed) {
+			return nil, &BindError{Kind: ErrKindUnavailable, Port: state.ConfiguredPort}
+		}
+	}
+	if state.Active && state.Listening && state.DesiredScope == ScopeInterface && state.ActualScope == ScopeInterface && state.DesiredHost == trimmed && state.ActualHost == trimmed && state.Port == state.ConfiguredPort && state.Issue == nil && state.Warning == WarningNone {
+		return nil, nil
+	}
+	if !state.Active {
+		m.updateState(func(s *Snapshot) {
+			s.DesiredScope = ScopeInterface
+			s.DesiredHost = trimmed
+		})
+		m.persistPolicy(ctx, Policy{Scope: ScopeInterface, Host: trimmed})
+		return nil, nil
+	}
+	// Zero-downtime single-NIC swap on the same port: bind NIC B before closing
+	// NIC A so a failed switch preserves NIC A, loopback, and saved prefs.
+	if state.Listening && state.ActualScope == ScopeInterface && state.Port == state.ConfiguredPort && state.ActualHost != trimmed {
+		prevGen, closed := m.generationSnapshot()
+		if closed {
+			return nil, &BindError{Kind: ErrKindClosed, Port: state.ConfiguredPort}
+		}
+		candGen := prevGen + 1
+		cause := m.listener.Bind(BindSpec{Scope: ScopeInterface, Host: trimmed, Port: state.ConfiguredPort}, m.stoppedCallback(candGen))
+		if cause != nil {
+			return nil, cause
+		}
+		snapshot, ok := m.publishWithGeneration(candGen, func(s *Snapshot) {
+			s.Listening = true
+			s.DesiredScope = ScopeInterface
+			s.DesiredHost = trimmed
+			s.ActualScope = ScopeInterface
+			s.ActualHost = trimmed
+			s.Port = state.ConfiguredPort
+			s.Issue = nil
+		})
+		if !ok {
+			m.listener.Shutdown()
+			return nil, &BindError{Kind: ErrKindClosed, Port: state.ConfiguredPort}
+		}
+		m.persistPolicy(ctx, Policy{Scope: ScopeInterface, Host: trimmed})
+		return m.stamp([]Event{{Kind: EventRebound, Seq: seq, Snapshot: snapshot}}), nil
+	}
+	m.updateState(func(s *Snapshot) {
+		s.DesiredScope = ScopeInterface
+		s.DesiredHost = trimmed
+	})
+	m.persistPolicy(ctx, Policy{Scope: ScopeInterface, Host: trimmed})
+	events := m.apply(ctx, seq, ScopeInterface, trimmed, state.ConfiguredPort, EventRebound)
+	var bindErr *BindError
+	if len(events) > 0 && events[len(events)-1].Error != nil {
+		bindErr = events[len(events)-1].Error
+	}
+	return events, bindErr
+}
+
+// fallbackNoInterfacesLocked handles enabling external access when no concrete
+// external IPv4 interface is currently available, keeping loopback serving
+// without widening to 0.0.0.0 or writing an invalid policy.
+func (m *Manager) fallbackNoInterfacesLocked(ctx context.Context, seq string) []Event {
+	state := m.currentState()
+	if !state.Active {
+		return nil
+	}
+	issue := &BindError{Kind: ErrKindUnavailable, Port: state.ConfiguredPort}
+	if state.Listening && state.ActualScope == ScopeLoopback && state.Port == state.ConfiguredPort {
+		snapshot, ok := m.publish(func(s *Snapshot) {
+			s.DesiredScope = ScopeInterface
+			s.ActualScope = ScopeLoopback
+			s.ActualHost = "127.0.0.1"
+			s.Issue = issue
+		})
+		if !ok {
+			return nil
+		}
+		return []Event{{Kind: EventFallback, Seq: seq, Snapshot: snapshot, Error: issue}}
+	}
+	m.updateState(func(s *Snapshot) {
+		s.DesiredScope = ScopeInterface
+	})
+	fallback := m.install(ctx, BindSpec{Scope: ScopeLoopback, Port: state.ConfiguredPort})
+	if fallback == nil {
+		snapshot, ok := m.publish(func(s *Snapshot) {
+			s.Listening = true
+			s.ActualScope = ScopeLoopback
+			s.ActualHost = "127.0.0.1"
+			s.Port = state.ConfiguredPort
+			s.Issue = issue
+		})
+		if !ok {
+			m.listener.Shutdown()
+			return nil
+		}
+		return []Event{{Kind: EventFallback, Seq: seq, Snapshot: snapshot, Error: issue}}
+	}
+	snapshot, ok := m.publish(func(s *Snapshot) {
+		s.Listening = false
+		s.ActualScope = ""
+		s.ActualHost = ""
+		s.Port = 0
+		s.Issue = fallback
+	})
+	if !ok {
+		return nil
+	}
+	return []Event{{Kind: EventFailed, Seq: seq, Snapshot: snapshot, Error: fallback}}
 }
 
 // rebindLocked is Rebind without the locking or the notification.
@@ -219,11 +430,24 @@ func (m *Manager) rebindLocked(ctx context.Context, seq string) []Event {
 		return nil
 	}
 	port := m.readPort(ctx, state.ConfiguredPort)
-	m.updateState(func(state *Snapshot) { state.ConfiguredPort = port })
-	if state.Listening && state.ActualScope == state.DesiredScope && state.Port == port {
+	m.updateState(func(s *Snapshot) { s.ConfiguredPort = port })
+	desiredHost := state.DesiredHost
+	if state.DesiredScope == ScopeInterface && !netaddr.IsConcreteExternalIPv4(desiredHost) {
+		if m.interfaces != nil {
+			if detected := m.interfaces.ListExternalInterfaces(); len(detected) > 0 {
+				desiredHost = detected[0].Address
+				m.updateState(func(s *Snapshot) { s.DesiredHost = desiredHost })
+				m.persistPolicy(ctx, Policy{Scope: ScopeInterface, Host: desiredHost})
+			} else {
+				return m.fallbackNoInterfacesLocked(ctx, seq)
+			}
+		}
+	}
+	expectedHost := actualHostFor(state.DesiredScope, desiredHost)
+	if state.Listening && state.ActualScope == state.DesiredScope && state.ActualHost == expectedHost && state.Port == port {
 		return nil
 	}
-	return m.apply(ctx, seq, state.DesiredScope, port, EventRebound)
+	return m.apply(ctx, seq, state.DesiredScope, desiredHost, port, EventRebound)
 }
 
 // suspendLocked is Suspend without the locking or the notification.
@@ -240,6 +464,7 @@ func (m *Manager) suspendLocked(ctx context.Context) []Event {
 		state.Active = false
 		state.Listening = false
 		state.ActualScope = ""
+		state.ActualHost = ""
 		state.Port = 0
 	})
 	return []Event{{Kind: EventSuspended, Snapshot: snapshot}}
@@ -253,28 +478,40 @@ func (m *Manager) resumeLocked(ctx context.Context, seq string) []Event {
 	m.suspended = false
 	// Reset before binding, so a failed resume still leaves the restored
 	// workspace private.
-	m.persistPolicy(ctx, ScopeLoopback)
+	m.persistPolicy(ctx, Policy{Scope: ScopeLoopback})
 	port := m.readPort(ctx, m.currentState().ConfiguredPort)
 	m.updateState(func(state *Snapshot) {
 		state.Active = true
 		state.DesiredScope = ScopeLoopback
+		state.DesiredHost = ""
 		state.ConfiguredPort = port
 	})
-	return m.stamp(m.apply(ctx, seq, ScopeLoopback, port, EventStarted))
+	return m.stamp(m.apply(ctx, seq, ScopeLoopback, "", port, EventStarted))
 }
 
 // apply drains the installed socket and binds the wanted scope, falling back to
 // loopback when an external bind fails. It runs with opMu held and never
 // notifies: the events it returns are emitted once the lock is released.
-func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, port int, kind TransitionKind) []Event {
+func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, host string, port int, kind TransitionKind) []Event {
 	if m.closed.Load() {
 		return nil
 	}
-	cause := m.install(ctx, BindSpec{Scope: scope, Port: port})
+	bindHost := ""
+	if scope.IsExternal() {
+		bindHost = strings.TrimSpace(host)
+	}
+	var cause *BindError
+	if scope == ScopeInterface && !netaddr.IsConcreteExternalIPv4(bindHost) {
+		cause = &BindError{Kind: ErrKindUnavailable, Port: port}
+	} else {
+		cause = m.install(ctx, BindSpec{Scope: scope, Host: bindHost, Port: port})
+	}
 	if cause == nil {
+		actualHost := actualHostFor(scope, bindHost)
 		snapshot, ok := m.publish(func(state *Snapshot) {
 			state.Listening = true
 			state.ActualScope = scope
+			state.ActualHost = actualHost
 			state.Port = port
 			state.Issue = nil
 		})
@@ -286,7 +523,7 @@ func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, port i
 		}
 		return []Event{{Kind: kind, Seq: seq, Snapshot: snapshot}}
 	}
-	if scope == ScopeAllIPv4 {
+	if scope.IsExternal() {
 		// The address is usually taken by a firewall or by the same port on
 		// another adapter, so keep serving this machine and report both scopes
 		// in the snapshot the event carries.
@@ -295,6 +532,7 @@ func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, port i
 			snapshot, ok := m.publish(func(state *Snapshot) {
 				state.Listening = true
 				state.ActualScope = ScopeLoopback
+				state.ActualHost = "127.0.0.1"
 				state.Port = port
 				state.Issue = cause
 			})
@@ -311,6 +549,7 @@ func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, port i
 	snapshot, ok := m.publish(func(state *Snapshot) {
 		state.Listening = false
 		state.ActualScope = ""
+		state.ActualHost = ""
 		state.Port = 0
 		state.Issue = cause
 	})
@@ -318,6 +557,16 @@ func (m *Manager) apply(ctx context.Context, seq string, scope BindScope, port i
 		return nil
 	}
 	return []Event{{Kind: EventFailed, Seq: seq, Snapshot: snapshot, Error: cause}}
+}
+
+func actualHostFor(scope BindScope, host string) string {
+	if !scope.IsExternal() {
+		return "127.0.0.1"
+	}
+	if trimmed := strings.TrimSpace(host); trimmed != "" {
+		return trimmed
+	}
+	return "0.0.0.0"
 }
 
 // install retires the installed socket and binds the wanted one. The drain
@@ -345,14 +594,16 @@ func (m *Manager) retire(ctx context.Context) {
 // stoppedCallback returns the closure the listener calls when its socket stops
 // on its own. The generation it captured decides whether the report still
 // describes the socket this manager owns.
-func (m *Manager) stoppedCallback(generation uint64) func() {
-	return func() { m.handleStopped(generation) }
+func (m *Manager) stoppedCallback(generation uint64) func(StopKind) {
+	return func(kind StopKind) { m.handleStopped(generation, kind) }
 }
 
 // handleStopped publishes an unexpected stop. A report from a retired socket, or
 // one that arrives while the gateway is suspended or closed, is dropped: the
-// socket that made it is not the one serving any more.
-func (m *Manager) handleStopped(generation uint64) {
+// socket that made it is not the one serving any more. When only the external
+// single-NIC listener stops while loopback remains alive, the gateway degrades
+// cleanly to EventFallback on 127.0.0.1 instead of reporting not listening.
+func (m *Manager) handleStopped(generation uint64, kind StopKind) {
 	if m.closed.Load() {
 		return
 	}
@@ -361,15 +612,32 @@ func (m *Manager) handleStopped(generation uint64) {
 		m.opMu.Unlock()
 		return
 	}
+	state := m.currentState()
+	if kind == StopExternal && state.Listening && state.ActualScope == ScopeInterface {
+		issue := &BindError{Kind: ErrKindUnavailable, Port: state.Port}
+		snapshot, ok := m.publish(func(s *Snapshot) {
+			s.Listening = true
+			s.ActualScope = ScopeLoopback
+			s.ActualHost = "127.0.0.1"
+			s.Issue = issue
+		})
+		m.opMu.Unlock()
+		if !ok {
+			return
+		}
+		m.emit([]Event{{Kind: EventFallback, Snapshot: snapshot, Error: issue}})
+		return
+	}
 	// Retire the reporting socket so a second report from it is ignored, then
 	// publish the loss. The desired scope is untouched: Rebind retries it.
 	m.bump()
-	issue := &BindError{Kind: ErrKindUnavailable, Port: m.currentState().ConfiguredPort}
-	snapshot, ok := m.publish(func(state *Snapshot) {
-		state.Listening = false
-		state.ActualScope = ""
-		state.Port = 0
-		state.Issue = issue
+	issue := &BindError{Kind: ErrKindUnavailable, Port: state.ConfiguredPort}
+	snapshot, ok := m.publish(func(s *Snapshot) {
+		s.Listening = false
+		s.ActualScope = ""
+		s.ActualHost = ""
+		s.Port = 0
+		s.Issue = issue
 	})
 	m.opMu.Unlock()
 	if !ok {
@@ -380,22 +648,26 @@ func (m *Manager) handleStopped(generation uint64) {
 	m.emit([]Event{{Kind: EventStopped, Snapshot: snapshot, Error: issue}})
 }
 
-// loadPolicy reads the saved scope, treating a failed read or an unknown value
-// as loopback.
+// loadPolicy reads the saved scope and optional host, treating a failed read,
+// unknown scope, or missing/invalid host on ScopeInterface as loopback.
 func (m *Manager) loadPolicy(ctx context.Context) Policy {
 	policy, err := m.store.Load(ctx)
-	if err != nil || !policy.Scope.Valid() {
+	if err != nil || !policy.Scope.Valid() || !ValidExternalHost(policy.Host) {
 		return Policy{Scope: ScopeLoopback}
 	}
-	return Policy{Scope: policy.Scope}
+	trimmedHost := strings.TrimSpace(policy.Host)
+	if policy.Scope == ScopeInterface && !netaddr.IsConcreteExternalIPv4(trimmedHost) {
+		return Policy{Scope: ScopeLoopback}
+	}
+	return Policy{Scope: policy.Scope, Host: trimmedHost}
 }
 
-// persistPolicy writes the scope and records whether the write landed. A refused
-// write is a warning, never a rollback: the socket already serves the scope the
-// user asked for, and re-exposing the gateway to match a stale preference would
-// be worse than a preference that is one save behind.
-func (m *Manager) persistPolicy(ctx context.Context, scope BindScope) {
-	err := m.store.Save(ctx, Policy{Scope: scope})
+// persistPolicy writes the scope and host and records whether the write landed.
+// A refused write is a warning, never a rollback: the socket already serves the
+// scope the user asked for, and re-exposing the gateway to match a stale
+// preference would be worse than a preference that is one save behind.
+func (m *Manager) persistPolicy(ctx context.Context, policy Policy) {
+	err := m.store.Save(ctx, policy)
 	m.updateState(func(state *Snapshot) {
 		if err != nil {
 			state.Warning = WarningPolicyNotSaved
@@ -525,6 +797,50 @@ func (m *Manager) currentGeneration() uint64 {
 	generation := m.generation
 	m.stateMu.RUnlock()
 	return generation
+}
+
+// publishWithGeneration atomically commits a new generation and state snapshot
+// unless the gateway has closed.
+func (m *Manager) publishWithGeneration(generation uint64, apply func(*Snapshot)) (Snapshot, bool) {
+	m.stateMu.Lock()
+	if m.closed.Load() {
+		snapshot := cloneSnapshot(m.state)
+		m.stateMu.Unlock()
+		return snapshot, false
+	}
+	m.generation = generation
+	apply(&m.state)
+	snapshot := cloneSnapshot(m.state)
+	m.stateMu.Unlock()
+	return snapshot, true
+}
+
+// generationSnapshot returns the current generation and closed latch atomically.
+func (m *Manager) generationSnapshot() (uint64, bool) {
+	m.stateMu.RLock()
+	generation := m.generation
+	closed := m.closed.Load()
+	m.stateMu.RUnlock()
+	return generation, closed
+}
+
+// pickDetectedHost reuses rememberedHost when still present among detected
+// external interfaces, otherwise returning the top-ranked detected interface.
+func pickDetectedHost(detected []netaddr.ExternalInterface, rememberedHost string) string {
+	trimmed := strings.TrimSpace(rememberedHost)
+	if trimmed != "" && hasDetectedHost(detected, trimmed) {
+		return trimmed
+	}
+	return detected[0].Address
+}
+
+func hasDetectedHost(detected []netaddr.ExternalInterface, host string) bool {
+	for _, iface := range detected {
+		if iface.Address == host {
+			return true
+		}
+	}
+	return false
 }
 
 // useContext keeps a nil context from panicking inside context.WithTimeout. A

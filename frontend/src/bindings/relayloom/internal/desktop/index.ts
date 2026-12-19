@@ -72,6 +72,7 @@ export type {
     ManualImportResult,
     ManualReorderDraft,
     ManualReplaceDraft,
+    NetworkInterface,
     PageRequest,
     PickedImportFile,
     PolicyDeleteImpact,

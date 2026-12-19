@@ -4,7 +4,12 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DefinitionChanged, DeliveryChanged, WorkspaceChanged } from '../../bindings/events';
 import { ConfigService, WorkspaceService } from '../../bindings/relayloom/internal/desktop';
 import { read } from '../../shared/api';
-import { deriveGatewayStatus, gatewayEndpointLabel } from '../../shared/gatewayStatusModel';
+import {
+  gatewayEndpointLabel,
+  resolveEffectiveCopyMode,
+  useGatewayStatus,
+} from '../../shared/useGatewayStatus';
+import type { CopyAddressMode } from '../../shared/useGatewayStatus';
 import { useI18n } from '../../shared/i18n';
 import type { I18n } from '../../shared/i18n';
 import { queryKeys, queryScope } from '../../shared/queryKeys';
@@ -135,10 +140,11 @@ function TargetFormatIcon({ format }: { format: string }) {
 }
 
 /** One enabled subscription: format badge, endpoint hint and a one-click copy. */
-function SubscriptionRow({ targetId, format, endpoint }: {
+function SubscriptionRow({ targetId, format, endpoint, useLan }: {
   targetId: string;
   format: string;
   endpoint: string;
+  useLan: boolean;
 }) {
   const { t } = useI18n();
   const [phase, setPhase] = useState<'idle' | 'busy' | 'copied' | 'failed'>('idle');
@@ -153,7 +159,9 @@ function SubscriptionRow({ targetId, format, endpoint }: {
     setPhase('busy');
     let next: 'copied' | 'failed' = 'failed';
     try {
-      const url = await read(ConfigService.GetSubscriptionURL({ id: targetId }));
+      const url = useLan
+        ? await read(ConfigService.GetSubscriptionLANURL({ id: targetId }))
+        : await read(ConfigService.GetSubscriptionURL({ id: targetId }));
       next = (await writeClipboard(url)) ? 'copied' : 'failed';
     } catch {
       // A stopped listener or a missing credential has no URL to hand out.
@@ -193,18 +201,17 @@ export function TrayPanel() {
   const queryClient = useQueryClient();
   const [selectedConfigId, setSelectedConfigId] = useState<string | null>(readRememberedConfigId);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [copyMode, setCopyMode] = useState<CopyAddressMode>('lan');
+  const [endpointOpen, setEndpointOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [retrying, setRetrying] = useState(false);
   const switcherRef = useRef<HTMLDivElement>(null);
+  const endpointRef = useRef<HTMLDivElement>(null);
 
   const configurations = useQuery({
     queryKey: queryKeys.configurations(),
     queryFn: () => read(ConfigService.List()),
   });
-  const server = useQuery({
-    queryKey: queryKeys.subscriptionServer(),
-    queryFn: () => read(ConfigService.GetSubscriptionServerStatus()),
-  });
+  const gateway = useGatewayStatus();
 
   const list = configurations.data ?? [];
   const selected = list.find((item) => item.id === selectedConfigId) ?? list[0] ?? null;
@@ -224,12 +231,17 @@ export function TrayPanel() {
     if (selectedId) rememberConfigId(selectedId);
   }, [selectedId]);
 
+  const clearGatewayError = gateway.clearActionError;
+
   // One reload path feeds the manual refresh button, the backend pushes, and
   // the window focus handler, so they can never drift apart.
-  const reload = useCallback(() => Promise.all([
-    queryClient.invalidateQueries({ queryKey: queryKeys.configurations() }),
-    queryClient.invalidateQueries({ queryKey: queryScope.subscription }),
-  ]), [queryClient]);
+  const reload = useCallback(() => {
+    clearGatewayError();
+    return Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.configurations() }),
+      queryClient.invalidateQueries({ queryKey: queryScope.subscription }),
+    ]);
+  }, [clearGatewayError, queryClient]);
 
   const invalidate = useCallback(() => {
     void reload();
@@ -250,12 +262,16 @@ export function TrayPanel() {
       if (switcherRef.current && !switcherRef.current.contains(event.target as Node)) {
         setSwitcherOpen(false);
       }
+      if (endpointRef.current && !endpointRef.current.contains(event.target as Node)) {
+        setEndpointOpen(false);
+      }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (switcherOpen) {
+      if (switcherOpen || endpointOpen) {
         event.stopPropagation();
         setSwitcherOpen(false);
+        setEndpointOpen(false);
         return;
       }
       void postTrayAction('hide');
@@ -275,7 +291,7 @@ export function TrayPanel() {
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [invalidate, switcherOpen]);
+  }, [invalidate, switcherOpen, endpointOpen]);
 
   const enabledRows = targets.flatMap((target, index) => {
     const status = statuses[index]?.data;
@@ -284,33 +300,44 @@ export function TrayPanel() {
   });
   const pendingSubscriptions = statuses.some((status) => status.isPending);
 
+  // The tray window stays mounted while hidden; reset copy mode to LAN and
+  // clear stale switch errors whenever external access or the active NIC changes.
+  useEffect(() => {
+    setCopyMode('lan');
+    clearGatewayError();
+  }, [clearGatewayError, gateway.externalActual, gateway.lanHost]);
+
   // The gateway snapshot decides the address family this window advertises: a
-  // listener bound to 0.0.0.0 is reachable from the network, a loopback one is
-  // not, and a failed external bind must never be advertised as reachable.
-  const gateway = deriveGatewayStatus(server.data);
+  // listener bound to an external NIC is reachable from that LAN, a loopback
+  // one is local-only, and a failed external bind never advertises an unreachable host.
   const listening = gateway.listening;
   const port = gateway.port;
+  const effectiveCopyMode = resolveEffectiveCopyMode(copyMode, gateway);
+  const useLan = effectiveCopyMode === 'lan';
+  const showEndpointControls = gateway.externalDesired;
+  const activeNicLabel = gateway.lanHost || gateway.desiredHost || t('tray.endpointLan');
   const busy = refreshing
+    || gateway.busy
     || configurations.isFetching
-    || server.isFetching
+    || gateway.isFetching
     || statuses.some((status) => status.isFetching);
+
+  async function selectTrayNic(host: string) {
+    setEndpointOpen(false);
+    if (!host || host === gateway.lanHost || gateway.busy) return;
+    const ok = await gateway.selectExternalHost(host);
+    if (ok) {
+      setCopyMode('lan');
+    }
+  }
 
   async function openMain() {
     await postTrayAction('open');
   }
 
   async function retryListener() {
-    if (retrying) return;
-    setRetrying(true);
-    try {
-      const next = await read(ConfigService.RebindSubscriptionServer());
-      queryClient.setQueryData(queryKeys.subscriptionServer(), next);
-      await queryClient.invalidateQueries({ queryKey: queryScope.subscription });
-    } catch {
-      // The footer keeps showing the stopped state until a retry succeeds.
-    } finally {
-      setRetrying(false);
-    }
+    if (gateway.busy) return;
+    await gateway.rebind();
   }
 
   async function quitApp() {
@@ -396,11 +423,85 @@ export function TrayPanel() {
 
           <section className="rl-tray-body" aria-label={t('tray.enabledSubscriptions')}>
             <div className="rl-tray-body-head">
-              <span className="rl-tray-body-title">{t('tray.enabledSubscriptions')}</span>
-              {!pendingSubscriptions && enabledRows.length > 0 && (
-                <span className="rl-tray-count">{enabledRows.length}</span>
+              <div className="rl-tray-body-head-left">
+                <span className="rl-tray-body-title">{t('tray.enabledSubscriptions')}</span>
+                {!pendingSubscriptions && enabledRows.length > 0 && (
+                  <span className="rl-tray-count">{enabledRows.length}</span>
+                )}
+              </div>
+              {showEndpointControls && (
+                <div className="rl-tray-endpoint-controls">
+                  <div className="rl-tray-mode-toggle" role="group" aria-label={t('tray.copyModeAria')}>
+                    <button
+                      type="button"
+                      className={`rl-tray-mode-btn${effectiveCopyMode === 'local' ? ' is-active' : ''}`}
+                      aria-pressed={effectiveCopyMode === 'local'}
+                      onClick={() => setCopyMode('local')}
+                    >
+                      {t('tray.endpointLocal')}
+                    </button>
+                    <button
+                      type="button"
+                      className={`rl-tray-mode-btn${effectiveCopyMode === 'lan' ? ' is-active' : ''}`}
+                      aria-pressed={effectiveCopyMode === 'lan'}
+                      disabled={!gateway.externalActual || !gateway.lanHost}
+                      onClick={() => setCopyMode('lan')}
+                    >
+                      {t('tray.endpointLan')}
+                    </button>
+                  </div>
+                  {gateway.interfaces.length > 0 && (
+                    <div className="rl-tray-endpoint-picker" ref={endpointRef}>
+                      <button
+                        type="button"
+                        className={`rl-tray-endpoint-trigger${endpointOpen ? ' is-open' : ''}`}
+                        aria-label={t('tray.selectEndpoint')}
+                        aria-haspopup="listbox"
+                        aria-expanded={endpointOpen}
+                        disabled={gateway.busy}
+                        onClick={() => setEndpointOpen((open) => !open)}
+                      >
+                        <span className="rl-tray-endpoint-trigger-val">{activeNicLabel}</span>
+                        <svg className="rl-tray-select-chevron" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+                          <path d="M2 3.75 5 6.75l3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                      {endpointOpen && (
+                        <ul className="rl-tray-endpoint-menu" role="listbox" aria-label={t('tray.selectEndpoint')}>
+                          {gateway.interfaces.map((iface) => {
+                            const active = gateway.lanHost === iface.address;
+                            return (
+                              <li key={iface.address} role="option" aria-selected={active}>
+                                <button
+                                  type="button"
+                                  className={`rl-tray-select-option${active ? ' is-active' : ''}`}
+                                  onClick={() => void selectTrayNic(iface.address)}
+                                >
+                                  <span className="rl-tray-endpoint-option-text">
+                                    <span className="rl-tray-endpoint-option-ip">{iface.address}</span>
+                                    <span className="rl-tray-endpoint-option-nic">{iface.name}</span>
+                                  </span>
+                                  {active && (
+                                    <svg className="rl-tray-select-check" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                                      <path d="M2.5 6.2 4.8 8.5 9.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                                    </svg>
+                                  )}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
+            {(gateway.actionError || gateway.fallbackToLoopback) && (
+              <p className="rl-tray-notice" role="status">
+                {gateway.actionError || gateway.diagnostic?.reason || t('settings.subscriptionExternal.fallback')}
+              </p>
+            )}
             {enabledRows.length > 0 ? (
               <ul className="rl-tray-rows">
                 {enabledRows.map((row) => (
@@ -408,7 +509,8 @@ export function TrayPanel() {
                     key={row.id}
                     targetId={row.id}
                     format={row.format}
-                    endpoint={gatewayEndpointLabel(row.port, gateway.externalActual)}
+                    useLan={useLan}
+                    endpoint={gatewayEndpointLabel(row.port, useLan, useLan ? gateway.lanHost : '127.0.0.1')}
                   />
                 ))}
               </ul>
@@ -438,7 +540,7 @@ export function TrayPanel() {
             <button
               type="button"
               className="rl-tray-retry"
-              disabled={retrying}
+              disabled={gateway.busy}
               onClick={() => void retryListener()}
             >
               {t('tray.retryShort')}

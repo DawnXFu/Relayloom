@@ -25,6 +25,7 @@ export const queryKeys = {
   artifact: (id: string) => ['artifact', id] as const,
   subscription: (id: string) => ['subscription', id] as const,
   subscriptionURL: (id: string) => ['subscription', 'url', id] as const,
+  subscriptionLANURL: (id: string) => ['subscription', 'lanUrl', id] as const,
   subscriptionServer: () => ['subscription', 'server'] as const,
   diagnostics: (subjectId?: string) => ['diagnostics', subjectId] as const,
   workspaceSettings: () => ['workspace', 'settings'] as const,

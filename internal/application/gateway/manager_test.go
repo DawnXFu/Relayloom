@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"relayloom/internal/application/gateway"
+	"relayloom/internal/domain/netaddr"
 )
 
 // The fakes below stand in for the host's socket, port source and preference
@@ -19,7 +20,7 @@ import (
 // binding is one socket a fake listener has installed and not yet released.
 type binding struct {
 	spec gateway.BindSpec
-	stop func()
+	stop func(gateway.StopKind)
 }
 
 type fakeListener struct {
@@ -27,7 +28,7 @@ type fakeListener struct {
 	ops       []string
 	binds     []gateway.BindSpec
 	failures  []gateway.BindError
-	stoppers  []func()
+	stoppers  []func(gateway.StopKind)
 	live      *binding
 	liveCount int
 	overlaps  int
@@ -48,9 +49,18 @@ type fakeListener struct {
 
 func newFakeListener() *fakeListener { return &fakeListener{} }
 
-func (f *fakeListener) Bind(spec gateway.BindSpec, onStopped func()) *gateway.BindError {
+func (f *fakeListener) Bind(spec gateway.BindSpec, onStopped func(gateway.StopKind)) *gateway.BindError {
 	f.mu.Lock()
-	f.ops = append(f.ops, "bind "+describe(spec))
+	isSamePortNICSwap := f.live != nil &&
+		f.live.spec.Scope == gateway.ScopeInterface &&
+		spec.Scope == gateway.ScopeInterface &&
+		f.live.spec.Port == spec.Port &&
+		f.live.spec.Host != spec.Host
+	opPrefix := "bind "
+	if isSamePortNICSwap {
+		opPrefix = "swap "
+	}
+	f.ops = append(f.ops, opPrefix+describe(spec))
 	f.binds = append(f.binds, spec)
 	if !spec.Scope.Valid() {
 		f.invalid = append(f.invalid, spec)
@@ -72,7 +82,7 @@ func (f *fakeListener) Bind(spec gateway.BindSpec, onStopped func()) *gateway.Bi
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.live != nil {
+	if f.live != nil && !isSamePortNICSwap {
 		// A second socket installed without draining the first: the port would
 		// be leaked on a real listener.
 		f.overlaps++
@@ -159,7 +169,7 @@ func (f *fakeListener) liveSpec() (gateway.BindSpec, bool) {
 
 // stopper returns the callback of the nth bind, so a test can fire a report from
 // a socket the manager has already replaced.
-func (f *fakeListener) stopper(index int) func() {
+func (f *fakeListener) stopper(index int) func(gateway.StopKind) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if index < 0 || index >= len(f.stoppers) {
@@ -760,14 +770,14 @@ func TestStaleStoppedCallbackIsIgnored(t *testing.T) {
 	}
 	eventsBefore := len(h.observer.recorded())
 
-	stale()
+	stale(gateway.StopLoopback)
 	if got := len(h.observer.recorded()); got != eventsBefore {
 		t.Fatalf("a stale stop callback emitted %d event(s)", got-eventsBefore)
 	}
 	snapshot := h.manager.Snapshot()
 	requireServing(t, snapshot, gateway.ScopeLoopback, 2080)
 
-	current()
+	current(gateway.StopLoopback)
 	events := h.observer.recorded()
 	if len(events) != eventsBefore+1 {
 		t.Fatalf("a current stop callback emitted %d events, want 1", len(events)-eventsBefore)
@@ -793,7 +803,7 @@ func TestStaleStoppedCallbackIsIgnored(t *testing.T) {
 
 	// A duplicate report from the same socket is ignored as well.
 	eventsBefore = len(h.observer.recorded())
-	current()
+	current(gateway.StopLoopback)
 	if got := len(h.observer.recorded()); got != eventsBefore {
 		t.Fatalf("a duplicate stop callback emitted %d event(s)", got-eventsBefore)
 	}
@@ -937,7 +947,7 @@ func TestShutdownPreventsFurtherBinding(t *testing.T) {
 		t.Fatalf("a closed gateway wrote %d policy row(s)", h.store.saveCount()-savesBefore)
 	}
 
-	stale()
+	stale(gateway.StopLoopback)
 	if got := len(h.observer.recorded()); got != closedEvents {
 		t.Fatalf("a stop callback after Shutdown emitted %d event(s)", got-closedEvents)
 	}
@@ -1131,4 +1141,269 @@ func TestFreshManagerReportsLoopbackButInactive(t *testing.T) {
 	if _, live := h.listener.liveSpec(); live {
 		t.Fatal("a fresh gateway installed a socket")
 	}
+}
+
+type fakeInterfaces struct {
+	mu    sync.Mutex
+	items []netaddr.ExternalInterface
+}
+
+func newFakeInterfaces(items ...netaddr.ExternalInterface) *fakeInterfaces {
+	return &fakeInterfaces{items: append([]netaddr.ExternalInterface(nil), items...)}
+}
+
+func (f *fakeInterfaces) ListExternalInterfaces() []netaddr.ExternalInterface {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]netaddr.ExternalInterface(nil), f.items...)
+}
+
+func (f *fakeInterfaces) set(items ...netaddr.ExternalInterface) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.items = append([]netaddr.ExternalInterface(nil), items...)
+}
+
+func newHarnessWithInterfaces(t *testing.T, port int, policy gateway.Policy, ifaces *fakeInterfaces) *harness {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	store := &fakeStore{policy: policy}
+	h := &harness{
+		t:        t,
+		listener: newFakeListener(),
+		ports:    newFakePorts(port),
+		store:    store,
+		observer: &fakeObserver{},
+		ctx:      ctx,
+	}
+	h.manager = gateway.NewManagerWithOptions(
+		h.listener,
+		h.ports,
+		h.store,
+		gateway.WithInterfaceLister(ifaces),
+		gateway.WithObserver(h.observer),
+	)
+	h.observer.manager = h.manager
+	t.Cleanup(h.manager.Shutdown)
+	return h
+}
+
+func TestSetExternalHostIdempotent(t *testing.T) {
+	ifaces := newFakeInterfaces(
+		netaddr.ExternalInterface{Name: "Tailscale", Address: "10.66.66.4"},
+		netaddr.ExternalInterface{Name: "WLAN", Address: "192.168.1.10"},
+	)
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeLoopback}, ifaces)
+	h.manager.Start(h.ctx, "start")
+
+	first, err := h.manager.SetExternalHost(h.ctx, "10.66.66.4", "nic-1")
+	if err != nil {
+		t.Fatalf("first SetExternalHost failed: %v", err)
+	}
+	requireServing(t, first, gateway.ScopeInterface, 27891)
+	if first.ActualHost != "10.66.66.4" || first.DesiredHost != "10.66.66.4" {
+		t.Fatalf("first = %+v, want host 10.66.66.4", first)
+	}
+
+	bindsBefore := h.listener.bindCount()
+	drainsBefore := h.listener.drains
+	savesBefore := h.store.saveCount()
+	eventsBefore := len(h.observer.recorded())
+
+	again, err := h.manager.SetExternalHost(h.ctx, "10.66.66.4", "nic-1-again")
+	if err != nil {
+		t.Fatalf("idempotent SetExternalHost failed: %v", err)
+	}
+	if again.ActualHost != "10.66.66.4" || again.ActualScope != gateway.ScopeInterface {
+		t.Fatalf("again = %+v", again)
+	}
+	if h.listener.bindCount() != bindsBefore || h.listener.drains != drainsBefore || h.store.saveCount() != savesBefore || len(h.observer.recorded()) != eventsBefore {
+		t.Fatalf("idempotent call caused work: binds=%d->%d drains=%d->%d saves=%d->%d events=%d->%d",
+			bindsBefore, h.listener.bindCount(), drainsBefore, h.listener.drains, savesBefore, h.store.saveCount(), eventsBefore, len(h.observer.recorded()))
+	}
+	h.listener.requireInvariants(t)
+}
+
+func TestSwitchNICFailurePreservesPreviousNIC(t *testing.T) {
+	ifaces := newFakeInterfaces(
+		netaddr.ExternalInterface{Name: "Tailscale", Address: "10.66.66.4"},
+		netaddr.ExternalInterface{Name: "WLAN", Address: "192.168.1.10"},
+	)
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeLoopback}, ifaces)
+	h.manager.Start(h.ctx, "start")
+
+	first, err := h.manager.SetExternalHost(h.ctx, "10.66.66.4", "nic-1")
+	if err != nil {
+		t.Fatalf("bind NIC A failed: %v", err)
+	}
+	requireServing(t, first, gateway.ScopeInterface, 27891)
+
+	h.listener.setFail(func(spec gateway.BindSpec) *gateway.BindError {
+		if spec.Host == "192.168.1.10" {
+			return &gateway.BindError{Kind: gateway.ErrKindConflict, Port: spec.Port, Owner: "other.exe (PID 99)"}
+		}
+		return nil
+	})
+	savesBefore := h.store.saveCount()
+	drainsBefore := h.listener.drains
+
+	after, bindErr := h.manager.SetExternalHost(h.ctx, "192.168.1.10", "nic-2-fail")
+	if bindErr == nil || bindErr.Kind != gateway.ErrKindConflict {
+		t.Fatalf("bindErr = %v, want conflict", bindErr)
+	}
+	requireServing(t, after, gateway.ScopeInterface, 27891)
+	if after.ActualHost != "10.66.66.4" || after.DesiredHost != "10.66.66.4" {
+		t.Fatalf("failed switch altered active NIC: %+v", after)
+	}
+	if h.store.saveCount() != savesBefore || h.store.saved().Host != "10.66.66.4" {
+		t.Fatalf("failed switch altered saved policy: saves=%d->%d saved=%+v", savesBefore, h.store.saveCount(), h.store.saved())
+	}
+	if h.listener.drains != drainsBefore {
+		t.Fatalf("failed NIC swap drained active NIC: drains=%d->%d", drainsBefore, h.listener.drains)
+	}
+
+	// Unlisted or invalid host also leaves NIC A untouched.
+	if _, rejected := h.manager.SetExternalHost(h.ctx, "172.16.0.99", "unlisted"); rejected == nil || rejected.Kind != gateway.ErrKindUnavailable {
+		t.Fatalf("unlisted host err = %v, want unavailable", rejected)
+	}
+	if _, rejected := h.manager.SetExternalHost(h.ctx, "127.0.0.1", "loopback"); rejected == nil || rejected.Kind != gateway.ErrKindUnavailable {
+		t.Fatalf("loopback host err = %v, want unavailable", rejected)
+	}
+	if snap := h.manager.Snapshot(); snap.ActualHost != "10.66.66.4" || snap.ActualScope != gateway.ScopeInterface {
+		t.Fatalf("rejected host altered snapshot: %+v", snap)
+	}
+	h.listener.requireInvariants(t)
+}
+
+func TestExternalStopDegradesToLoopbackFallback(t *testing.T) {
+	ifaces := newFakeInterfaces(netaddr.ExternalInterface{Name: "WLAN", Address: "192.168.1.10"})
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeLoopback}, ifaces)
+	h.manager.Start(h.ctx, "start")
+
+	if _, err := h.manager.SetExternalHost(h.ctx, "192.168.1.10", "nic-1"); err != nil {
+		t.Fatalf("bind NIC failed: %v", err)
+	}
+	stopper := h.listener.stopper(1)
+	if stopper == nil {
+		t.Fatal("missing stop callback for NIC bind")
+	}
+
+	// External slot drops while companion loopback remains serving.
+	stopper(gateway.StopExternal)
+	snap := h.manager.Snapshot()
+	if !snap.Listening || snap.ActualScope != gateway.ScopeLoopback || snap.ActualHost != "127.0.0.1" || snap.Port != 27891 {
+		t.Fatalf("after StopExternal snapshot = %+v, want listening loopback fallback", snap)
+	}
+	if snap.DesiredScope != gateway.ScopeInterface || snap.DesiredHost != "192.168.1.10" {
+		t.Fatalf("after StopExternal desired = (%q, %q), want (interface, 192.168.1.10)", snap.DesiredScope, snap.DesiredHost)
+	}
+	if snap.Issue == nil || snap.Issue.Kind != gateway.ErrKindUnavailable {
+		t.Fatalf("after StopExternal issue = %+v, want unavailable", snap.Issue)
+	}
+	if last := h.observer.last(); last.Kind != gateway.EventFallback {
+		t.Fatalf("last event = %q, want fallback", last.Kind)
+	}
+
+	// If loopback subsequently drops too, the same generation still transitions to EventStopped.
+	stopper(gateway.StopLoopback)
+	requireSilent(t, h.manager.Snapshot())
+	if last := h.observer.last(); last.Kind != gateway.EventStopped {
+		t.Fatalf("after StopLoopback last event = %q, want stopped", last.Kind)
+	}
+	h.listener.requireInvariants(t)
+}
+
+func TestSetExternalAccessReusesRememberedHostAtomically(t *testing.T) {
+	ifaces := newFakeInterfaces(
+		netaddr.ExternalInterface{Name: "Tailscale", Address: "10.66.66.4"},
+		netaddr.ExternalInterface{Name: "WLAN", Address: "192.168.1.10"},
+	)
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeLoopback}, ifaces)
+	h.manager.Start(h.ctx, "start")
+
+	// First enable selects top-ranked interface.
+	opened := h.manager.SetExternalAccess(h.ctx, true, "open-1")
+	requireServing(t, opened, gateway.ScopeInterface, 27891)
+	if opened.ActualHost != "10.66.66.4" {
+		t.Fatalf("opened host = %q, want 10.66.66.4", opened.ActualHost)
+	}
+
+	// Switch to second NIC, then disable: DesiredHost is remembered.
+	if _, err := h.manager.SetExternalHost(h.ctx, "192.168.1.10", "nic-2"); err != nil {
+		t.Fatalf("switch to NIC 2 failed: %v", err)
+	}
+	closed := h.manager.SetExternalAccess(h.ctx, false, "off")
+	requireServing(t, closed, gateway.ScopeLoopback, 27891)
+	if closed.DesiredHost != "192.168.1.10" || closed.ActualHost != "127.0.0.1" {
+		t.Fatalf("after disable = %+v", closed)
+	}
+	if saved := h.store.saved(); saved.Scope != gateway.ScopeLoopback || saved.Host != "192.168.1.10" {
+		t.Fatalf("saved after disable = %+v, want loopback + 192.168.1.10", saved)
+	}
+
+	// Re-enabling while 192.168.1.10 is still present reuses it.
+	reopened := h.manager.SetExternalAccess(h.ctx, true, "open-2")
+	requireServing(t, reopened, gateway.ScopeInterface, 27891)
+	if reopened.ActualHost != "192.168.1.10" {
+		t.Fatalf("reopened host = %q, want remembered 192.168.1.10", reopened.ActualHost)
+	}
+
+	// Disable, remove 192.168.1.10 from detected interfaces, then re-enable: picks first available.
+	h.manager.SetExternalAccess(h.ctx, false, "off-2")
+	ifaces.set(netaddr.ExternalInterface{Name: "Tailscale", Address: "10.66.66.4"})
+	reopenedFallback := h.manager.SetExternalAccess(h.ctx, true, "open-3")
+	requireServing(t, reopenedFallback, gateway.ScopeInterface, 27891)
+	if reopenedFallback.ActualHost != "10.66.66.4" {
+		t.Fatalf("reopenedFallback host = %q, want 10.66.66.4", reopenedFallback.ActualHost)
+	}
+
+	// Restore resets both scope and remembered host.
+	h.manager.Suspend(h.ctx)
+	resumed := h.manager.ResumeAfterRestore(h.ctx, "restore")
+	requireServing(t, resumed, gateway.ScopeLoopback, 27891)
+	if resumed.DesiredHost != "" || resumed.ActualHost != "127.0.0.1" {
+		t.Fatalf("resumed = %+v", resumed)
+	}
+	h.listener.requireInvariants(t)
+}
+
+func TestSetExternalAccessEmptyInterfacesFallsBackToLoopback(t *testing.T) {
+	ifaces := newFakeInterfaces()
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeLoopback}, ifaces)
+	h.manager.Start(h.ctx, "start")
+
+	snap := h.manager.SetExternalAccess(h.ctx, true, "open-empty")
+	if !snap.Listening || snap.ActualScope != gateway.ScopeLoopback || snap.ActualHost != "127.0.0.1" {
+		t.Fatalf("empty interfaces must keep loopback serving, got %+v", snap)
+	}
+	if snap.DesiredScope != gateway.ScopeInterface || snap.Issue == nil || snap.Issue.Kind != gateway.ErrKindUnavailable {
+		t.Fatalf("empty interfaces expected desired=interface + unavailable issue, got %+v", snap)
+	}
+	if h.listener.kindsBound(gateway.ScopeAllIPv4) != 0 {
+		t.Fatal("empty interfaces must never widen to ScopeAllIPv4 (0.0.0.0)")
+	}
+	if last := h.observer.last(); last.Kind != gateway.EventFallback {
+		t.Fatalf("last event = %q, want fallback", last.Kind)
+	}
+	h.listener.requireInvariants(t)
+}
+
+func TestStartLoadsPersistedInterfaceHostAndRebindsSingleNIC(t *testing.T) {
+	ifaces := newFakeInterfaces(netaddr.ExternalInterface{Name: "Tailscale", Address: "10.66.66.4"})
+	h := newHarnessWithInterfaces(t, 27891, gateway.Policy{Scope: gateway.ScopeInterface, Host: "10.66.66.4"}, ifaces)
+
+	started := h.manager.Start(h.ctx, "start")
+	requireServing(t, started, gateway.ScopeInterface, 27891)
+	if started.ActualHost != "10.66.66.4" || started.DesiredHost != "10.66.66.4" {
+		t.Fatalf("started = %+v", started)
+	}
+
+	h.ports.set(27900)
+	rebound := h.manager.Rebind(h.ctx, "port-change")
+	requireServing(t, rebound, gateway.ScopeInterface, 27900)
+	if rebound.ActualHost != "10.66.66.4" || rebound.DesiredHost != "10.66.66.4" {
+		t.Fatalf("rebound = %+v", rebound)
+	}
+	h.listener.requireInvariants(t)
 }

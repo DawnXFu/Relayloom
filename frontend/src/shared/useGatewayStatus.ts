@@ -6,23 +6,47 @@ import { deriveGatewayStatus } from './gatewayStatusModel';
 import type { GatewayStatusSnapshot, GatewayStatusView } from './gatewayStatusModel';
 import { queryKeys, queryScope } from './queryKeys';
 
-export { canCopySubscriptionPath, deriveGatewayStatus, gatewayEndpointLabel } from './gatewayStatusModel';
-export type { GatewayDiagnostic, GatewayScope, GatewayStatusSnapshot, GatewayStatusView } from './gatewayStatusModel';
+export {
+  canCopySubscriptionLANURL,
+  canCopySubscriptionPath,
+  deriveGatewayStatus,
+  gatewayBaseUrl,
+  gatewayEndpointLabel,
+  isConcreteExternalHost,
+  isExternalScope,
+  resolveEffectiveCopyMode,
+  resolveSubscriptionCopyState,
+  scopeAllIPv4,
+  scopeInterface,
+} from './gatewayStatusModel';
+export type {
+  CopyAddressMode,
+  GatewayDiagnostic,
+  GatewayScope,
+  GatewayStatusSnapshot,
+  GatewayStatusView,
+  NetworkInterface,
+  SubscriptionCopyState,
+} from './gatewayStatusModel';
 
 /**
- * One gateway snapshot plus the two actions that move it.
+ * One gateway snapshot plus the actions that move or refresh it.
  *
- * `busy` and `actionError` describe the toggle/rebind call itself while
+ * `busy` and `actionError` describe the toggle/switch/rebind call itself while
  * `isPending`/`error` describe the read, so a section can keep showing the last
  * known state with a spinner on the switch instead of blanking the row.
  */
 export type GatewayStatus = GatewayStatusView & {
   isPending: boolean;
+  isFetching: boolean;
   error: unknown;
   busy: boolean;
   actionError: string | null;
-  toggleExternalAccess: (enabled: boolean) => Promise<void>;
-  rebind: () => Promise<void>;
+  clearActionError: () => void;
+  toggleExternalAccess: (enabled: boolean) => Promise<boolean>;
+  selectExternalHost: (host: string) => Promise<boolean>;
+  rebind: () => Promise<boolean>;
+  refresh: () => Promise<void>;
 };
 
 /**
@@ -44,15 +68,24 @@ export function useGatewayStatus(): GatewayStatus {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const apply = useCallback(async (call: () => Promise<GatewayStatusSnapshot>) => {
+  const clearActionError = useCallback(() => {
+    setActionError(null);
+  }, []);
+
+  const apply = useCallback(async (
+    call: () => Promise<GatewayStatusSnapshot>,
+    verify?: (next: GatewayStatusSnapshot) => boolean,
+  ): Promise<boolean> => {
     setBusy(true);
     setActionError(null);
     try {
       const next = await call();
       client.setQueryData(queryKeys.subscriptionServer(), next);
       await client.invalidateQueries({ queryKey: queryScope.subscription });
+      return verify ? verify(next) : true;
     } catch (err) {
       setActionError(failureMessage(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -62,15 +95,36 @@ export function useGatewayStatus(): GatewayStatus {
     (enabled: boolean) => apply(() => read(ConfigService.SetSubscriptionExternalAccess(enabled))),
     [apply],
   );
+  const selectExternalHost = useCallback(
+    (host: string) => {
+      const trimmed = host.trim();
+      return apply(
+        () => read(ConfigService.SetSubscriptionExternalHost(trimmed)),
+        (next) => {
+          const view = deriveGatewayStatus(next);
+          return view.listening && view.externalActual && view.lanHost === trimmed;
+        },
+      );
+    },
+    [apply],
+  );
   const rebind = useCallback(() => apply(() => read(ConfigService.RebindSubscriptionServer())), [apply]);
+  const refresh = useCallback(async () => {
+    setActionError(null);
+    await query.refetch();
+  }, [query]);
 
   return {
     ...deriveGatewayStatus(query.data),
     isPending: query.isPending,
+    isFetching: query.isFetching,
     error: query.error,
     busy,
     actionError,
+    clearActionError,
     toggleExternalAccess,
+    selectExternalHost,
     rebind,
+    refresh,
   };
 }

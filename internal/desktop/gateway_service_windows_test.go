@@ -43,6 +43,12 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 		ports:     &fakeGatewayPort{port: 40201},
 		store:     &fakeGatewayPolicyStore{scope: gateway.ScopeLoopback},
 	}
+	fixture.service.listInterfaces = func() []deliveryserver.ExternalInterface {
+		return []deliveryserver.ExternalInterface{
+			{Name: "WLAN", Address: "192.168.1.10"},
+			{Name: "Tailscale", Address: "100.64.0.2"},
+		}
+	}
 	useGateway(t, fixture.service, fixture.listener, fixture.ports, fixture.store)
 	t.Cleanup(func() {
 		_ = fixture.service.ServiceShutdown()
@@ -71,15 +77,15 @@ func TestSetSubscriptionExternalAccessExposesThenReturnsToLoopback(t *testing.T)
 	}
 
 	status := requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, true))
-	if status.State != "enabled" || status.DesiredScope != "all_ipv4" || status.ActualScope != "all_ipv4" ||
-		status.Port != 40201 || status.ConfiguredPort != 40201 || status.Diagnostic != nil {
+	if status.State != "enabled" || status.DesiredScope != "interface" || status.ActualScope != "interface" ||
+		status.ActualHost != "192.168.1.10" || status.Port != 40201 || status.ConfiguredPort != 40201 || status.Diagnostic != nil {
 		t.Fatalf("external status = %+v", status)
 	}
-	if last := fixture.listener.lastBind(); last.Scope != gateway.ScopeAllIPv4 || last.Port != 40201 {
-		t.Fatalf("last bind = %+v, want all_ipv4 on 40201", last)
+	if last := fixture.listener.lastBind(); last.Scope != gateway.ScopeInterface || last.Host != "192.168.1.10" || last.Port != 40201 {
+		t.Fatalf("last bind = %+v, want interface 192.168.1.10 on 40201", last)
 	}
-	if scope := fixture.store.currentScope(); scope != gateway.ScopeAllIPv4 {
-		t.Fatalf("persisted scope = %q, want all_ipv4", scope)
+	if scope := fixture.store.currentScope(); scope != gateway.ScopeInterface {
+		t.Fatalf("persisted scope = %q, want interface", scope)
 	}
 
 	status = requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, false))
@@ -104,7 +110,7 @@ func TestSetSubscriptionExternalAccessFallsBackWhenTheExternalBindFails(t *testi
 	ctx := t.Context()
 	fixture := newGatewayFixture(t)
 	fixture.listener.fail = func(spec gateway.BindSpec) *gateway.BindError {
-		if spec.Scope == gateway.ScopeAllIPv4 {
+		if spec.Scope.IsExternal() {
 			return &gateway.BindError{Kind: gateway.ErrKindDenied, Port: spec.Port}
 		}
 		return nil
@@ -117,8 +123,8 @@ func TestSetSubscriptionExternalAccessFallsBackWhenTheExternalBindFails(t *testi
 	if status.State != "enabled" {
 		t.Fatalf("fallback status = %+v, want an enabled endpoint", status)
 	}
-	if status.DesiredScope != "all_ipv4" || status.ActualScope != "loopback" {
-		t.Fatalf("status scopes = desired %q actual %q, want all_ipv4 -> loopback", status.DesiredScope, status.ActualScope)
+	if status.DesiredScope != "interface" || status.ActualScope != "loopback" {
+		t.Fatalf("status scopes = desired %q actual %q, want interface -> loopback", status.DesiredScope, status.ActualScope)
 	}
 	if status.Diagnostic == nil || status.Diagnostic.Severity != "warning" || status.Diagnostic.Code != "SUBSCRIPTION_PORT_DENIED" {
 		t.Fatalf("fallback diagnostic = %+v", status.Diagnostic)
@@ -312,7 +318,7 @@ func TestDiagnosticsReportTheGatewayIssue(t *testing.T) {
 	// The external address alone fails now, so loopback keeps serving and the
 	// same failure is reported as a warning.
 	fixture.listener.fail = func(spec gateway.BindSpec) *gateway.BindError {
-		if spec.Scope == gateway.ScopeAllIPv4 {
+		if spec.Scope.IsExternal() {
 			return &gateway.BindError{Kind: gateway.ErrKindDenied, Port: spec.Port}
 		}
 		return nil
@@ -345,13 +351,22 @@ func TestHostTrayStateReportsExternalAccess(t *testing.T) {
 	fixture := newGatewayFixture(t)
 	host := &Host{configService: fixture.service, workspaceService: fixture.host}
 	listener, ports := &fakeGatewayListener{}, &fakeGatewayPort{port: 40301}
-	useGateway(t, fixture.service, listener, ports, &fakeGatewayPolicyStore{scope: gateway.ScopeAllIPv4})
-	if snapshot := fixture.service.gateway.Start(ctx, "0"); !snapshot.Listening || snapshot.ActualScope != gateway.ScopeAllIPv4 {
-		t.Fatalf("gateway did not serve the external scope: %+v", snapshot)
+	useGateway(t, fixture.service, listener, ports, &fakeGatewayPolicyStore{scope: gateway.ScopeInterface, host: "100.64.0.2"})
+	if snapshot := fixture.service.gateway.Start(ctx, "0"); !snapshot.Listening || snapshot.ActualScope != gateway.ScopeInterface {
+		t.Fatalf("gateway did not serve the interface scope: %+v", snapshot)
 	}
 	state := host.TrayState(ctx)
+	if !state.Listening || state.Port != 40301 || !state.ExternalAccess || state.BindHost != "100.64.0.2" {
+		t.Fatalf("tray state = %+v, want interface listener 100.64.0.2 on 40301", state)
+	}
+
+	useGateway(t, fixture.service, listener, ports, &fakeGatewayPolicyStore{scope: gateway.ScopeAllIPv4})
+	if snapshot := fixture.service.gateway.Start(ctx, "0"); !snapshot.Listening || snapshot.ActualScope != gateway.ScopeAllIPv4 {
+		t.Fatalf("gateway did not serve the legacy external scope: %+v", snapshot)
+	}
+	state = host.TrayState(ctx)
 	if !state.Listening || state.Port != 40301 || !state.ExternalAccess {
-		t.Fatalf("tray state = %+v, want an external listener on 40301", state)
+		t.Fatalf("tray state = %+v, want legacy external listener on 40301", state)
 	}
 
 	useGateway(t, fixture.service, listener, ports, &fakeGatewayPolicyStore{scope: gateway.ScopeLoopback})
@@ -361,5 +376,123 @@ func TestHostTrayStateReportsExternalAccess(t *testing.T) {
 	state = host.TrayState(ctx)
 	if !state.Listening || state.Port != 40301 || state.ExternalAccess {
 		t.Fatalf("tray state = %+v, want a loopback listener on 40301", state)
+	}
+}
+
+func TestSetSubscriptionExternalHostSelectsSpecificNICAndBuildsLANURL(t *testing.T) {
+	ctx := t.Context()
+	fixture := newGatewayFixture(t)
+	fixture.service.listInterfaces = func() []deliveryserver.ExternalInterface {
+		return []deliveryserver.ExternalInterface{
+			{Name: "WLAN", Address: "192.168.1.10"},
+			{Name: "Tailscale", Address: "100.64.0.2"},
+		}
+	}
+	created := fixture.service.Create(ctx, ConfigDraft{Definition: resources.Configuration{
+		Name: "LAN", Targets: []resources.Target{{Format: "uri_base64"}},
+	}})
+	if !created.OK || created.Data == nil || len(created.Data.Targets) != 1 {
+		t.Fatalf("create config failed: %+v", created)
+	}
+	targetID := created.Data.Targets[0].ID
+	_ = requireGenerationResult(t, fixture.service.SetSubscriptionEnabled(ctx, SubscriptionChange{ID: targetID, Enabled: true}))
+	if snapshot := fixture.service.gateway.Start(ctx, "0"); !snapshot.Listening {
+		t.Fatalf("gateway did not start: %+v", snapshot)
+	}
+
+	// Enabling external access auto-picks the highest-priority detected NIC.
+	enabled := requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, true))
+	if enabled.ActualScope != "interface" || enabled.ActualHost != "192.168.1.10" || len(enabled.Interfaces) != 2 {
+		t.Fatalf("enabled status = %+v, want actualScope=interface actualHost=192.168.1.10 + 2 interfaces", enabled)
+	}
+	if last := fixture.listener.lastBind(); last.Scope != gateway.ScopeInterface || last.Host != "192.168.1.10" {
+		t.Fatalf("last bind = %+v, want interface 192.168.1.10", last)
+	}
+
+	// Switching to another NIC rebinds to that IP and updates the LAN subscription URL.
+	switched := requireGenerationResult(t, fixture.service.SetSubscriptionExternalHost(ctx, "100.64.0.2"))
+	if switched.ActualScope != "interface" || switched.ActualHost != "100.64.0.2" || switched.DesiredHost != "100.64.0.2" {
+		t.Fatalf("switched status = %+v, want interface 100.64.0.2", switched)
+	}
+	if last := fixture.listener.lastBind(); last.Scope != gateway.ScopeInterface || last.Host != "100.64.0.2" {
+		t.Fatalf("last bind = %+v, want interface 100.64.0.2", last)
+	}
+	lanURL := requireGenerationResult(t, fixture.service.GetSubscriptionLANURL(ctx, GroupRequest{ID: targetID}))
+	path := requireGenerationResult(t, fixture.service.GetSubscriptionPath(ctx, GroupRequest{ID: targetID}))
+	if want := "http://100.64.0.2:40201" + *path; *lanURL != want {
+		t.Fatalf("LAN URL = %q, want %q", *lanURL, want)
+	}
+
+	// Failing switch to NIC A preserves active NIC B and returns a Problem.
+	fixture.listener.fail = func(spec gateway.BindSpec) *gateway.BindError {
+		if spec.Host == "192.168.1.10" {
+			return &gateway.BindError{Kind: gateway.ErrKindConflict, Port: spec.Port, Owner: "other.exe (PID 77)"}
+		}
+		return nil
+	}
+	failedSwitch := fixture.service.SetSubscriptionExternalHost(ctx, "192.168.1.10")
+	if failedSwitch.OK || failedSwitch.Error == nil || failedSwitch.Error.Code != "SUBSCRIPTION_PORT_CONFLICT" {
+		t.Fatalf("failed switch = %+v, want SUBSCRIPTION_PORT_CONFLICT problem", failedSwitch)
+	}
+	fixture.listener.fail = nil
+	if snap := fixture.service.gateway.Snapshot(); snap.ActualScope != gateway.ScopeInterface || snap.ActualHost != "100.64.0.2" {
+		t.Fatalf("failed switch altered active NIC: %+v", snap)
+	}
+
+	// Invalid external hosts are rejected without mutating the listener.
+	rejected := fixture.service.SetSubscriptionExternalHost(ctx, "127.0.0.1")
+	if rejected.OK || rejected.Error == nil || rejected.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("invalid host result = %+v, want INVALID_INPUT", rejected)
+	}
+
+	// Disabling external access stops LAN URL hand-out and remembers 100.64.0.2;
+	// re-enabling reuses 100.64.0.2 automatically.
+	_ = requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, false))
+	if offline := fixture.service.GetSubscriptionLANURL(ctx, GroupRequest{ID: targetID}); offline.OK {
+		t.Fatalf("LAN URL succeeded while external access disabled: %+v", offline)
+	}
+	reopened := requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, true))
+	if reopened.ActualScope != "interface" || reopened.ActualHost != "100.64.0.2" {
+		t.Fatalf("reopened = %+v, want remembered 100.64.0.2", reopened)
+	}
+}
+
+func TestGetSubscriptionServerStatusEnumeratesInterfacesWithoutWorkspaceLock(t *testing.T) {
+	ctx := t.Context()
+	fixture := newGatewayFixture(t)
+	checked := false
+	fixture.service.listInterfaces = func() []deliveryserver.ExternalInterface {
+		if !fixture.host.mu.TryLock() {
+			t.Fatal("GetSubscriptionServerStatus held workspace.mu while enumerating interfaces")
+		}
+		fixture.host.mu.Unlock()
+		checked = true
+		return []deliveryserver.ExternalInterface{{Name: "WLAN", Address: "192.168.1.10"}}
+	}
+	status := requireGenerationResult(t, fixture.service.GetSubscriptionServerStatus(ctx))
+	if !checked || len(status.Interfaces) != 1 {
+		t.Fatalf("checked=%v interfaces=%+v", checked, status.Interfaces)
+	}
+}
+
+func TestSetSubscriptionExternalAccessWithNoInterfacesStaysOnLoopback(t *testing.T) {
+	ctx := t.Context()
+	fixture := newGatewayFixture(t)
+	fixture.service.listInterfaces = func() []deliveryserver.ExternalInterface { return nil }
+	if snapshot := fixture.service.gateway.Start(ctx, "0"); !snapshot.Listening {
+		t.Fatalf("gateway did not start: %+v", snapshot)
+	}
+	status := requireGenerationResult(t, fixture.service.SetSubscriptionExternalAccess(ctx, true))
+	if status.State != "enabled" || status.ActualScope != "loopback" || status.DesiredScope != "interface" || status.ActualHost != "127.0.0.1" {
+		t.Fatalf("no-interface status = %+v, want enabled loopback fallback", status)
+	}
+	if status.Diagnostic == nil || status.Diagnostic.Severity != "warning" {
+		t.Fatalf("no-interface diagnostic = %+v, want warning", status.Diagnostic)
+	}
+	// Submitting an unlisted host while already in loopback fallback must still
+	// return an explicit Problem instead of silently succeeding.
+	unlisted := fixture.service.SetSubscriptionExternalHost(ctx, "172.16.0.99")
+	if unlisted.OK || unlisted.Error == nil || unlisted.Error.Code != "INVALID_INPUT" {
+		t.Fatalf("unlisted host during fallback = %+v, want INVALID_INPUT", unlisted)
 	}
 }

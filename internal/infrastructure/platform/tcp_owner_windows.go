@@ -3,7 +3,9 @@
 package platform
 
 import (
+	"net/netip"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -78,12 +80,24 @@ func PortOwners(port int) ([]PortOwner, error) {
 // 10.66.66.4) is reported as a conflict with a bind on 0.0.0.0 even though it
 // never touches 127.0.0.1.
 func PortOwnersForScope(port int, allIPv4 bool) ([]PortOwner, error) {
+	if allIPv4 {
+		return PortOwnersForHost(port, "0.0.0.0")
+	}
+	return PortOwnersForHost(port, "127.0.0.1")
+}
+
+// PortOwnersForHost lists the processes holding port on the requested IPv4 bind
+// host. A loopback host scans 127.0.0.1 then 0.0.0.0; the wildcard host scans
+// 127.0.0.1, 0.0.0.0 and every single-NIC listener; a concrete single-NIC IPv4
+// host scans only that NIC IP then 0.0.0.0 so an unrelated loopback or other-NIC
+// listener is never misattributed as a conflict.
+func PortOwnersForHost(port int, host string) ([]PortOwner, error) {
 	rows, err := readTCPTable()
 	if err != nil {
 		return nil, err
 	}
 	self := uint32(windows.GetCurrentProcessId())
-	pids := listeningPIDsForScope(rows, port, allIPv4)
+	pids := listeningPIDsForHost(rows, port, host)
 	owners := make([]PortOwner, 0, len(pids))
 	for _, pid := range pids {
 		executable, sameAccount := describeProcess(pid)
@@ -93,11 +107,15 @@ func PortOwnersForScope(port int, allIPv4 bool) ([]PortOwner, error) {
 }
 
 // listeningPIDsForScope selects the owner PIDs of the listeners holding port.
-// Loopback comes first and wildcard second, so a caller deciding whether a port
-// is stale sees the strongest evidence first. The remaining addresses are only
-// scanned for the all-IPv4 scope, where a listener on a single NIC is a real
-// conflict, and PIDs are deduplicated so one process is reported once.
+// Kept as a thin delegate over listeningPIDsForHost for existing callers/tests.
 func listeningPIDsForScope(rows []mibTCPRowOwnerPID, port int, allIPv4 bool) []uint32 {
+	if allIPv4 {
+		return listeningPIDsForHost(rows, port, "0.0.0.0")
+	}
+	return listeningPIDsForHost(rows, port, "127.0.0.1")
+}
+
+func listeningPIDsForHost(rows []mibTCPRowOwnerPID, port int, host string) []uint32 {
 	pids := make([]uint32, 0, 4)
 	seen := make(map[uint32]bool, 4)
 	collect := func(row mibTCPRowOwnerPID) {
@@ -107,22 +125,54 @@ func listeningPIDsForScope(rows []mibTCPRowOwnerPID, port int, allIPv4 bool) []u
 		seen[row.OwningPID] = true
 		pids = append(pids, row.OwningPID)
 	}
-	for _, address := range []uint32{loopbackIPv4, wildcardIPv4} {
-		for _, row := range rows {
-			if row.LocalAddr == address {
-				collect(row)
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" || trimmed == "127.0.0.1" {
+		for _, address := range []uint32{loopbackIPv4, wildcardIPv4} {
+			for _, row := range rows {
+				if row.LocalAddr == address {
+					collect(row)
+				}
 			}
 		}
+		return pids
 	}
-	if allIPv4 {
+	if trimmed == "0.0.0.0" {
+		for _, address := range []uint32{loopbackIPv4, wildcardIPv4} {
+			for _, row := range rows {
+				if row.LocalAddr == address {
+					collect(row)
+				}
+			}
+		}
 		for _, row := range rows {
 			if row.LocalAddr == loopbackIPv4 || row.LocalAddr == wildcardIPv4 {
 				continue
 			}
 			collect(row)
 		}
+		return pids
+	}
+	target, ok := ipv4HostToDWORD(trimmed)
+	if !ok {
+		return nil
+	}
+	for _, address := range []uint32{target, wildcardIPv4} {
+		for _, row := range rows {
+			if row.LocalAddr == address {
+				collect(row)
+			}
+		}
 	}
 	return pids
+}
+
+func ipv4HostToDWORD(host string) (uint32, bool) {
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !addr.IsValid() || !addr.Is4() {
+		return 0, false
+	}
+	b := addr.As4()
+	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24, true
 }
 
 // readTCPTable fetches the IPv4 TCP table with owner PIDs. GetExtendedTcpTable

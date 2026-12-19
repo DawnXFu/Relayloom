@@ -569,6 +569,93 @@
   font-size: 11.5px;
 }
 
+.rl-delivery-endpoint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--rl-space-2);
+  padding: 8px 12px;
+  margin-bottom: var(--rl-space-3);
+  border: 1px solid var(--rl-border-decorative);
+  border-radius: var(--rl-radius-lg);
+  background: var(--rl-surface-region);
+}
+
+.rl-delivery-endpoint-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rl-delivery-endpoint-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--rl-text-primary);
+}
+
+.rl-delivery-endpoint-hint {
+  font-size: 11.5px;
+  color: var(--rl-text-muted);
+}
+
+.rl-delivery-endpoint-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rl-space-2);
+  max-width: 100%;
+}
+
+.rl-delivery-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--rl-border-control);
+  border-radius: var(--rl-radius-md);
+  background: var(--rl-surface-card);
+}
+
+.rl-delivery-mode-btn {
+  appearance: none;
+  border: none;
+  border-radius: calc(var(--rl-radius-md) - 2px);
+  padding: 2px 9px;
+  background: transparent;
+  color: var(--rl-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background var(--rl-duration-fast) var(--rl-ease), color var(--rl-duration-fast) var(--rl-ease);
+}
+
+.rl-delivery-mode-btn:hover:not(:disabled) {
+  color: var(--rl-text-primary);
+}
+
+.rl-delivery-mode-btn.is-active {
+  background: var(--rl-brand-soft);
+  color: var(--rl-brand-primary);
+}
+
+.rl-delivery-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rl-delivery-endpoint-select {
+  min-width: 248px;
+  max-width: 100%;
+}
+
+.rl-delivery-endpoint-select .ant-select-selection-item {
+  font-family: var(--rl-font-mono);
+  font-size: 12px;
+}
+
 .rl-delivery-client-shelf {
   display: grid;
   /* auto-fit, not auto-fill: there are exactly as many tiles as delivery

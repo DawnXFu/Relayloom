@@ -650,6 +650,7 @@ export type DeliveryTargetView = {
   subscriptionToggleDisabled: boolean;
   subscriptionLabel: string;
   subscriptionUrl?: string;
+  subscriptionUrlStatus?: 'ready' | 'pending' | 'error';
   canExport: boolean;
   canRotate: boolean;
   diagnostics: DiagnosticView[];
@@ -661,6 +662,7 @@ export function buildDeliveryTargetView({
   artifact,
   subscription,
   subscriptionUrl,
+  subscriptionUrlStatus,
   configDiagnostics = [],
   names,
   configId,
@@ -671,6 +673,7 @@ export function buildDeliveryTargetView({
   artifact?: ArtifactLike;
   subscription?: SubscriptionLike;
   subscriptionUrl?: string;
+  subscriptionUrlStatus?: 'ready' | 'pending' | 'error';
   configDiagnostics?: DiagnosticLike[];
   names: Map<string, string>;
   configId: string;
@@ -739,6 +742,7 @@ export function buildDeliveryTargetView({
     subscriptionToggleDisabled: busy || subState === 'loading' || subState === 'unavailable',
     subscriptionLabel,
     subscriptionUrl: subState === 'enabled' ? subscriptionUrl : undefined,
+    subscriptionUrlStatus: subState === 'enabled' ? subscriptionUrlStatus : undefined,
     canExport: Boolean(artifact?.digest) && !busy,
     canRotate: subState !== 'loading' && !busy,
     diagnostics,

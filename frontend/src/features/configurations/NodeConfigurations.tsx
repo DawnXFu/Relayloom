@@ -6,6 +6,7 @@ import { ConfigService, PolicyService } from '../../bindings/relayloom/internal/
 import type { Configuration } from '../../bindings/relayloom/internal/domain/resources/models';
 import { read } from '../../shared/api';
 import { useConfigurations, useDnsPolicies, useRoutingPolicies } from '../../shared/catalog';
+import { canCopySubscriptionLANURL, useGatewayStatus } from '../../shared/useGatewayStatus';
 import { t } from '../../shared/i18nCore';
 import { loadConfigSearch, persistConfigSearch } from '../../shared/navigation';
 import { queryKeys, queryScope, invalidateScopes } from '../../shared/queryKeys';
@@ -301,6 +302,7 @@ function ConfigurationCardItem({
   onDelete: () => void;
 }) {
   const { message } = App.useApp();
+  const gateway = useGatewayStatus();
   const tree = useQuery({
     queryKey: queryKeys.configurationTree(cfg.id),
     queryFn: () => read(ConfigService.GetConfigurationTree({ configId: cfg.id })),
@@ -378,7 +380,9 @@ function ConfigurationCardItem({
       return false;
     }
     try {
-      const url = await read(ConfigService.GetSubscriptionURL({ id: tile.targetId }));
+      const url = canCopySubscriptionLANURL(gateway, tile.subscriptionEnabled)
+        ? await read(ConfigService.GetSubscriptionLANURL({ id: tile.targetId }))
+        : await read(ConfigService.GetSubscriptionURL({ id: tile.targetId }));
       await navigator.clipboard.writeText(url);
       void message.success(t('cfg.client.copied', { client: clientName(tile.client) }));
       return true;

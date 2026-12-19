@@ -77,6 +77,14 @@ export function DeliveryTargetCard({
           />
           {view.subscriptionEnabled && view.subscriptionUrl ? (
             <AddressChip value={view.subscriptionUrl} />
+          ) : view.subscriptionEnabled && view.subscriptionUrlStatus === 'pending' ? (
+            <span className="rl-muted rl-delivery-address-hint">
+              {t('cfg.detail.delivery.lanUrlPending')}
+            </span>
+          ) : view.subscriptionEnabled && view.subscriptionUrlStatus === 'error' ? (
+            <span className="rl-muted rl-delivery-address-hint">
+              {t('cfg.detail.delivery.lanUrlUnavailable')}
+            </span>
           ) : view.subscriptionState !== 'unavailable' ? (
             <span className="rl-muted rl-delivery-address-hint">
               {t('cfg.detail.delivery.addressPending')}

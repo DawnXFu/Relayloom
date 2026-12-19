@@ -95,6 +95,7 @@ type TrayState struct {
 	Listening      bool
 	Port           int
 	ExternalAccess bool
+	BindHost       string
 }
 
 // WorkspaceService returns the service that owns the workspace lifecycle. The
@@ -116,7 +117,8 @@ func (h *Host) TrayState(ctx context.Context) TrayState {
 	return TrayState{
 		Listening:      res.Data.State == "enabled",
 		Port:           res.Data.Port,
-		ExternalAccess: res.Data.ActualScope == string(gateway.ScopeAllIPv4),
+		ExternalAccess: gateway.BindScope(res.Data.ActualScope).IsExternal(),
+		BindHost:       res.Data.ActualHost,
 	}
 }
 

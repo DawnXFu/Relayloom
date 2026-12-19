@@ -4,17 +4,26 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"relayloom/internal/application/delivery"
 	"relayloom/internal/application/gateway"
+	"relayloom/internal/domain/netaddr"
 	deliveryserver "relayloom/internal/infrastructure/delivery"
 )
 
 type SubscriptionChange struct {
 	ID      string `json:"id"`
 	Enabled bool   `json:"enabled"`
+}
+
+// NetworkInterface describes one active local IPv4 interface address that
+// external devices can reach when bound.
+type NetworkInterface struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
 }
 
 // SubscriptionStatus is the local subscription endpoint as the window renders
@@ -25,13 +34,16 @@ type SubscriptionChange struct {
 // fell back to loopback — and Diagnostic carries the remedy when nothing serves
 // at all.
 type SubscriptionStatus struct {
-	State          string      `json:"state"`
-	Port           int         `json:"port"`
-	ConfiguredPort int         `json:"configuredPort,omitempty"`
-	DesiredScope   string      `json:"desiredScope,omitempty"`
-	ActualScope    string      `json:"actualScope,omitempty"`
-	Warning        string      `json:"warning,omitempty"`
-	Diagnostic     *Diagnostic `json:"diagnostic,omitempty"`
+	State          string             `json:"state"`
+	Port           int                `json:"port"`
+	ConfiguredPort int                `json:"configuredPort,omitempty"`
+	DesiredScope   string             `json:"desiredScope,omitempty"`
+	ActualScope    string             `json:"actualScope,omitempty"`
+	DesiredHost    string             `json:"desiredHost,omitempty"`
+	ActualHost     string             `json:"actualHost,omitempty"`
+	Interfaces     []NetworkInterface `json:"interfaces,omitempty"`
+	Warning        string             `json:"warning,omitempty"`
+	Diagnostic     *Diagnostic        `json:"diagnostic,omitempty"`
 }
 
 // statusFromSnapshot renders one gateway snapshot for the window. The severity
@@ -45,6 +57,8 @@ func statusFromSnapshot(snapshot gateway.Snapshot) SubscriptionStatus {
 		ConfiguredPort: snapshot.ConfiguredPort,
 		DesiredScope:   string(snapshot.DesiredScope),
 		ActualScope:    string(snapshot.ActualScope),
+		DesiredHost:    snapshot.DesiredHost,
+		ActualHost:     snapshot.ActualHost,
 		Warning:        string(snapshot.Warning),
 	}
 	if snapshot.Listening {
@@ -62,6 +76,27 @@ func statusFromSnapshot(snapshot gateway.Snapshot) SubscriptionStatus {
 			FieldPath: "subscriptionPort", Reason: reason, Impact: impact, Action: action,
 		}
 	}
+	return status
+}
+
+func (s *ConfigService) detectedInterfaces() []NetworkInterface {
+	raw := s.gateway.Interfaces()
+	if raw == nil {
+		raw = s.rawInterfaces()
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	items := make([]NetworkInterface, len(raw))
+	for i, iface := range raw {
+		items[i] = NetworkInterface{Name: iface.Name, Address: iface.Address}
+	}
+	return items
+}
+
+func (s *ConfigService) serverStatusFromSnapshot(snapshot gateway.Snapshot) SubscriptionStatus {
+	status := statusFromSnapshot(snapshot)
+	status.Interfaces = s.detectedInterfaces()
 	return status
 }
 
@@ -111,6 +146,22 @@ func (s *ConfigService) GetSubscriptionPath(ctx context.Context, request GroupRe
 	return success(deliveryserver.Path(entry.Token))
 }
 
+// GetSubscriptionLANURL returns the complete subscription URL bound to the
+// currently active external IPv4 interface. It refuses to hand out a URL when
+// external access is off, fell back to loopback, or has no concrete IPv4 host.
+func (s *ConfigService) GetSubscriptionLANURL(ctx context.Context, request GroupRequest) Result[string] {
+	s.workspace.mu.Lock()
+	defer s.workspace.mu.Unlock()
+	entry, failed := s.artifactDelivery.Credential(ctx, request.ID)
+	defer clear(entry.Token)
+	snapshot := s.gateway.Snapshot()
+	if failed != nil || !entry.Enabled || !snapshot.Listening || snapshot.Port <= 0 ||
+		!snapshot.ActualScope.IsExternal() || !netaddr.IsConcreteExternalIPv4(snapshot.ActualHost) {
+		return problemKey[string]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryOffline", nil)
+	}
+	return success(deliveryserver.URLForHost(snapshot.ActualHost, snapshot.Port, entry.Token))
+}
+
 func (s *ConfigService) SetSubscriptionEnabled(ctx context.Context, request SubscriptionChange) Result[bool] {
 	return s.changeSubscription(ctx, delivery.Change{TargetID: request.ID, Enabled: &request.Enabled})
 }
@@ -155,19 +206,20 @@ func (s *ConfigService) refreshInFlight(ctx context.Context, targetID string) (b
 // GetSubscriptionServerStatus reports the endpoint for the settings page and the
 // tray. It reads the gateway snapshot — a plain read that never waits for a bind
 // retry — and falls back to the stored port while the gateway has not read one
-// yet, so the page always has a port to show.
+// yet, so the page always has a port to show. OS interface enumeration always
+// runs after workspace.mu is released.
 func (s *ConfigService) GetSubscriptionServerStatus(ctx context.Context) Result[SubscriptionStatus] {
-	s.workspace.mu.Lock()
-	defer s.workspace.mu.Unlock()
 	snapshot := s.gateway.Snapshot()
 	if snapshot.ConfiguredPort == 0 {
+		s.workspace.mu.Lock()
 		settings, err := s.workspace.workspace.Settings(ctx)
+		s.workspace.mu.Unlock()
 		if err != nil {
 			return problemKey[SubscriptionStatus]("DELIVERY_UNAVAILABLE", "err.subscription.deliveryPortReadFailed", nil)
 		}
 		snapshot.ConfiguredPort = settings.SubscriptionPort
 	}
-	return success(statusFromSnapshot(snapshot))
+	return success(s.serverStatusFromSnapshot(snapshot))
 }
 
 // RebindSubscriptionServer re-arms delivery from the saved settings. It starts
@@ -181,7 +233,7 @@ func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[Sub
 		return Result[SubscriptionStatus]{Error: problem}
 	}
 	if s.shuttingDown.Load() {
-		return success(statusFromSnapshot(s.gateway.Snapshot()))
+		return success(s.serverStatusFromSnapshot(s.gateway.Snapshot()))
 	}
 	var snapshot gateway.Snapshot
 	if current := s.gateway.Snapshot(); !current.Active {
@@ -189,17 +241,56 @@ func (s *ConfigService) RebindSubscriptionServer(ctx context.Context) Result[Sub
 	} else {
 		snapshot = s.gateway.Rebind(ctx, seq)
 	}
-	return success(statusFromSnapshot(snapshot))
+	return success(s.serverStatusFromSnapshot(snapshot))
 }
 
 // SetSubscriptionExternalAccess turns reachability from the local network on or
-// off. Enabling persists the choice before it binds 0.0.0.0 and falls back to
-// loopback when the firewall refuses the address; disabling closes the exposure
-// first and writes the preference afterwards. The toggle runs without
-// workspace.mu, because both directions drain and rebind the socket.
+// off. Adapter selection and remembered-host reuse are owned atomically by
+// gateway.Manager; disabling closes the exposure first and writes the
+// preference afterwards. The toggle runs without workspace.mu, because both
+// directions drain and rebind the socket.
 func (s *ConfigService) SetSubscriptionExternalAccess(ctx context.Context, enabled bool) Result[SubscriptionStatus] {
 	seq, _ := s.deliverySequence(ctx)
-	return success(statusFromSnapshot(s.gateway.SetExternalAccess(ctx, enabled, seq)))
+	snapshot := s.gateway.SetExternalAccess(ctx, enabled, seq)
+	return success(s.serverStatusFromSnapshot(snapshot))
+}
+
+// SetSubscriptionExternalHost rebinds external access to one specific local
+// IPv4 interface address while keeping loopback reachable for local clients.
+// When switching away from an already-working interface fails, the previous
+// interface stays serving and this method returns the bind failure Problem.
+func (s *ConfigService) SetSubscriptionExternalHost(ctx context.Context, host string) Result[SubscriptionStatus] {
+	trimmed := strings.TrimSpace(host)
+	if !netaddr.IsConcreteExternalIPv4(trimmed) {
+		return problemKey[SubscriptionStatus]("INVALID_INPUT", "err.subscription.invalidExternalHost", nil)
+	}
+	seq, _ := s.deliverySequence(ctx)
+	snapshot, bindErr := s.gateway.SetExternalHost(ctx, trimmed, seq)
+	if bindErr != nil && !(snapshot.Listening && snapshot.ActualScope == gateway.ScopeInterface && snapshot.ActualHost == trimmed) {
+		// If the host was rejected before touching the active interface (e.g.
+		// unlisted adapter or NIC A -> failing NIC B preserved NIC A), surface
+		// a localized Problem so the UI keeps the working NIC selected and
+		// reports why the switch failed.
+		if snapshot.Listening && snapshot.ActualScope == gateway.ScopeInterface {
+			code := subscriptionIssueFor(bindErr)
+			reason, _, _ := diagnosticMessage(code)
+			return Result[SubscriptionStatus]{
+				OK: false,
+				Error: &Problem{
+					Code:          code,
+					Message:       reason,
+					MessageKey:    "diag." + code + ".reason",
+					FieldIssues:   []FieldIssue{},
+					DiagnosticIDs: []string{"delivery/" + code},
+					Retryable:     true,
+				},
+			}
+		}
+		if bindErr.Kind == gateway.ErrKindUnavailable && snapshot.DesiredHost != trimmed {
+			return problemKey[SubscriptionStatus]("INVALID_INPUT", "err.subscription.invalidExternalHost", nil)
+		}
+	}
+	return success(s.serverStatusFromSnapshot(snapshot))
 }
 
 // deliverySequence reads the workspace revision that stamps the next delivery

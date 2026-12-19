@@ -11,16 +11,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	"relayloom/internal/domain/netaddr"
 )
 
 const (
 	// ScopeLoopback keeps the delivery listener on 127.0.0.1 only, which is the
 	// safe default for every machine.
 	ScopeLoopback = "loopback"
-	// ScopeAllIPv4 binds the same port on 0.0.0.0 for a LAN, WireGuard or
-	// reverse-proxy deployment. It is an explicit opt-in.
+	// ScopeAllIPv4 binds the same port on 0.0.0.0 for a legacy wildcard
+	// deployment. Kept readable for v0.1.0 compatibility.
 	ScopeAllIPv4 = "all_ipv4"
+	// ScopeInterface binds one chosen IPv4 network adapter alongside 127.0.0.1.
+	// Older builds (v0.1.0) do not recognize this scope and therefore fail
+	// closed to loopback instead of silently widening exposure to 0.0.0.0.
+	ScopeInterface = "interface"
 
 	// gatewayFileName is the machine-local file inside the data directory. It
 	// lives next to the workspace database, not inside it.
@@ -31,15 +38,20 @@ const (
 	gatewayVersion = 1
 )
 
-// ErrInvalidScope reports a scope value that is neither loopback nor all_ipv4.
-// Load returns it while still handing back the safe default, so a caller can
-// log the corruption and keep serving on loopback.
+// ErrInvalidScope reports a scope value that is not loopback, all_ipv4, or
+// interface. Load returns it while still handing back the safe default, so a
+// caller can log the corruption and keep serving on loopback.
 var ErrInvalidScope = errors.New("localprefs: invalid gateway scope")
+
+// ErrInvalidHost reports a persisted external bind host that is not an empty
+// string or a concrete non-loopback IPv4 address.
+var ErrInvalidHost = errors.New("localprefs: invalid gateway host")
 
 // GatewayPrefs is the machine-local part of the subscription gateway setting.
 type GatewayPrefs struct {
 	Version int    `json:"version"`
 	Scope   string `json:"scope"`
+	Host    string `json:"host,omitempty"`
 }
 
 // DefaultGatewayPrefs is the loopback-only preference a missing or unreadable
@@ -91,9 +103,10 @@ func (s *Store) Load(ctx context.Context) (GatewayPrefs, error) {
 	if prefs.Version > gatewayVersion {
 		return DefaultGatewayPrefs(), fmt.Errorf("localprefs: unsupported gateway preferences version %d", prefs.Version)
 	}
-	if err := validateScope(prefs.Scope); err != nil {
+	if err := validatePrefs(prefs); err != nil {
 		return DefaultGatewayPrefs(), err
 	}
+	prefs.Host = strings.TrimSpace(prefs.Host)
 	prefs.Version = gatewayVersion
 	return prefs, nil
 }
@@ -106,9 +119,10 @@ func (s *Store) Save(ctx context.Context, prefs GatewayPrefs) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateScope(prefs.Scope); err != nil {
+	if err := validatePrefs(prefs); err != nil {
 		return err
 	}
+	prefs.Host = strings.TrimSpace(prefs.Host)
 	prefs.Version = gatewayVersion
 	content, err := json.MarshalIndent(prefs, "", "  ")
 	if err != nil {
@@ -153,8 +167,25 @@ func (s *Store) replace(content []byte) error {
 
 func validateScope(scope string) error {
 	switch scope {
-	case ScopeLoopback, ScopeAllIPv4:
+	case ScopeLoopback, ScopeAllIPv4, ScopeInterface:
 		return nil
 	}
 	return fmt.Errorf("%w: %q", ErrInvalidScope, scope)
+}
+
+func validatePrefs(prefs GatewayPrefs) error {
+	if err := validateScope(prefs.Scope); err != nil {
+		return err
+	}
+	trimmed := strings.TrimSpace(prefs.Host)
+	if prefs.Scope == ScopeInterface {
+		if !netaddr.IsConcreteExternalIPv4(trimmed) {
+			return fmt.Errorf("%w: %q", ErrInvalidHost, prefs.Host)
+		}
+		return nil
+	}
+	if trimmed != "" && !netaddr.IsConcreteExternalIPv4(trimmed) {
+		return fmt.Errorf("%w: %q", ErrInvalidHost, prefs.Host)
+	}
+	return nil
 }

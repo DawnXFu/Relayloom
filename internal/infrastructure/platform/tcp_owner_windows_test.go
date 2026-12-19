@@ -154,3 +154,28 @@ func TestPortOwnersReportsAnUnusedPort(t *testing.T) {
 		t.Fatalf("PortOwners(%d) = %+v, want no owners for a free port", port, owners)
 	}
 }
+
+func TestListeningPIDsForHostIsolatesSingleNICConflicts(t *testing.T) {
+	const port = 27891
+	networkPort := networkPortDWORD(port)
+	wireGuard := ipv4DWORD(10, 66, 66, 4)
+	lan := ipv4DWORD(192, 168, 1, 20)
+	rows := []mibTCPRowOwnerPID{
+		{State: tcpStateListen, LocalAddr: loopbackIPv4, LocalPort: networkPort, OwningPID: 10},
+		{State: tcpStateListen, LocalAddr: lan, LocalPort: networkPort, OwningPID: 20},
+		{State: tcpStateListen, LocalAddr: wildcardIPv4, LocalPort: networkPort, OwningPID: 30},
+		{State: tcpStateListen, LocalAddr: wireGuard, LocalPort: networkPort, OwningPID: 40},
+	}
+
+	// Single-NIC conflict scan must report only the target NIC IP then 0.0.0.0,
+	// ignoring both loopback and unrelated NICs.
+	if got, want := listeningPIDsForHost(rows, port, "10.66.66.4"), []uint32{40, 30}; !slices.Equal(got, want) {
+		t.Fatalf("listeningPIDsForHost(10.66.66.4) = %v, want %v", got, want)
+	}
+	if got, want := listeningPIDsForHost(rows, port, "192.168.1.20"), []uint32{20, 30}; !slices.Equal(got, want) {
+		t.Fatalf("listeningPIDsForHost(192.168.1.20) = %v, want %v", got, want)
+	}
+	if got := listeningPIDsForHost(rows, port, "not-an-ip"); len(got) != 0 {
+		t.Fatalf("listeningPIDsForHost(invalid) = %v, want empty", got)
+	}
+}

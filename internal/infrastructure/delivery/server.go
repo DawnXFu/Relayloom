@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode"
 
+	"relayloom/internal/domain/netaddr"
 	"relayloom/internal/infrastructure/platform"
 )
 
@@ -94,14 +95,31 @@ const (
 )
 
 // BindOptions describes one delivery binding. Host is the interface to listen
-// on: "127.0.0.1" keeps the endpoint private to this machine, "0.0.0.0" exposes
-// it on every IPv4 interface. External must be true for a non-loopback host, so
-// request validation switches to the policy that scope needs.
+// on: "127.0.0.1" keeps the endpoint private to this machine, a concrete
+// external IPv4 binds that single NIC alongside a companion 127.0.0.1 listener,
+// and "0.0.0.0" exposes the legacy wildcard scope on every IPv4 interface.
+// External must be true for any non-loopback scope.
+//
+// Security note: external listeners install externalHostPolicy(), which accepts
+// syntactically valid IP literals and hostnames so mDNS/LAN names and reverse
+// proxies work; request authorization is enforced by the 256-bit bearer token
+// in /s/{token}. Loopback companion listeners always enforce strict
+// loopbackHostPolicy("127.0.0.1:<port>").
 type BindOptions struct {
 	Host     string
 	Port     int
 	External bool
 }
+
+// StopKind distinguishes whether a listening failure took down the whole
+// endpoint (loopback/wildcard) or only the external NIC listener while the
+// companion 127.0.0.1 listener keeps serving.
+type StopKind string
+
+const (
+	StopLoopback StopKind = "loopback"
+	StopExternal StopKind = "external"
+)
 
 // HostPolicy decides whether the Host header of an incoming request addresses
 // this server. It is the extension point that keeps the loopback rule and the
@@ -208,38 +226,55 @@ func validHostname(name string) bool {
 // runs after the request has passed host, method and token-shape validation.
 type Provider func(ctx context.Context, token []byte) (content []byte, media string, filename string)
 
+type activeBinding struct {
+	host     string
+	port     int
+	listener net.Listener
+	server   *http.Server
+}
+
 // Server is one HTTP delivery endpoint. A Server is safe for concurrent use;
 // Bind and Close may run while requests are being served.
+//
+// Internally it manages two explicit listener slots:
+//   - loopback: serves 127.0.0.1:<port> with strict loopbackHostPolicy.
+//   - external: serves either a single external IPv4 NIC (<ip>:<port>) or the
+//     legacy wildcard (0.0.0.0:<port>) with externalHostPolicy.
+//
+// Keeping the two slots independent lets a single-NIC switch bind NIC B before
+// draining NIC A (zero-downtime cutover) and lets an external NIC drop degrade
+// cleanly without interrupting local 127.0.0.1 clients.
 type Server struct {
 	provider Provider
 
-	// listen and portOwners are the syscall surface of a bind. They are fields
-	// rather than direct calls so a bind for an interface this machine must not
-	// touch in a test (0.0.0.0 raises a firewall prompt) is still covered end to
-	// end.
-	listen     func(network, address string) (net.Listener, error)
-	portOwners func(port int, allIPv4 bool) ([]platform.PortOwner, error)
+	// listen, portOwners and portOwnersForHost are the syscall surface of a bind.
+	// They are fields rather than direct calls so a bind for an interface this
+	// machine must not touch in a test is still covered end to end.
+	listen            func(network, address string) (net.Listener, error)
+	portOwners        func(port int, allIPv4 bool) ([]platform.PortOwner, error)
+	portOwnersForHost func(port int, host string) ([]platform.PortOwner, error)
 	// hostPolicy, when set, replaces the policy a binding would install from its
 	// scope. A caller that accepts further Host shapes supplies its own.
 	hostPolicy HostPolicy
 
-	mu       sync.Mutex
-	listener net.Listener
-	http     *http.Server
-	address  string
-	port     int
-	external bool
-	closed   bool
-	inflight chan struct{}
+	mu        sync.Mutex
+	loopback  *activeBinding
+	external  *activeBinding
+	onStopped func(StopKind)
+	address   string
+	port      int
+	externalF bool
+	closed    bool
+	inflight  chan struct{}
 }
 
 // NewServer returns a delivery server that asks provider for every payload.
 func NewServer(provider Provider) *Server {
 	return &Server{
-		provider:   provider,
-		listen:     net.Listen,
-		portOwners: platform.PortOwnersForScope,
-		inflight:   make(chan struct{}, maxConcurrentRequests),
+		provider:          provider,
+		listen:            net.Listen,
+		portOwnersForHost: platform.PortOwnersForHost,
+		inflight:          make(chan struct{}, maxConcurrentRequests),
 	}
 }
 
@@ -266,103 +301,325 @@ func (s *Server) Bind(port int, onStopped func()) error {
 	return s.BindWithOptions(BindOptions{Host: loopbackHost, Port: port, External: false}, onStopped)
 }
 
-// BindWithOptions starts serving on the requested interface and port. Any
-// previous listener is closed before the new one is bound, which is also what
-// lets one port move from 127.0.0.1 to 0.0.0.0 without this program reporting
-// itself as the process holding the port. onStopped, when not nil, runs once if
-// serving ends without Close.
+// BindWithOptions starts serving on the requested interface and port. It wraps
+// BindWithOptionsStop for callers that do not distinguish external-only drops.
 func (s *Server) BindWithOptions(opts BindOptions, onStopped func()) error {
-	host := opts.Host
-	if host == "" {
-		if opts.External {
-			return ErrInvalidHost
-		}
-		host = loopbackHost
+	var wrapped func(StopKind)
+	if onStopped != nil {
+		wrapped = func(StopKind) { onStopped() }
 	}
-	if opts.External && !validExternalHost(host) {
-		return ErrInvalidHost
+	return s.BindWithOptionsStop(opts, wrapped)
+}
+
+// validateBindHost checks that host is a valid IPv4 bind target rather than an
+// arbitrary HTTP Host header value.
+func validateBindHost(host string, external bool) (string, error) {
+	trimmed := strings.TrimSpace(host)
+	if !external {
+		if trimmed == "" || trimmed == loopbackHost {
+			return loopbackHost, nil
+		}
+		return "", ErrInvalidHost
+	}
+	if trimmed == "0.0.0.0" || trimmed == loopbackHost || netaddr.IsConcreteExternalIPv4(trimmed) {
+		return trimmed, nil
+	}
+	return "", ErrInvalidHost
+}
+
+// BindWithOptionsStop starts serving on the requested interface and port and
+// reports unexpected listener stops with their StopKind.
+//
+// For single-NIC external binds (a concrete non-loopback IPv4), a companion
+// loopback listener on 127.0.0.1:<port> stays active alongside the external NIC.
+// Switching between two concrete NICs on the same port binds the new NIC before
+// closing the old one, so a failed bind leaves both the prior NIC and 127.0.0.1
+// uninterrupted.
+func (s *Server) BindWithOptionsStop(opts BindOptions, onStopped func(StopKind)) error {
+	host, err := validateBindHost(opts.Host, opts.External)
+	if err != nil {
+		return err
 	}
 	address := net.JoinHostPort(host, strconv.Itoa(opts.Port))
+	singleNIC := opts.External && netaddr.IsConcreteExternalIPv4(host)
+
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return ErrServerClosed
 	}
-	policy := s.hostPolicy
-	if policy == nil {
-		if opts.External {
-			policy = externalHostPolicy()
-		} else {
-			policy = loopbackHostPolicy(address)
-		}
-	}
+	customPolicy := s.hostPolicy
 	inflight := s.inflight
 	if inflight == nil {
 		inflight = make(chan struct{}, maxConcurrentRequests)
 		s.inflight = inflight
 	}
-	previousListener, previousServer := s.listener, s.http
-	s.listener, s.http = nil, nil
+	prevLoopback, prevExternal := s.loopback, s.external
+
+	// Decide which existing listeners must be released before opening new ones
+	// vs kept alive for zero-downtime reuse/rollback.
+	var closeBefore []*activeBinding
+	keepLoopback := false
+	keepExternalDuringSwap := false
+	switch {
+	case !opts.External:
+		// Disabling external access: always close external first; reuse an
+		// existing loopback slot on the same port when already serving.
+		if prevExternal != nil {
+			closeBefore = append(closeBefore, prevExternal)
+			s.external = nil
+		}
+		if prevLoopback != nil && prevLoopback.port == opts.Port && prevLoopback.host == loopbackHost {
+			keepLoopback = true
+		} else if prevLoopback != nil {
+			closeBefore = append(closeBefore, prevLoopback)
+			s.loopback = nil
+		}
+	case singleNIC:
+		// Single-NIC external bind: reuse loopback on the same port, and when
+		// switching from another concrete NIC on the same port, bind the new NIC
+		// FIRST so a bind failure preserves the working NIC and loopback.
+		if prevLoopback != nil && prevLoopback.port == opts.Port && prevLoopback.host == loopbackHost {
+			keepLoopback = true
+		} else if prevLoopback != nil {
+			closeBefore = append(closeBefore, prevLoopback)
+			s.loopback = nil
+		}
+		if prevExternal != nil {
+			samePortDifferentNIC := prevExternal.port == opts.Port &&
+				netaddr.IsConcreteExternalIPv4(prevExternal.host) &&
+				prevExternal.host != host
+			if samePortDifferentNIC && keepLoopback {
+				keepExternalDuringSwap = true
+			} else {
+				closeBefore = append(closeBefore, prevExternal)
+				s.external = nil
+			}
+		}
+	default:
+		// Wildcard 0.0.0.0 (or external loopback test binding): release both
+		// previous slots before binding so 127.0.0.1 does not conflict with 0.0.0.0.
+		if prevExternal != nil {
+			closeBefore = append(closeBefore, prevExternal)
+			s.external = nil
+		}
+		if prevLoopback != nil {
+			closeBefore = append(closeBefore, prevLoopback)
+			s.loopback = nil
+		}
+	}
 	s.mu.Unlock()
-	// The previous binding is released before the new socket is opened, so a
-	// bind on another scope can reuse the same port.
-	if previousListener != nil {
-		_ = previousListener.Close()
+
+	closeBindingSlice(closeBefore)
+
+	extPolicy := customPolicy
+	if extPolicy == nil {
+		if opts.External {
+			extPolicy = externalHostPolicy()
+		} else {
+			extPolicy = loopbackHostPolicy(address)
+		}
 	}
-	if previousServer != nil {
-		_ = previousServer.Close()
+	lbPolicy := customPolicy
+	if lbPolicy == nil {
+		lbPolicy = loopbackHostPolicy(Endpoint(opts.Port))
 	}
-	listener, err := s.bindListener(host, opts.Port, opts.External)
-	if err != nil {
-		return err
+
+	var newLoopback *activeBinding
+	var newExternal *activeBinding
+
+	if !opts.External {
+		if !keepLoopback {
+			listener, bindErr := s.bindListener(loopbackHost, opts.Port, false)
+			if bindErr != nil {
+				return bindErr
+			}
+			newLoopback = &activeBinding{
+				host:     loopbackHost,
+				port:     opts.Port,
+				listener: listener,
+				server:   s.newHTTPServer(lbPolicy, inflight),
+			}
+		}
+	} else {
+		extListener, bindErr := s.bindListener(host, opts.Port, true)
+		if bindErr != nil {
+			return bindErr
+		}
+		newExternal = &activeBinding{
+			host:     host,
+			port:     opts.Port,
+			listener: extListener,
+			server:   s.newHTTPServer(extPolicy, inflight),
+		}
+		if singleNIC && !keepLoopback {
+			lbListener, lbErr := s.bindListener(loopbackHost, opts.Port, false)
+			if lbErr != nil {
+				_ = extListener.Close()
+				return lbErr
+			}
+			newLoopback = &activeBinding{
+				host:     loopbackHost,
+				port:     opts.Port,
+				listener: lbListener,
+				server:   s.newHTTPServer(lbPolicy, inflight),
+			}
+		}
 	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.serve(w, r, policy, inflight)
-	}), ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096,
-		ErrorLog: log.New(io.Discard, "", 0)}
+
+	var replaceAfter []*activeBinding
 	s.mu.Lock()
+	if !s.closed && (!opts.External || singleNIC) && s.loopback == nil && newLoopback == nil {
+		// Companion loopback stopped unexpectedly while bindListener ran unlocked;
+		// bind a fresh loopback listener before committing so 127.0.0.1 is never lost.
+		s.mu.Unlock()
+		lbListener, lbErr := s.bindListener(loopbackHost, opts.Port, false)
+		if lbErr != nil {
+			closeBindingSlice([]*activeBinding{newExternal})
+			return lbErr
+		}
+		newLoopback = &activeBinding{
+			host:     loopbackHost,
+			port:     opts.Port,
+			listener: lbListener,
+			server:   s.newHTTPServer(lbPolicy, inflight),
+		}
+		s.mu.Lock()
+	}
 	if s.closed {
 		s.mu.Unlock()
-		_ = listener.Close()
+		closeBindingSlice([]*activeBinding{newExternal, newLoopback})
 		return ErrServerClosed
 	}
-	// A binding that raced this one is superseded rather than leaked.
-	racedListener, racedServer := s.listener, s.http
-	s.listener, s.http = listener, server
-	s.address, s.port, s.external = address, opts.Port, opts.External
+	if !opts.External {
+		if s.external != nil {
+			replaceAfter = append(replaceAfter, s.external)
+			s.external = nil
+		}
+		if newLoopback != nil {
+			if s.loopback != nil {
+				replaceAfter = append(replaceAfter, s.loopback)
+			}
+			s.loopback = newLoopback
+		}
+	} else {
+		if keepExternalDuringSwap && s.external != nil {
+			replaceAfter = append(replaceAfter, s.external)
+		} else if s.external != nil {
+			replaceAfter = append(replaceAfter, s.external)
+		}
+		s.external = newExternal
+		if singleNIC {
+			if newLoopback != nil {
+				if s.loopback != nil {
+					replaceAfter = append(replaceAfter, s.loopback)
+				}
+				s.loopback = newLoopback
+			}
+		} else if s.loopback != nil {
+			replaceAfter = append(replaceAfter, s.loopback)
+			s.loopback = nil
+		}
+	}
+	s.onStopped = onStopped
+	s.address, s.port, s.externalF = address, opts.Port, opts.External
 	s.mu.Unlock()
-	if racedListener != nil {
-		_ = racedListener.Close()
+
+	if newExternal != nil {
+		s.serveBinding(newExternal, true)
 	}
-	if racedServer != nil {
-		_ = racedServer.Close()
+	if newLoopback != nil {
+		s.serveBinding(newLoopback, false)
 	}
+	closeBindingSlice(replaceAfter)
+	return nil
+}
+
+func (s *Server) serveBinding(b *activeBinding, isExternal bool) {
 	go func() {
-		err := server.Serve(listener)
+		err := b.server.Serve(b.listener)
 		if errors.Is(err, http.ErrServerClosed) || err == nil {
 			return
 		}
+		var toClose []*activeBinding
+		var callback func(StopKind)
+		var kind StopKind
 		s.mu.Lock()
-		stopped := s.http == server
-		if stopped {
-			s.listener, s.http = nil, nil
+		if isExternal {
+			if s.external == b {
+				toClose = append(toClose, b)
+				s.external = nil
+				callback = s.onStopped
+				if s.loopback != nil {
+					// Companion loopback stays alive: report an external-only
+					// drop so the gateway degrades cleanly to loopback.
+					s.address = Endpoint(s.loopback.port)
+					s.externalF = false
+					kind = StopExternal
+				} else {
+					kind = StopLoopback
+				}
+			}
+		} else if s.loopback == b {
+			toClose = append(toClose, b)
+			s.loopback = nil
+			if s.external != nil {
+				toClose = append(toClose, s.external)
+				s.external = nil
+			}
+			callback = s.onStopped
+			kind = StopLoopback
 		}
 		s.mu.Unlock()
-		if stopped && onStopped != nil {
-			onStopped()
+		closeBindingSlice(toClose)
+		if callback != nil && kind != "" {
+			callback(kind)
 		}
 	}()
-	return nil
+}
+
+func (s *Server) newHTTPServer(policy HostPolicy, inflight chan struct{}) *http.Server {
+	return &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.serve(w, r, policy, inflight)
+		}),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       10 * time.Second,
+		MaxHeaderBytes:    4096,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
+}
+
+// closeBinding marks the HTTP server shut down first (so Serve returns
+// http.ErrServerClosed) and also closes the listener directly in case the Serve
+// goroutine has not yet registered it with http.Server.
+func closeBinding(b *activeBinding) {
+	if b == nil {
+		return
+	}
+	if b.server != nil {
+		_ = b.server.Close()
+	}
+	if b.listener != nil {
+		_ = b.listener.Close()
+	}
+}
+
+func closeBindingSlice(bindings []*activeBinding) {
+	for _, b := range bindings {
+		closeBinding(b)
+	}
 }
 
 // bindListener opens the listening socket for one scope, retrying and reclaiming
 // as the port policy allows.
 func (s *Server) bindListener(host string, port int, allIPv4 bool) (net.Listener, error) {
 	s.mu.Lock()
-	binder := makeBinder(s.listen, s.portOwners)
+	b := makeBinder(s.listen, s.portOwners, s.portOwnersForHost)
 	s.mu.Unlock()
-	return binder.listenWithRetry(host, port, allIPv4)
+	return b.listenWithRetry(host, port, allIPv4)
 }
 
 // Drain stops accepting new connections and waits for the requests already in
@@ -371,20 +628,39 @@ func (s *Server) bindListener(host string, port int, allIPv4 bool) (net.Listener
 // so the next scope may bind again; a ctx that expires drops what is left.
 func (s *Server) Drain(ctx context.Context) {
 	s.mu.Lock()
-	listener, server := s.listener, s.http
-	s.listener, s.http = nil, nil
+	var bindings []*activeBinding
+	if s.external != nil {
+		bindings = append(bindings, s.external)
+		s.external = nil
+	}
+	if s.loopback != nil {
+		bindings = append(bindings, s.loopback)
+		s.loopback = nil
+	}
 	s.mu.Unlock()
-	if server == nil {
-		if listener != nil {
-			_ = listener.Close()
-		}
+	if len(bindings) == 0 {
 		return
 	}
-	// Shutdown closes the listener and the idle connections itself. A context
-	// that expires falls back to Close, so Drain never blocks past its deadline.
-	if err := server.Shutdown(ctx); err != nil {
-		_ = server.Close()
+	var wg sync.WaitGroup
+	for _, b := range bindings {
+		binding := b
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if binding.server == nil {
+				if binding.listener != nil {
+					_ = binding.listener.Close()
+				}
+				return
+			}
+			// Shutdown closes the listener and the idle connections itself. A context
+			// that expires falls back to Close, so Drain never blocks past its deadline.
+			if err := binding.server.Shutdown(ctx); err != nil {
+				_ = binding.server.Close()
+			}
+		}()
 	}
+	wg.Wait()
 }
 
 // Close stops serving without preventing a later Bind (used when moving ports).
@@ -404,25 +680,20 @@ func (s *Server) close(permanent bool) {
 	if permanent {
 		s.closed = true
 	}
-	listener, server := s.listener, s.http
-	s.listener, s.http = nil, nil
+	bindings := []*activeBinding{s.external, s.loopback}
+	s.external, s.loopback = nil, nil
 	s.mu.Unlock()
-	if listener != nil {
-		_ = listener.Close()
-	}
 	// Closing the HTTP server drops the idle keep-alive connections the
 	// listener close would leave open, so a closed endpoint answers no further
 	// request even from a client that already had a connection.
-	if server != nil {
-		_ = server.Close()
-	}
+	closeBindingSlice(bindings)
 }
 
 // Listening reports whether a listener is currently serving.
 func (s *Server) Listening() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.listener != nil
+	return s.loopback != nil || s.external != nil
 }
 
 // Port is the port of the current or most recent binding.
@@ -444,7 +715,7 @@ func (s *Server) Address() string {
 func (s *Server) External() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.external
+	return s.externalF
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, policy HostPolicy, inflight chan struct{}) {

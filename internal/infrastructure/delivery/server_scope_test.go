@@ -152,7 +152,10 @@ func TestBindWithOptionsClosesTheOldListenerFirst(t *testing.T) {
 func TestBindWithOptionsRejectsAnUnusableExternalHost(t *testing.T) {
 	server, netstub := offlineServer(t, nil)
 	t.Cleanup(server.Close)
-	for _, host := range []string{"", " ", "bad host", "example.com/path", "129.0.0.1\r\nX"} {
+	for _, host := range []string{
+		"", " ", "bad host", "example.com", "example.com/path",
+		"10.66.66.4:9999", "[::1]", "198.18.0.1", "255.255.255.255", "129.0.0.1\r\nX",
+	} {
 		err := server.BindWithOptions(BindOptions{Host: host, Port: 27891, External: true}, nil)
 		if !errors.Is(err, ErrInvalidHost) {
 			t.Fatalf("BindWithOptions(%q, external) = %v, want ErrInvalidHost", host, err)
@@ -518,5 +521,243 @@ func TestPathMatchesTheRouteAServerServes(t *testing.T) {
 	}
 	if got, want := URL(27891, secret), "http://"+Endpoint(27891)+Path(secret); got != want {
 		t.Fatalf("URL = %q, want %q", got, want)
+	}
+}
+
+func TestBindWithOptionsSingleNICZeroDowntimeSwapAndLoopbackReuse(t *testing.T) {
+	server, netstub := offlineServer(t, nil)
+	t.Cleanup(server.Close)
+	if err := server.BindWithOptions(BindOptions{Host: "10.66.66.4", Port: 27891, External: true}, nil); err != nil {
+		t.Fatalf("single-NIC bind failed: %v", err)
+	}
+	_, addresses, _ := netstub.snapshot()
+	if len(addresses) != 2 || addresses[0] != "10.66.66.4:27891" || addresses[1] != "127.0.0.1:27891" {
+		t.Fatalf("listen addresses = %v, want [10.66.66.4:27891 127.0.0.1:27891]", addresses)
+	}
+	if !server.Listening() || server.Address() != "10.66.66.4:27891" || !server.External() {
+		t.Fatalf("binding reported listening=%v address=%q external=%v",
+			server.Listening(), server.Address(), server.External())
+	}
+
+	// Switching to another NIC on the same port binds NIC B BEFORE closing NIC A
+	// and keeps the companion 127.0.0.1 listener alive without interruption.
+	if err := server.BindWithOptions(BindOptions{Host: "192.168.1.10", Port: 27891, External: true}, nil); err != nil {
+		t.Fatalf("second single-NIC bind failed: %v", err)
+	}
+	if !netstub.listeners[0].closed.Load() {
+		t.Fatal("previous external listener was not closed after swap")
+	}
+	if netstub.listeners[1].closed.Load() {
+		t.Fatal("companion loopback listener was needlessly torn down during NIC swap")
+	}
+	_, addresses, _ = netstub.snapshot()
+	if len(addresses) != 3 || addresses[2] != "192.168.1.10:27891" {
+		t.Fatalf("listen addresses = %v, want only new external listener opened", addresses)
+	}
+}
+
+func TestBindWithOptionsSingleNICSwapFailurePreservesWorkingNIC(t *testing.T) {
+	server := NewServer(nil)
+	t.Cleanup(server.Close)
+	listeners := map[string]*fakeListener{}
+	server.listen = func(_, address string) (net.Listener, error) {
+		if address == "100.64.0.2:27891" {
+			return nil, ErrPortDenied
+		}
+		l := newFakeListener(address)
+		listeners[address] = l
+		return l, nil
+	}
+	server.portOwners = func(int, bool) ([]platform.PortOwner, error) { return nil, nil }
+
+	if err := server.BindWithOptions(BindOptions{Host: "192.168.1.10", Port: 27891, External: true}, nil); err != nil {
+		t.Fatalf("initial bind failed: %v", err)
+	}
+	if err := server.BindWithOptions(BindOptions{Host: "100.64.0.2", Port: 27891, External: true}, nil); !errors.Is(err, ErrPortDenied) {
+		t.Fatalf("failed swap error = %v, want ErrPortDenied", err)
+	}
+	if listeners["192.168.1.10:27891"].closed.Load() || listeners["127.0.0.1:27891"].closed.Load() {
+		t.Fatal("failed NIC swap tore down the working NIC or loopback companion")
+	}
+	if !server.Listening() || server.Address() != "192.168.1.10:27891" || !server.External() {
+		t.Fatalf("server state drifted after failed swap: listening=%v addr=%q ext=%v",
+			server.Listening(), server.Address(), server.External())
+	}
+}
+
+type failingAcceptListener struct {
+	fakeListener
+	fail chan error
+}
+
+func (l *failingAcceptListener) Accept() (net.Conn, error) {
+	select {
+	case err := <-l.fail:
+		return nil, err
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func TestExternalStopKeepsCompanionLoopbackAlive(t *testing.T) {
+	server := NewServer(nil)
+	t.Cleanup(server.Close)
+	ext := &failingAcceptListener{fakeListener: *newFakeListener("10.66.66.4:27891"), fail: make(chan error, 1)}
+	lb := newFakeListener("127.0.0.1:27891")
+	server.listen = func(_, address string) (net.Listener, error) {
+		if address == "10.66.66.4:27891" {
+			return ext, nil
+		}
+		return lb, nil
+	}
+	server.portOwners = func(int, bool) ([]platform.PortOwner, error) { return nil, nil }
+
+	stopped := make(chan StopKind, 1)
+	if err := server.BindWithOptionsStop(BindOptions{Host: "10.66.66.4", Port: 27891, External: true}, func(kind StopKind) {
+		stopped <- kind
+	}); err != nil {
+		t.Fatalf("bind failed: %v", err)
+	}
+	ext.fail <- errors.New("adapter disconnected")
+
+	select {
+	case kind := <-stopped:
+		if kind != StopExternal {
+			t.Fatalf("stop kind = %q, want %q", kind, StopExternal)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for external stop callback")
+	}
+	if lb.closed.Load() {
+		t.Fatal("companion loopback listener was closed when external adapter stopped")
+	}
+	if !server.Listening() || server.External() || server.Address() != Endpoint(27891) {
+		t.Fatalf("after external drop: listening=%v external=%v address=%q",
+			server.Listening(), server.External(), server.Address())
+	}
+}
+
+func TestSingleNICConflictUsesHostScopedPortOwners(t *testing.T) {
+	server := NewServer(nil)
+	t.Cleanup(server.Close)
+	server.listen = func(_, _ string) (net.Listener, error) {
+		return nil, ErrPortConflict
+	}
+	var queriedHosts []string
+	server.portOwnersForHost = func(port int, host string) ([]platform.PortOwner, error) {
+		queriedHosts = append(queriedHosts, host)
+		return []platform.PortOwner{{PID: 4242, Executable: "other.exe"}}, nil
+	}
+
+	err := server.BindWithOptions(BindOptions{Host: "10.66.66.4", Port: 27891, External: true}, nil)
+	var conflict *ConflictError
+	if !errors.As(err, &conflict) || conflict.Owner != "other.exe (PID 4242)" {
+		t.Fatalf("err = %v, want ConflictError naming other.exe", err)
+	}
+	if len(queriedHosts) == 0 || queriedHosts[0] != "10.66.66.4" {
+		t.Fatalf("queriedHosts = %v, want 10.66.66.4", queriedHosts)
+	}
+}
+
+func TestBindWithOptionsSingleNICRollsBackExternalWhenLoopbackCompanionFails(t *testing.T) {
+	server := NewServer(nil)
+	t.Cleanup(server.Close)
+	var externalListener *fakeListener
+	server.listen = func(_, address string) (net.Listener, error) {
+		if address == "10.66.66.4:27891" {
+			externalListener = newFakeListener(address)
+			return externalListener, nil
+		}
+		return nil, ErrPortDenied
+	}
+	server.portOwners = func(int, bool) ([]platform.PortOwner, error) { return nil, nil }
+	err := server.BindWithOptions(BindOptions{Host: "10.66.66.4", Port: 27891, External: true}, nil)
+	if err == nil {
+		t.Fatal("expected error when companion loopback bind fails")
+	}
+	if externalListener == nil || !externalListener.closed.Load() {
+		t.Fatal("external listener was leaked when companion loopback bind failed")
+	}
+	if server.Listening() {
+		t.Fatal("server reported listening after failed dual bind")
+	}
+}
+
+func TestDualSlotServesBothEndpointsWithDistinctHostPoliciesAndDrains(t *testing.T) {
+	secret := make([]byte, 32)
+	secret[0] = 9
+	provider := func(_ context.Context, token []byte) ([]byte, string, string) {
+		if len(token) != len(secret) || token[0] != secret[0] {
+			return nil, "", ""
+		}
+		return []byte("ok"), "application/octet-stream", ""
+	}
+	server := NewServer(provider)
+	t.Cleanup(server.Close)
+
+	// Map both single-NIC and loopback slots onto real ephemeral loopback sockets
+	// so real HTTP requests exercise both Host policies and Drain() end-to-end.
+	var extRealAddr, lbRealAddr string
+	server.listen = func(network, address string) (net.Listener, error) {
+		l, err := net.Listen(network, "127.0.0.1:0")
+		if err != nil {
+			return nil, err
+		}
+		if address == "10.66.66.4:27891" {
+			extRealAddr = l.Addr().String()
+		} else {
+			lbRealAddr = l.Addr().String()
+		}
+		return l, nil
+	}
+	server.portOwners = func(int, bool) ([]platform.PortOwner, error) { return nil, nil }
+
+	if err := server.BindWithOptions(BindOptions{Host: "10.66.66.4", Port: 27891, External: true}, nil); err != nil {
+		t.Fatalf("dual bind failed: %v", err)
+	}
+
+	// External slot accepts LAN/proxy Host headers.
+	reqExt, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+extRealAddr+Path(secret), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqExt.Host = "10.66.66.4:27891"
+	respExt, err := http.DefaultClient.Do(reqExt)
+	if err != nil {
+		t.Fatalf("external slot request failed: %v", err)
+	}
+	respExt.Body.Close()
+	if respExt.StatusCode != http.StatusOK {
+		t.Fatalf("external slot status = %d, want 200", respExt.StatusCode)
+	}
+
+	// Companion loopback slot enforces strict 127.0.0.1:27891 Host policy.
+	reqLBGood, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+lbRealAddr+Path(secret), nil)
+	reqLBGood.Host = "127.0.0.1:27891"
+	respLBGood, err := http.DefaultClient.Do(reqLBGood)
+	if err != nil {
+		t.Fatalf("loopback slot valid request failed: %v", err)
+	}
+	respLBGood.Body.Close()
+	if respLBGood.StatusCode != http.StatusOK {
+		t.Fatalf("loopback slot valid status = %d, want 200", respLBGood.StatusCode)
+	}
+
+	reqLBBad, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+lbRealAddr+Path(secret), nil)
+	reqLBBad.Host = "10.66.66.4:27891"
+	respLBBad, err := http.DefaultClient.Do(reqLBBad)
+	if err != nil {
+		t.Fatalf("loopback slot rejected request failed: %v", err)
+	}
+	respLBBad.Body.Close()
+	if respLBBad.StatusCode != http.StatusNotFound {
+		t.Fatalf("loopback slot with external Host returned %d, want 404", respLBBad.StatusCode)
+	}
+
+	drainCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	server.Drain(drainCtx)
+	if server.Listening() {
+		t.Fatal("server still reported listening after Drain")
 	}
 }

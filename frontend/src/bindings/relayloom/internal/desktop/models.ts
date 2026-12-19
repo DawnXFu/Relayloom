@@ -471,6 +471,15 @@ export interface ManualReplaceDraft {
     "sourceId"?: string;
 }
 
+/**
+ * NetworkInterface describes one active local IPv4 interface address that
+ * external devices can reach when bound.
+ */
+export interface NetworkInterface {
+    "name": string;
+    "address": string;
+}
+
 export interface PageRequest {
     "cursor"?: string;
     "limit"?: number;
@@ -820,6 +829,9 @@ export interface SubscriptionStatus {
     "configuredPort"?: number;
     "desiredScope"?: string;
     "actualScope"?: string;
+    "desiredHost"?: string;
+    "actualHost"?: string;
+    "interfaces"?: NetworkInterface[] | null;
     "warning"?: string;
     "diagnostic"?: Diagnostic | null;
 }

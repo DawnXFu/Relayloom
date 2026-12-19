@@ -70,6 +70,15 @@ export function GetEffectiveScope(request: $models.GroupRequest): $CancellablePr
 }
 
 /**
+ * GetSubscriptionLANURL returns the complete subscription URL bound to the
+ * currently active external IPv4 interface. It refuses to hand out a URL when
+ * external access is off, fell back to loopback, or has no concrete IPv4 host.
+ */
+export function GetSubscriptionLANURL(request: $models.GroupRequest): $CancellablePromise<$models.Result<string>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionLANURL", request);
+}
+
+/**
  * GetSubscriptionPath returns the request path a client appends to the address
  * it reaches this machine on. A phone joining over the LAN has a different host
  * than the loopback URL, so the window shows the path the gateway really serves
@@ -83,7 +92,8 @@ export function GetSubscriptionPath(request: $models.GroupRequest): $Cancellable
  * GetSubscriptionServerStatus reports the endpoint for the settings page and the
  * tray. It reads the gateway snapshot — a plain read that never waits for a bind
  * retry — and falls back to the stored port while the gateway has not read one
- * yet, so the page always has a port to show.
+ * yet, so the page always has a port to show. OS interface enumeration always
+ * runs after workspace.mu is released.
  */
 export function GetSubscriptionServerStatus(): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.GetSubscriptionServerStatus");
@@ -182,13 +192,23 @@ export function SetSubscriptionEnabled(request: $models.SubscriptionChange): $Ca
 
 /**
  * SetSubscriptionExternalAccess turns reachability from the local network on or
- * off. Enabling persists the choice before it binds 0.0.0.0 and falls back to
- * loopback when the firewall refuses the address; disabling closes the exposure
- * first and writes the preference afterwards. The toggle runs without
- * workspace.mu, because both directions drain and rebind the socket.
+ * off. Adapter selection and remembered-host reuse are owned atomically by
+ * gateway.Manager; disabling closes the exposure first and writes the
+ * preference afterwards. The toggle runs without workspace.mu, because both
+ * directions drain and rebind the socket.
  */
 export function SetSubscriptionExternalAccess(enabled: boolean): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
     return $Call.ByName("relayloom/internal/desktop.ConfigService.SetSubscriptionExternalAccess", enabled);
+}
+
+/**
+ * SetSubscriptionExternalHost rebinds external access to one specific local
+ * IPv4 interface address while keeping loopback reachable for local clients.
+ * When switching away from an already-working interface fails, the previous
+ * interface stays serving and this method returns the bind failure Problem.
+ */
+export function SetSubscriptionExternalHost(host: string): $CancellablePromise<$models.Result<$models.SubscriptionStatus>> {
+    return $Call.ByName("relayloom/internal/desktop.ConfigService.SetSubscriptionExternalHost", host);
 }
 
 export function Update(draft: $models.ConfigDraft): $CancellablePromise<$models.Result<resources$0.Configuration>> {

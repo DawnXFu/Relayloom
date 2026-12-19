@@ -24,6 +24,9 @@ package gateway
 import (
 	"context"
 	"strconv"
+	"strings"
+
+	"relayloom/internal/domain/netaddr"
 )
 
 // BindScope is the address family the subscription endpoint is exposed on. It
@@ -38,28 +41,63 @@ const (
 	// network can read the subscription too, which is why it is never the
 	// default.
 	ScopeAllIPv4 BindScope = "all_ipv4"
+	// ScopeInterface binds one concrete non-loopback IPv4 interface address
+	// alongside a companion 127.0.0.1 listener for local proxy clients.
+	ScopeInterface BindScope = "interface"
 )
 
 // Valid reports whether the scope is one this package knows how to bind. A
 // stored value that fails the check is treated as loopback, never as external
 // access.
 func (s BindScope) Valid() bool {
-	return s == ScopeLoopback || s == ScopeAllIPv4
+	return s == ScopeLoopback || s == ScopeAllIPv4 || s == ScopeInterface
 }
+
+// IsExternal reports whether the scope exposes the gateway beyond loopback.
+func (s BindScope) IsExternal() bool {
+	return s == ScopeInterface || s == ScopeAllIPv4
+}
+
+// ValidExternalHost reports whether host is either empty (wildcard or cleared
+// remembered host) or a concrete non-loopback external IPv4 address suitable
+// for single-NIC binding.
+func ValidExternalHost(host string) bool {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return true
+	}
+	return netaddr.IsConcreteExternalIPv4(trimmed)
+}
+
+// StopKind identifies which listener slot stopped unexpectedly.
+type StopKind string
+
+const (
+	// StopLoopback reports that the loopback listener (or sole socket) stopped.
+	StopLoopback StopKind = "loopback"
+	// StopExternal reports that only the external single-NIC listener stopped
+	// while the companion loopback listener remains serving.
+	StopExternal StopKind = "external"
+)
 
 // BindSpec is one address the listener is asked to serve. Port zero asks the
 // listener for any free port; a host that publishes the port itself always
-// passes the concrete value it read from PortReader.
+// passes the concrete value it read from PortReader. When Scope is
+// ScopeInterface, Host is a concrete external IPv4 address bound alongside a
+// companion 127.0.0.1 listener. When Scope is ScopeAllIPv4, it binds 0.0.0.0.
 type BindSpec struct {
 	Scope BindScope
+	Host  string
 	Port  int
 }
 
-// Policy is the scope the user chose, as the preference store keeps it. Only the
-// scope is stored: the port belongs to the host, because it is chosen together
-// with the other local endpoints the target configuration publishes.
+// Policy is the scope and optional concrete external host the user chose, as
+// the preference store keeps it. Only the scope and host are stored: the port
+// belongs to the host, because it is chosen together with the other local
+// endpoints the target configuration publishes.
 type Policy struct {
 	Scope BindScope
+	Host  string
 }
 
 // BindErrorKind names why a bind did not produce a listening socket. The values
@@ -150,6 +188,12 @@ type Snapshot struct {
 	// nothing is listening, and differs from DesiredScope when an external bind
 	// fell back to loopback.
 	ActualScope BindScope
+	// DesiredHost is the preferred external IPv4 interface address, or empty
+	// when no specific interface was selected.
+	DesiredHost string
+	// ActualHost is the concrete host the socket really serves ("127.0.0.1",
+	// a specific NIC IPv4 address, or "0.0.0.0"), and empty when not listening.
+	ActualHost string
 	// Port is the port the socket really listens on, and zero when nothing is
 	// listening.
 	Port int
@@ -210,10 +254,10 @@ type Event struct {
 // call concurrently with Bind and Drain: a quit that races a bind retry must not
 // wait for it.
 type Listener interface {
-	// Bind serves spec and calls onStopped once if the socket later stops
+	// Bind serves spec and calls onStopped once if a socket later stops
 	// without Drain or Shutdown. onStopped may be called from another
-	// goroutine.
-	Bind(spec BindSpec, onStopped func()) *BindError
+	// goroutine and indicates whether the loopback or external slot stopped.
+	Bind(spec BindSpec, onStopped func(StopKind)) *BindError
 	// Drain stops accepting and waits for in-flight requests until they finish
 	// or ctx expires. It releases the address, so a following Bind may reuse the
 	// same port with a different scope.
@@ -221,6 +265,12 @@ type Listener interface {
 	// Shutdown releases the socket immediately, without waiting for in-flight
 	// requests.
 	Shutdown()
+}
+
+// InterfaceLister enumerates concrete external IPv4 interfaces available on the
+// host, already filtered and ranked by internal/domain/netaddr.
+type InterfaceLister interface {
+	ListExternalInterfaces() []netaddr.ExternalInterface
 }
 
 // PortReader is the host's port source: the settings repository while the
