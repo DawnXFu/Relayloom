@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.1.1] - 2026-12-18
+## [0.1.1] - 2026-12-19
+
+### Added
+- **Single-NIC LAN subscription switcher & three-surface copy**: Turning on "Allow external device access" now auto-detects and ranks concrete local IPv4 network adapters (excluding local proxy TUN adapters such as `198.18.0.0/15`, `Meta`, `Mihomo`, `Clash`, `sing-tun`, `wintun`, while preserving physical LAN, Tailscale, and WireGuard adapters). Users can switch NICs and copy addresses directly in Settings (`http://<IP>:<port>`), Configuration Delivery/List (`[Local | LAN]` copy toggle + NIC switcher for full `/s/{token}` URLs), and the System Tray popover.
+- **Zero-downtime NIC switching & companion loopback**: The delivery server now maintains independent loopback (`127.0.0.1`) and single-NIC external listeners (`scope: "interface"` in `gateway-local.json`, fail-closed on downgrade to `v0.1.0`), keeping local proxy clients connected when switching adapters, preserving the active adapter if a switch fails, and degrading cleanly to loopback if the external NIC disconnects.
 
 ### Fixed
 - **Mihomo QUIC/UDP direct leak prevention**: Generated Mihomo configurations now enable domain sniffing (`sniffer` for HTTP, TLS, and QUIC with `force-dns-mapping` and `parse-pure-ip`) and default proxy `udp: true` when unspecified (matching sing-box TCP+UDP takeover while keeping explicit `udp: false` nodes guarded by `,REJECT` rules and UDP DNS checks). Bumped Mihomo compiler output version to `3` so previously cached Mihomo artifacts republish automatically, and stripped `sniffer` from throwaway loopback probe configs.
