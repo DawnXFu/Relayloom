@@ -43,6 +43,9 @@ function locate(selector, text, root, rootText, scroll) {
       !text || item.textContent.trim() === text || item.getAttribute('aria-label') === text || item.title === text
     ));
   if (!target) return null;
+  // Ant Design can hold the dialog still for two polls before zooming it in.
+  // Wait through the prepare and start frames too, or the click can hit the mask.
+  if (scroll && target.closest('[role="dialog"].ant-zoom')) return null;
   if (scroll) target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const { x, y, width, height } = target.getBoundingClientRect();
   if (scroll && !target.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return null;
