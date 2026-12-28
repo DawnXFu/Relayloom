@@ -52,7 +52,7 @@ var builtinSetGroups = map[string]string{
 	"youtube": "streaming", "netflix": "streaming", "disney": "streaming", "spotify": "streaming",
 	"category-dev": "dev", "category-scholar-!cn": "dev",
 	"google": "platform", "apple": "platform", "microsoft": "platform",
-	"category-games": "games", "category-ads-all": "ads",
+	"category-game-platforms-download": "games", "game-download-extra": "games", "category-games": "games", "category-ads-all": "ads",
 }
 
 func builtinRulePack(id, license string, makeSet func(kind, code string) RulePackSet) RulePack {
@@ -68,13 +68,20 @@ func builtinRulePack(id, license string, makeSet func(kind, code string) RulePac
 	}})
 	for _, key := range []string{
 		"category-ads-all", "category-ai-!cn", "category-ai-cn", "telegram", "twitter", "youtube", "netflix", "disney", "spotify",
-		"category-dev", "google", "apple", "microsoft", "category-games", "category-scholar-!cn", "cn", "geoip:cn", "geolocation-!cn",
+		"category-dev", "google", "apple", "microsoft",
+		"category-game-platforms-download", "game-download-extra", "category-games",
+		"category-scholar-!cn", "cn", "geoip:cn", "geolocation-!cn",
 	} {
-		kind, code := "geosite", key
-		if key == "geoip:cn" {
-			kind, code = "geoip", "cn"
+		var set RulePackSet
+		if key == "game-download-extra" {
+			set = RulePackSet{Atoms: []RuleAtom{{Kind: "domain", Value: "egs-cloudfront-chunks.epicgamescdn.com"}}}
+		} else {
+			kind, code := "geosite", key
+			if key == "geoip:cn" {
+				kind, code = "geoip", "cn"
+			}
+			set = makeSet(kind, code)
 		}
-		set := makeSet(kind, code)
 		set.Key, set.Name = key, "pack.set."+key+".name"
 		set.Category = "pack.group." + builtinSetGroups[key]
 		pack.RuleSets = append(pack.RuleSets, set)

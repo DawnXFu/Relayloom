@@ -151,16 +151,35 @@ test('groupPackSets groups external .rlp packs by declared category with uncateg
 
   const flat = groupPackSets([{ key: 'c', name: 'Misc' }], false);
   deepEqual(flat.map((g) => g.label), ['']);
+
+  const builtinGames = groupPackSets([
+    { key: 'category-games', name: 'Gaming Platforms' },
+    { key: 'game-download-extra', name: 'Game Download CDN Supplement' },
+    { key: 'category-game-platforms-download', name: 'Game Download CDNs' },
+  ], true);
+  deepEqual(builtinGames.map((g) => g.label), ['Gaming']);
+  deepEqual(builtinGames[0].sets.map((s) => s.key), ['category-game-platforms-download', 'game-download-extra', 'category-games']);
   setLocale('zh-CN');
 });
 
 test('standard split matches both mainland rule sets across workspace languages', () => {
-  const sets = [{ id: 'domain', name: 'CN 域名' }, { id: 'ip', name: 'CN IP Ranges' }];
+  const sets = [
+    { id: 'domain', name: 'CN 域名' },
+    { id: 'ip', name: 'CN IP Ranges' },
+    { id: 'game-dl', name: '游戏下载 CDN' },
+    { id: 'game-extra', name: 'Game Download CDN Supplement' },
+    { id: 'game-plat', name: '游戏平台' },
+  ];
   for (const locale of ['zh-CN', 'en-US']) {
     setLocale(locale);
     const template = routingTemplates().find((item) => item.id === 'standard_split');
     const mainland = template.classifications.find((row) => row.ruleSetKeys.includes('geoip:cn'));
     deepEqual(templateRuleSetIds(mainland.ruleSetKeys, sets), ['domain', 'ip']);
+    const gameDlIdx = template.classifications.findIndex((row) => row.ruleSetKeys.includes('category-game-platforms-download'));
+    const gamesIdx = template.classifications.findIndex((row) => row.ruleSetKeys.includes('category-games'));
+    ok(gameDlIdx >= 0 && gamesIdx > gameDlIdx, 'game download rules must precede gaming platform rules');
+    deepEqual(templateRuleSetIds(template.classifications[gameDlIdx].ruleSetKeys, sets), ['game-dl', 'game-extra']);
+    deepEqual(templateRuleSetIds(template.classifications[gamesIdx].ruleSetKeys, sets), ['game-plat']);
     equal(template.classifications.at(-1).isFinal, true);
   }
   setLocale('zh-CN');

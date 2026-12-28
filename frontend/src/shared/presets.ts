@@ -34,6 +34,7 @@ export function routingTemplates(): RoutingTemplate[] {
         classification('preset.class.google', 'google'),
         classification('preset.class.apple', 'apple'),
         classification('preset.class.microsoft', 'microsoft'),
+        classification('preset.class.gameDownload', 'category-game-platforms-download', 'game-download-extra'),
         classification('preset.class.games', 'category-games'),
         classification('preset.class.scholar', 'category-scholar-!cn'),
         classification('preset.class.cn', 'cn', 'geoip:cn'),

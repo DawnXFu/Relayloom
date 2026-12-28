@@ -15,7 +15,7 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 	for i, pack := range packs {
 		edition := editions[i]
 		t.Run(edition.id, func(t *testing.T) {
-			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 19 {
+			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 21 {
 				t.Fatalf("edition identity or set count: %s %d", pack.Pack.ID, len(pack.RuleSets))
 			}
 			if result := ValidateRulePack(pack); !result.OK() {
@@ -31,10 +31,20 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 			}
 			atoms := len(first.Atoms)
 			for j, item := range pack.RuleSets[1:] {
-				if item.Key != packs[0].RuleSets[j+1].Key || item.RuleSet().SourceKind != edition.kind {
+				expectedKind := edition.kind
+				if item.Key == "game-download-extra" {
+					expectedKind = "manual"
+				}
+				if item.Key != packs[0].RuleSets[j+1].Key || item.RuleSet().SourceKind != expectedKind {
 					t.Fatalf("%s has the wrong category or source", item.Key)
 				}
 				atoms += len(item.Atoms)
+				if item.Key == "game-download-extra" {
+					if len(item.Atoms) != 1 || item.Atoms[0] != (RuleAtom{Kind: "domain", Value: "egs-cloudfront-chunks.epicgamescdn.com"}) || !item.RuleSet().DNSApplicable() {
+						t.Fatalf("invalid supplemental game download set: %+v", item)
+					}
+					continue
+				}
 				if edition.kind == "remote" {
 					match := "domain"
 					if item.Key == "geoip:cn" {
@@ -45,14 +55,28 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 						t.Fatalf("invalid dual-target category %s", item.Key)
 					}
 				}
+				if item.Key == "category-game-platforms-download" {
+					if !item.RuleSet().DNSApplicable() || (edition.kind == "manual" && len(item.Atoms) != 491) {
+						t.Fatalf("invalid game download set for %s: atoms=%d", edition.id, len(item.Atoms))
+					}
+				}
 			}
 			t.Logf("%s: %d B, %d sets, %d atoms", edition.id, len(data), len(pack.RuleSets), atoms)
 		})
 	}
 	packs[0].RuleSets[0].Atoms[0].Value = "changed.example"
 	packs[0].RuleSets[1].RemoteVariants.Mihomo.URL = "https://changed.example/rules"
+	var extraIndex int
+	for i, item := range packs[0].RuleSets {
+		if item.Key == "game-download-extra" {
+			extraIndex = i
+			item.Atoms[0].Value = "changed-extra.example"
+			break
+		}
+	}
 	fresh := BuiltinRulePacks()[0]
-	if fresh.RuleSets[0].Atoms[0].Value == "changed.example" || fresh.RuleSets[1].RemoteVariants.Mihomo.URL == "https://changed.example/rules" {
+	if fresh.RuleSets[0].Atoms[0].Value == "changed.example" || fresh.RuleSets[1].RemoteVariants.Mihomo.URL == "https://changed.example/rules" ||
+		fresh.RuleSets[extraIndex].Atoms[0].Value == "changed-extra.example" {
 		t.Fatal("built-in pack data is shared")
 	}
 }

@@ -38,7 +38,7 @@ const BUILTIN_SET_GROUPS: [string, () => string, string[]][] = [
   ['streaming', () => t('res.pack.group.streaming'), ['youtube', 'netflix', 'disney', 'spotify']],
   ['dev', () => t('res.pack.group.dev'), ['category-dev', 'category-scholar-!cn']],
   ['platform', () => t('res.pack.group.platform'), ['google', 'apple', 'microsoft']],
-  ['games', () => t('res.pack.group.games'), ['category-games']],
+  ['games', () => t('res.pack.group.games'), ['category-game-platforms-download', 'game-download-extra', 'category-games']],
   ['ads', () => t('res.pack.group.ads'), ['category-ads-all']],
 ];
 
