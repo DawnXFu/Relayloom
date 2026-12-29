@@ -24,10 +24,10 @@ Relayloom 项目本身采用 **Mozilla Public License 2.0（`MPL-2.0`）**，许
 | 依赖 | 固定版本 | 许可 |
 |---|---|---|
 | React、React DOM | 19.3.1 | MIT，两包必须同版本，react-dom 仅接受与之完全一致的 react |
-| Ant Design、Ant Design Icons | 6.7.2、6.3.4 | MIT |
+| Ant Design、Ant Design Icons | 6.7.5、6.3.4 | MIT |
 | TanStack React Query、Query Core | 5.108.6 | MIT |
 | @wailsio/runtime | 3.2.0 | MIT，与同版本 Go Wails 许可原文一致（该 npm 包不附许可文件） |
-| @ant-design/icons-svg、@ant-design/cssinjs | 4.6.0、2.2.0 | MIT，图标原文与 @ant-design/icons 包附许可一致；antd 6.7.2 子树内另嵌 cssinjs 2.1.2 |
+| @ant-design/icons-svg、@ant-design/cssinjs | 4.6.0、2.2.0 | MIT，图标原文与 @ant-design/icons 包附许可一致；antd 6.7.5 子树内另嵌 cssinjs 2.1.2 |
 | @rc-component 系列、Babel runtime、dayjs、scheduler 等 | 见 npm 锁文件 | MIT，候选按锁文件收录 77 个非 dev 条目及其版本，覆盖运行依赖和其中的类型包（scheduler 0.28.0、dayjs 1.11.23） |
 | Node、npm、TypeScript、Vite、Rolldown、Lightning CSS | 24.21.0、11.19.0、7.0.2、8.4.1、1.3.4、1.33.0 | 构建期依赖。Node 以 MIT 为主并有第三方通知，npm 为 Artistic-2.0，TypeScript 及其平台二进制为 Apache-2.0，Vite 与 Rolldown 为 MIT，Lightning CSS 及其平台绑定为 MPL-2.0 |
 
