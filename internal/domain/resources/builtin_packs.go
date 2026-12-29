@@ -7,6 +7,9 @@ import (
 
 const OfflineDomainsAttribution = "MIT (v2fly/domain-list-community)"
 
+const gameDownloads = "category-game-platforms-download"
+const gameChunkDomain = "egs-cloudfront-chunks.epicgamescdn.com"
+
 //go:embed offline_domains.LICENSE
 var offlineDomainsLicense string
 
@@ -52,7 +55,7 @@ var builtinSetGroups = map[string]string{
 	"youtube": "streaming", "netflix": "streaming", "disney": "streaming", "spotify": "streaming",
 	"category-dev": "dev", "category-scholar-!cn": "dev",
 	"google": "platform", "apple": "platform", "microsoft": "platform",
-	"category-game-platforms-download": "games", "game-download-extra": "games", "category-games": "games", "category-ads-all": "ads",
+	gameDownloads: "games", "category-games": "games", "category-ads-all": "ads",
 }
 
 func builtinRulePack(id, license string, makeSet func(kind, code string) RulePackSet) RulePack {
@@ -69,24 +72,45 @@ func builtinRulePack(id, license string, makeSet func(kind, code string) RulePac
 	for _, key := range []string{
 		"category-ads-all", "category-ai-!cn", "category-ai-cn", "telegram", "twitter", "youtube", "netflix", "disney", "spotify",
 		"category-dev", "google", "apple", "microsoft",
-		"category-game-platforms-download", "game-download-extra", "category-games",
+		gameDownloads, "category-games",
 		"category-scholar-!cn", "cn", "geoip:cn", "geolocation-!cn",
 	} {
-		var set RulePackSet
-		if key == "game-download-extra" {
-			set = RulePackSet{Atoms: []RuleAtom{{Kind: "domain", Value: "egs-cloudfront-chunks.epicgamescdn.com"}}}
-		} else {
-			kind, code := "geosite", key
-			if key == "geoip:cn" {
-				kind, code = "geoip", "cn"
-			}
-			set = makeSet(kind, code)
+		kind, code := "geosite", key
+		if key == "geoip:cn" {
+			kind, code = "geoip", "cn"
+		}
+		set := makeSet(kind, code)
+		if key == gameDownloads && id == "builtin-offline" {
+			set.Atoms = append(set.Atoms, RuleAtom{Kind: "domain", Value: gameChunkDomain})
 		}
 		set.Key, set.Name = key, "pack.set."+key+".name"
 		set.Category = "pack.group." + builtinSetGroups[key]
 		pack.RuleSets = append(pack.RuleSets, set)
 	}
 	return pack
+}
+
+// BuiltinDownloadDomain keeps the chunk host in the same routing and DNS
+// selection as its provider. Offline sets already contain the editable atom.
+// A user who repurposes the source should get only the new source.
+func (set RuleSet) BuiltinDownloadDomain(target string) string {
+	if set.BuiltinKey != gameDownloads {
+		return ""
+	}
+	switch set.SourceKind {
+	case "geo":
+		if set.Geo != nil && set.Geo.Kind == "geosite" && set.Geo.Code == gameDownloads {
+			return gameChunkDomain
+		}
+	case "remote":
+		rule := set.RemoteFor(target)
+		if rule != nil && rule.MatchKind == "domain" &&
+			(strings.HasSuffix(rule.URL, "/"+gameDownloads+".mrs") ||
+				strings.HasSuffix(rule.URL, "/geosite-"+gameDownloads+".srs")) {
+			return gameChunkDomain
+		}
+	}
+	return ""
 }
 
 func offlineDomainSets() map[string][]RuleAtom {

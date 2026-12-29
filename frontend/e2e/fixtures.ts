@@ -90,6 +90,12 @@ export const rulesets: RuleSet[] = [
 ].map(([id, name, category, value]) => ({
   id, name, category, revision: '1', sourceKind: 'inline', atoms: [{ kind: 'suffix', value }],
 }));
+rulesets.push(
+  { id: 'rules-game-downloads', builtinKey: 'category-game-platforms-download', name: '游戏下载 CDN', category: '游戏',
+    sourceKind: 'geo', geo: { kind: 'geosite', code: 'category-game-platforms-download' } },
+  { id: 'rules-game-platforms', builtinKey: 'category-games', name: '游戏平台', category: '游戏',
+    sourceKind: 'geo', geo: { kind: 'geosite', code: 'category-games' } },
+);
 
 const finalRule = { id: 'route-final', name: '兜底出口', ruleSetIds: [], outbound: ref('builtin', 'DIRECT'), isFinal: true };
 export const routingPolicies: RoutingPolicy[] = [

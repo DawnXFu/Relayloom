@@ -13,7 +13,8 @@ import type {
 import { t } from '../../shared/i18nCore';
 import { failureMessage } from '../../shared/api';
 import { invalidateScopes, queryScope } from '../../shared/queryKeys';
-import { refToKey } from '../../shared/refs';
+import { keyToRef, refToKey } from '../../shared/refs';
+import { gamePresetRules } from '../../shared/presets';
 import { OutboundSelect } from '../../shared/OutboundSelect';
 import { useVersionedDraft } from '../../shared/useVersionedDraft';
 import { useWorkbench } from '../../shared/workbench';
@@ -115,6 +116,7 @@ export function RoutingPolicyDetailPage({
   const [savedNotice, setSavedNotice] = useState('');
   const [showValidation, setShowValidation] = useState(false);
   const [modeNotice, setModeNotice] = useState('');
+  const [gameNotice, setGameNotice] = useState('');
   const explicitSave = useRef(false);
 
   const draftState = useVersionedDraft<RoutingPolicy>(initial, {
@@ -152,6 +154,7 @@ export function RoutingPolicyDetailPage({
       setShowValidation(false);
       setSavedNotice('');
       setModeNotice('');
+      setGameNotice('');
     },
   });
   const { draft, dirty, saving, conflict } = draftState;
@@ -186,6 +189,7 @@ export function RoutingPolicyDetailPage({
     setSavedNotice('');
     setShowValidation(false);
     setModeNotice('');
+    setGameNotice('');
   }, [policy?.id, ownerConfig.id]);
 
   function saveExplicitly() {
@@ -251,6 +255,22 @@ export function RoutingPolicyDetailPage({
       ...draft,
       localRules: insertLocalRule(draft.localRules ?? [], rule) as RoutingRule[],
     });
+  }
+
+  function applyGamePreset() {
+    const proxyOption = scopedOutboundOptions.find((option) => !option.value.startsWith('builtin/'));
+    const proxy = finalRule?.outbound && finalRule.outbound.kind !== 'builtin' &&
+      scopedOutboundOptions.some((option) => option.value === refToKey(finalRule.outbound))
+      ? finalRule.outbound
+      : proxyOption && keyToRef(proxyOption.value);
+    const result = gamePresetRules(ruleSets, draft.localRules ?? [], proxy, newRuleId);
+    if (result.issue) {
+      setGameNotice(t(result.issue));
+      return;
+    }
+    setGameNotice('');
+    setSavedNotice('');
+    draftState.setDraft({ ...draft, localRules: result.rules });
   }
 
   function copyUpstreamRule(rule: RoutingRule) {
@@ -476,10 +496,13 @@ export function RoutingPolicyDetailPage({
         )}
       </Space>
 
+      {localEditable && gameNotice && (
+        <Notice tone="info" title={gameNotice} closable onClose={() => setGameNotice('')} />
+      )}
       <RoutingRulesSection
         draft={draft}
         ruleSets={ruleSets}
-        outboundOptions={outboundOptions}
+        outboundOptions={scopedOutboundOptions}
         outboundLabel={refLabel}
         prerequisites={prerequisites}
         busy={locked}
@@ -491,6 +514,7 @@ export function RoutingPolicyDetailPage({
         onMoveRuleSet={moveRuleSet}
         onRemoveRuleSet={removeRuleSet}
         onAddClassification={addClassification}
+        onGamePreset={applyGamePreset}
         onRemoveIllegalFinal={removeIllegalLocalFinal}
         onGoSources={() => wb.navigate({ page: 'sources', configScopeId: ownerConfig.id, returnTo: returnToHere })}
         onGoRuleSets={() => wb.navigate({ page: 'rulesets', returnTo: returnToHere })}

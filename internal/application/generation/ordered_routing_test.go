@@ -1,6 +1,7 @@
 package generation_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -12,6 +13,53 @@ import (
 	"relayloom/internal/application/generation"
 	"relayloom/internal/domain/resources"
 )
+
+func TestGamingPresetIncludesChunkHostOnBothTargets(t *testing.T) {
+	const download = "category-game-platforms-download"
+	const platform = "category-games"
+	const chunk = "egs-cloudfront-chunks.epicgamescdn.com"
+	direct := resources.Ref{Kind: "builtin", ID: "DIRECT"}
+	policy := &resources.RoutingPolicy{
+		ID: "gaming", Mode: resources.RoutingReplace,
+		LocalRules: []resources.RoutingRule{
+			{ID: "downloads", RuleSetIDs: []string{download}, Outbound: direct},
+			{ID: "services", RuleSetIDs: []string{platform}, Outbound: resources.Ref{Kind: "builtin", ID: "REJECT"}},
+			{ID: "final", Final: true, Outbound: direct},
+		},
+	}
+	for _, pack := range resources.BuiltinRulePacks() {
+		sets := map[string]resources.RuleSet{}
+		for _, item := range pack.RuleSets {
+			if item.Category == "pack.group.games" {
+				set := item.RuleSet()
+				set.ID, set.Name, set.BuiltinKey = item.Key, item.Key, item.Key
+				sets[item.Key] = set
+			}
+		}
+		if len(sets) != 2 {
+			t.Fatalf("%s: expected two shared gaming sets", pack.Pack.ID)
+		}
+		for _, format := range []string{"mihomo", "singbox"} {
+			t.Run(pack.Pack.ID+"/"+format, func(t *testing.T) {
+				snapshot := generation.Snapshot{Target: resources.Target{ID: "t", Format: format}}
+				full, issues := generation.ResolvePolicies(resources.Configuration{RoutingPolicyRef: policy.ID},
+					policy, nil, sets, snapshot, resources.Scope{}, resources.WorkspaceCatalog{})
+				if len(issues) != 0 || len(full.Routes) != 3 || full.Routes[0].Outbound != direct {
+					t.Fatalf("unexpected game routes: %v", issues)
+				}
+				full.Geo = generation.DefaultGeoSettings()
+				compile := mihomo.Compile
+				if format == "singbox" {
+					compile = singbox.Compile
+				}
+				payload, issues, err := compile(full)
+				if err != nil || len(issues) != 0 || bytes.Count(payload, []byte(chunk)) != 1 {
+					t.Fatalf("expected one chunk host in compiled rules: %v %v", issues, err)
+				}
+			})
+		}
+	}
+}
 
 // orderedPolicy builds one replace policy whose saved rule-set order is
 // remote -> inline -> geo -> (duplicate remote ignored) -> remote. The two

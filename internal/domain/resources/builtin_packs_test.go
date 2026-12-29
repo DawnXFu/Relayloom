@@ -2,6 +2,7 @@ package resources
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 	for i, pack := range packs {
 		edition := editions[i]
 		t.Run(edition.id, func(t *testing.T) {
-			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 21 {
+			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 20 {
 				t.Fatalf("edition identity or set count: %s %d", pack.Pack.ID, len(pack.RuleSets))
 			}
 			if result := ValidateRulePack(pack); !result.OK() {
@@ -31,20 +32,10 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 			}
 			atoms := len(first.Atoms)
 			for j, item := range pack.RuleSets[1:] {
-				expectedKind := edition.kind
-				if item.Key == "game-download-extra" {
-					expectedKind = "manual"
-				}
-				if item.Key != packs[0].RuleSets[j+1].Key || item.RuleSet().SourceKind != expectedKind {
+				if item.Key != packs[0].RuleSets[j+1].Key || item.RuleSet().SourceKind != edition.kind {
 					t.Fatalf("%s has the wrong category or source", item.Key)
 				}
 				atoms += len(item.Atoms)
-				if item.Key == "game-download-extra" {
-					if len(item.Atoms) != 1 || item.Atoms[0] != (RuleAtom{Kind: "domain", Value: "egs-cloudfront-chunks.epicgamescdn.com"}) || !item.RuleSet().DNSApplicable() {
-						t.Fatalf("invalid supplemental game download set: %+v", item)
-					}
-					continue
-				}
 				if edition.kind == "remote" {
 					match := "domain"
 					if item.Key == "geoip:cn" {
@@ -56,8 +47,15 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 					}
 				}
 				if item.Key == "category-game-platforms-download" {
-					if !item.RuleSet().DNSApplicable() || (edition.kind == "manual" && len(item.Atoms) != 491) {
+					if !item.RuleSet().DNSApplicable() || (edition.kind == "manual" && len(item.Atoms) != 492) {
 						t.Fatalf("invalid game download set for %s: atoms=%d", edition.id, len(item.Atoms))
+					}
+					if edition.kind == "manual" {
+						for _, host := range []string{"alibaba.cdn.steampipe.steamcontent.com", "download.epicgames.com", gameChunkDomain, "eu.cdn.blizzard.com", "assets1.xboxlive.com", "ubisoftconnect.cdn.ubi.com"} {
+							if !slices.Contains(item.Atoms, RuleAtom{Kind: "domain", Value: host}) {
+								t.Errorf("missing download host %s", host)
+							}
+						}
 					}
 				}
 			}
@@ -66,17 +64,8 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 	}
 	packs[0].RuleSets[0].Atoms[0].Value = "changed.example"
 	packs[0].RuleSets[1].RemoteVariants.Mihomo.URL = "https://changed.example/rules"
-	var extraIndex int
-	for i, item := range packs[0].RuleSets {
-		if item.Key == "game-download-extra" {
-			extraIndex = i
-			item.Atoms[0].Value = "changed-extra.example"
-			break
-		}
-	}
 	fresh := BuiltinRulePacks()[0]
-	if fresh.RuleSets[0].Atoms[0].Value == "changed.example" || fresh.RuleSets[1].RemoteVariants.Mihomo.URL == "https://changed.example/rules" ||
-		fresh.RuleSets[extraIndex].Atoms[0].Value == "changed-extra.example" {
+	if fresh.RuleSets[0].Atoms[0].Value == "changed.example" || fresh.RuleSets[1].RemoteVariants.Mihomo.URL == "https://changed.example/rules" {
 		t.Fatal("built-in pack data is shared")
 	}
 }

@@ -5,7 +5,7 @@ import {
   defaultGeoSettings, geoKindOptions, geoRuleLabel, geoSettingsIssue, geoURLIssue, validGeoCode,
 } from '../src/shared/geo.ts';
 import { dnsRuleSetApplicable, groupPackSets, packImportOutcome, packImportRequest, packName, packSetName, packSetSample, packSetSummary } from '../src/shared/rulePack.ts';
-import { routingTemplates, templateRuleSetIds } from '../src/shared/presets.ts';
+import { gamePresetRules, routingTemplates, templateRuleSetIds } from '../src/shared/presets.ts';
 
 test('geo settings defaults point at public databases and stay valid', () => {
   equal(defaultGeoSettings.mihomoGeoAutoUpdate, true);
@@ -154,11 +154,10 @@ test('groupPackSets groups external .rlp packs by declared category with uncateg
 
   const builtinGames = groupPackSets([
     { key: 'category-games', name: 'Gaming Platforms' },
-    { key: 'game-download-extra', name: 'Game Download CDN Supplement' },
     { key: 'category-game-platforms-download', name: 'Game Download CDNs' },
   ], true);
   deepEqual(builtinGames.map((g) => g.label), ['Gaming']);
-  deepEqual(builtinGames[0].sets.map((s) => s.key), ['category-game-platforms-download', 'game-download-extra', 'category-games']);
+  deepEqual(builtinGames[0].sets.map((s) => s.key), ['category-game-platforms-download', 'category-games']);
   setLocale('zh-CN');
 });
 
@@ -167,7 +166,6 @@ test('standard split matches both mainland rule sets across workspace languages'
     { id: 'domain', name: 'CN 域名' },
     { id: 'ip', name: 'CN IP Ranges' },
     { id: 'game-dl', name: '游戏下载 CDN' },
-    { id: 'game-extra', name: 'Game Download CDN Supplement' },
     { id: 'game-plat', name: '游戏平台' },
   ];
   for (const locale of ['zh-CN', 'en-US']) {
@@ -178,9 +176,31 @@ test('standard split matches both mainland rule sets across workspace languages'
     const gameDlIdx = template.classifications.findIndex((row) => row.ruleSetKeys.includes('category-game-platforms-download'));
     const gamesIdx = template.classifications.findIndex((row) => row.ruleSetKeys.includes('category-games'));
     ok(gameDlIdx >= 0 && gamesIdx > gameDlIdx, 'game download rules must precede gaming platform rules');
-    deepEqual(templateRuleSetIds(template.classifications[gameDlIdx].ruleSetKeys, sets), ['game-dl', 'game-extra']);
+    deepEqual(templateRuleSetIds(template.classifications[gameDlIdx].ruleSetKeys, sets), ['game-dl']);
     deepEqual(templateRuleSetIds(template.classifications[gamesIdx].ruleSetKeys, sets), ['game-plat']);
     equal(template.classifications.at(-1).isFinal, true);
   }
   setLocale('zh-CN');
+});
+
+test('gaming preset reuses existing platform rules and rejects unrelated same-name sets', () => {
+  const download = { id: 'dl', name: 'renamed', builtinKey: 'category-game-platforms-download', sourceKind: 'manual' };
+  const platform = { id: 'services', name: 'services', builtinKey: 'category-games' };
+  const legacy = { id: 'old-extra', builtinKey: 'game-download-extra' };
+  const proxy = { kind: 'group', id: 'games' };
+  const existing = { id: 'old', ruleSetIds: ['services'], outbound: proxy, isFinal: false };
+  const final = { id: 'final', isFinal: true, ruleSetIds: [] };
+  const newId = () => 'new';
+  const sets = [download, platform, legacy];
+  const result = gamePresetRules(sets, [existing, final], undefined, newId);
+  deepEqual(result.rules[0].ruleSetIds, ['dl', 'old-extra']);
+  deepEqual(result.rules[0].outbound, { kind: 'builtin', id: 'DIRECT' });
+  deepEqual(result.rules.slice(1), [existing, final]);
+  equal(gamePresetRules(sets, result.rules, proxy, newId).issue, 'pol.routing.gameExists');
+  const direct = { ...result.rules[0], ruleSetIds: ['dl'] };
+  deepEqual(gamePresetRules(sets, [existing, direct, final], proxy, newId).rules, [direct, existing, final]);
+  const mixed = { ...direct, ruleSetIds: ['dl', 'other'] };
+  equal(gamePresetRules(sets, [existing, mixed], proxy, newId).issue, 'pol.routing.gameExists');
+  equal(gamePresetRules(sets, [], undefined, newId).issue, 'pol.routing.gameProxy');
+  equal(gamePresetRules([{ id: 'custom', name: '游戏下载 CDN' }, platform], [], proxy, newId).issue, 'pol.routing.gameMissing');
 });
