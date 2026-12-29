@@ -188,17 +188,20 @@ function Invoke-FrontendBuild([string]$BuildRoot) {
 # Opt-in for local builds: the generator is a Go tool that the first run has to
 # download, which is why a local build does not pay that cost by default.
 function Assert-BindingsCurrent([string]$BuildRoot) {
+    $wailsVersion = go list -mod=readonly -m -f '{{.Version}}' github.com/wailsapp/wails/v3
+    if (!$wailsVersion) { throw 'Could not determine the Wails version from go.mod.' }
+    $generator = "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
     $bindings = Join-Path $BuildRoot 'bindings'
     Reset-BuildScratch $bindings
     try {
         try {
-            go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
+            go run $generator generate bindings -ts -i -names -clean=false -d build/bindings ./cmd/relayloom
         } catch {
             $hint = @(
                 'Could not run the wails3 bindings generator.',
                 'Its first run downloads the tool (network access required once; the module cache covers later runs).',
                 'Pre-warm it with either of these, then retry:',
-                '  go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 version',
+                "  go run $generator version",
                 '  ./scripts/build-windows.ps1 -VerifyBindings',
                 ''
             ) -join [Environment]::NewLine
@@ -277,10 +280,14 @@ function Write-ThirdPartyLicenses([string]$Destination) {
     $modules = go list -mod=readonly -tags production -deps -f '{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}' ./cmd/relayloom |
         Where-Object { $_ -and !$_.StartsWith('relayloom|') } | Sort-Object -Unique
     $wailsDirectory = $null
+    $wailsVersion = $null
     foreach ($module in $modules) {
         $name, $version, $directory = $module -split '\|', 3
         Add-LicenseTexts "$name $version" $directory
-        if ($name -eq 'github.com/wailsapp/wails/v3') { $wailsDirectory = $directory }
+        if ($name -eq 'github.com/wailsapp/wails/v3') {
+            $wailsDirectory = $directory
+            $wailsVersion = $version
+        }
     }
 
     $lock = Get-Content -Raw -LiteralPath frontend/package-lock.json | ConvertFrom-Json -AsHashtable
@@ -293,9 +300,14 @@ function Write-ThirdPartyLicenses([string]$Destination) {
         $label = "$($package.name) $($locked.version) ($($locked.license))"
         # @wailsio/runtime ships no LICENSE file of its own (npm "files" is
         # dist+types only), so its notice reuses the Wails Go module's LICENSE.
-        # The version stays pinned: this npm package tracks the Go module, and a
-        # mismatch would silently cite the wrong upstream text.
-        if ($package.name -eq '@wailsio/runtime' -and $package.version -eq '3.1.0') {
+        # Require the same upstream version before reusing its MIT notice.
+        if ($package.name -eq '@wailsio/runtime') {
+            if ($wailsVersion -cne "v$($package.version)") {
+                throw "Update Wails Go and @wailsio/runtime together: Go $wailsVersion, npm $($package.version)."
+            }
+            if ($package.license -ne 'MIT' -or $locked.license -ne 'MIT') {
+                throw "Review the upstream license for $label before reusing the Wails MIT notice."
+            }
             Add-LicenseTexts $label $wailsDirectory
         } elseif ($package.name -eq '@ant-design/icons-svg' -and $package.version -eq '4.6.0') {
             Add-LicenseTexts $label 'frontend/node_modules/@ant-design/icons'

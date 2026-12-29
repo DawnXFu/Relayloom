@@ -94,6 +94,9 @@ func localizedBuiltinPacks() []resources.RulePack {
 		pack.Pack.Description = locales.Translate(locale, pack.Pack.Description, nil)
 		for j := range pack.RuleSets {
 			pack.RuleSets[j].Name = locales.Translate(locale, pack.RuleSets[j].Name, nil)
+			if pack.RuleSets[j].Category == "pack.group.games" {
+				pack.RuleSets[j].Description = locales.Translate(locale, "pack.set."+pack.RuleSets[j].Key+".description", nil)
+			}
 			if pack.RuleSets[j].Category != "" {
 				pack.RuleSets[j].Category = locales.Translate(locale, pack.RuleSets[j].Category, nil)
 			}

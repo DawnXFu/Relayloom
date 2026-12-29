@@ -2,6 +2,7 @@ package resources
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 	for i, pack := range packs {
 		edition := editions[i]
 		t.Run(edition.id, func(t *testing.T) {
-			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 19 {
+			if pack.Pack.ID != edition.id || len(pack.RuleSets) != 20 {
 				t.Fatalf("edition identity or set count: %s %d", pack.Pack.ID, len(pack.RuleSets))
 			}
 			if result := ValidateRulePack(pack); !result.OK() {
@@ -43,6 +44,18 @@ func TestBuiltinRulePacksAreValid(t *testing.T) {
 					if item.RemoteVariants == nil || item.RemoteVariants.Mihomo == nil || item.RemoteVariants.Mihomo.MatchKind != match ||
 						item.RemoteVariants.Singbox == nil || item.RemoteVariants.Singbox.MatchKind != match {
 						t.Fatalf("invalid dual-target category %s", item.Key)
+					}
+				}
+				if item.Key == "category-game-platforms-download" {
+					if !item.RuleSet().DNSApplicable() || (edition.kind == "manual" && len(item.Atoms) != 492) {
+						t.Fatalf("invalid game download set for %s: atoms=%d", edition.id, len(item.Atoms))
+					}
+					if edition.kind == "manual" {
+						for _, host := range []string{"alibaba.cdn.steampipe.steamcontent.com", "download.epicgames.com", gameChunkDomain, "eu.cdn.blizzard.com", "assets1.xboxlive.com", "ubisoftconnect.cdn.ubi.com"} {
+							if !slices.Contains(item.Atoms, RuleAtom{Kind: "domain", Value: host}) {
+								t.Errorf("missing download host %s", host)
+							}
+						}
 					}
 				}
 			}

@@ -356,6 +356,13 @@ func (r *policyResolver) expandRuleSets(ids []string, subject string, forDNS boo
 			r.report("INVALID_RULE_SCOPE", id, "rules")
 			continue
 		}
+		if domain := set.BuiltinDownloadDomain(r.snapshot.Target.Format); domain != "" {
+			if !r.budget.Take(1) {
+				r.report(resources.ExpansionLimit, id, "rules")
+				return nil, false
+			}
+			out = append(out, RouteCondition{Kind: ConditionAtom, Atom: &resources.RuleAtom{Kind: "domain", Value: domain}})
+		}
 		switch set.SourceKind {
 		case "manual", "file":
 			for i := range set.Atoms {

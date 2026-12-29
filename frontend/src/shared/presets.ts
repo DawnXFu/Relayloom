@@ -1,4 +1,6 @@
 import { getLocale, lookup, t, type MessageKey } from './i18nCore.ts';
+import type { Ref, RoutingRule, RuleSet } from '../bindings/relayloom/internal/domain/resources/models';
+import { DIRECT_REF } from './refs.ts';
 
 export interface RoutingTemplate {
   id: string;
@@ -10,6 +12,13 @@ export interface RoutingTemplate {
 
 function classification(name: MessageKey, ...ruleSetKeys: string[]) {
   return { name: t(name), ruleSetKeys, isFinal: false };
+}
+
+function gameClassifications() {
+  return [
+    classification('preset.class.gameDownload', 'category-game-platforms-download'),
+    classification('preset.class.games', 'category-games'),
+  ];
 }
 
 export function routingTemplates(): RoutingTemplate[] {
@@ -33,8 +42,8 @@ export function routingTemplates(): RoutingTemplate[] {
         classification('preset.class.dev', 'category-dev'),
         classification('preset.class.google', 'google'),
         classification('preset.class.apple', 'apple'),
+        ...gameClassifications(),
         classification('preset.class.microsoft', 'microsoft'),
-        classification('preset.class.games', 'category-games'),
         classification('preset.class.scholar', 'category-scholar-!cn'),
         classification('preset.class.cn', 'cn', 'geoip:cn'),
         classification('preset.class.overseas', 'geolocation-!cn'),
@@ -67,6 +76,54 @@ export function templateRuleSetIds(keys: string[], sets: RuleSetLike[]): string[
       sets.find(({ name }) => name === lookup(label, other));
     return set ? [set.id] : [];
   });
+}
+
+// Only bind the imported catalog entries. A user-authored set with the same
+// label can contain unrelated domains and must not be routed directly.
+export function gamePresetRules(
+  sets: RuleSet[], rules: RoutingRule[], proxy: Ref | undefined, newId: () => string,
+) {
+  const [downloads, platforms] = gameClassifications();
+  const uses = (id: string) => rules.find((rule) => !rule.isFinal && rule.ruleSetIds?.includes(id));
+  function imported(key: string) {
+    const matches = sets.filter((set) => set.builtinKey === key);
+    return matches.find((set) => uses(set.id)) ?? matches[0];
+  }
+  const download = imported(downloads.ruleSetKeys[0]);
+  const platform = imported(platforms.ruleSetKeys[0]);
+  if (!download || !platform) return { issue: 'pol.routing.gameMissing' } as const;
+
+  const downloadRule = uses(download.id);
+  const platformRule = uses(platform.id);
+  if (!platformRule && !proxy) return { issue: 'pol.routing.gameProxy' } as const;
+
+  const next = [...rules];
+  if (downloadRule && platformRule) {
+    const from = next.indexOf(downloadRule);
+    const to = next.indexOf(platformRule);
+    // Moving a mixed classification would also reprioritize unrelated sets.
+    if (from <= to || downloadRule.ruleSetIds?.length !== 1) {
+      return { issue: 'pol.routing.gameExists' } as const;
+    }
+    next.splice(from, 1);
+    next.splice(to, 0, downloadRule);
+    return { rules: next } as const;
+  }
+  if (!downloadRule) {
+    const ids = [download.id];
+    // The first preview stored the offline chunk host in a separate set.
+    const legacy = imported('game-download-extra');
+    if (legacy && !uses(legacy.id) && download.sourceKind === 'manual' &&
+        !download.atoms?.some((atom) => atom.value === 'egs-cloudfront-chunks.epicgamescdn.com')) {
+      ids.push(legacy.id);
+    }
+    next.unshift({ name: downloads.name, isFinal: false, id: newId(), ruleSetIds: ids, outbound: { ...DIRECT_REF } });
+  }
+  if (!platformRule && proxy) {
+    const index = downloadRule ? next.indexOf(downloadRule) + 1 : 1;
+    next.splice(index, 0, { name: platforms.name, isFinal: false, id: newId(), ruleSetIds: [platform.id], outbound: { ...proxy } });
+  }
+  return { rules: next } as const;
 }
 
 export function routingTemplateGroups() {

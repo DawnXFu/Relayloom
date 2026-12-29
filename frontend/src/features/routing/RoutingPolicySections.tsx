@@ -26,6 +26,7 @@ export function RoutingRulesSection({
   onMoveRuleSet,
   onRemoveRuleSet,
   onAddClassification,
+  onGamePreset,
   onRemoveIllegalFinal,
   onGoSources,
   onGoRuleSets,
@@ -44,6 +45,7 @@ export function RoutingRulesSection({
   onMoveRuleSet: (ruleId: string, from: number, to: number) => void;
   onRemoveRuleSet: (ruleId: string, id: string) => void;
   onAddClassification: () => void;
+  onGamePreset: () => void;
   onRemoveIllegalFinal: () => void;
   onGoSources: () => void;
   onGoRuleSets: () => void;
@@ -80,6 +82,9 @@ export function RoutingRulesSection({
       surface="card"
       actions={localEditable ? (
         <Space wrap>
+          <Button size="sm" disabled={busy} onClick={onGamePreset}>
+            {t('pol.routing.gamePreset')}
+          </Button>
           <Button
             size="sm"
             icon={<PlusOutlined />}

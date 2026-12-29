@@ -156,6 +156,32 @@ try {
     assert.deepEqual(await readOrder(), ['办公服务', '流媒体服务']);
   });
 
+  await test('Gaming preset saves one shared download route before platform services', async () => {
+    await nav('分流策略');
+    await click('button', '编辑', '.rl-object-row', '生产全量配置');
+    await click('button', '游戏预置', 'main');
+    const readGames = () => browser.evaluate(() => [...document.querySelectorAll('main .rule-form:has(.rule-set-order)')].map((row) => ({
+      name: row.querySelector('input')?.value,
+      outbound: row.querySelector('.ant-select')?.textContent,
+      sets: [...row.querySelectorAll('.rule-set-order-name')].map((set) => set.textContent),
+    })));
+    await waitText('游戏下载 CDN', '.rule-set-order');
+    const rows = await readGames();
+    assert.deepEqual(rows.map((row) => row.sets), [['游戏下载 CDN'], ['游戏平台'], ['办公服务', '流媒体服务']]);
+    assert.match(rows[0].outbound, /DIRECT/);
+    assert.match(rows[1].outbound, /主选择组/);
+    await click('button', '游戏预置', 'main');
+    await waitText('当前策略已引用游戏下载和游戏平台');
+    assert.deepEqual(await readGames(), rows);
+    await click('button', '保存', 'main');
+    await waitText('已保存');
+    await nav('配置');
+    await nav('分流策略');
+    await click('button', '编辑', '.rl-object-row', '生产全量配置');
+    await waitText('游戏下载 CDN', '.rule-set-order');
+    assert.deepEqual(await readGames(), rows);
+  });
+
   await test('0041 · purge orphan tombstone and preserve restorable item', async () => {
     await nav('来源与节点');
     await waitText('已抑制的订阅对象');

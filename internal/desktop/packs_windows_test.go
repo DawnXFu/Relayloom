@@ -120,11 +120,21 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 	}
 	request := RulePackCommitRequest{BuiltinPackID: "builtin-remote"}
 	first := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(first.SetIDs) != 19 {
+	if len(first.SetIDs) != 20 {
 		t.Fatalf("built-in import: %+v", first)
 	}
+	importedByKey := map[string]resources.RuleSet{}
+	for _, set := range configRuleSets(t, ctx, service, configID) {
+		importedByKey[set.BuiltinKey] = set
+	}
+	for _, key := range []string{"category-game-platforms-download", "category-games"} {
+		set, ok := importedByKey[key]
+		if !ok || set.Category != "Gaming" || !set.DNSApplicable() {
+			t.Fatalf("expected DNS-applicable %s under Gaming category, got %+v (ok=%t)", key, set, ok)
+		}
+	}
 	repeated := requireGenerationResult(t, service.CommitImportPack(ctx, request))
-	if len(repeated.SetIDs) != 0 || len(repeated.DuplicateNames) != 19 || !slices.Contains(repeated.DuplicateNames, "CN Domains") || !slices.Contains(repeated.DuplicateNames, "CN IP Ranges") {
+	if len(repeated.SetIDs) != 0 || len(repeated.DuplicateNames) != 20 || !slices.Contains(repeated.DuplicateNames, "CN Domains") || !slices.Contains(repeated.DuplicateNames, "CN IP Ranges") || !slices.Contains(repeated.DuplicateNames, "Game Download CDNs") || !slices.Contains(repeated.DuplicateNames, "Gaming Platforms") {
 		t.Fatalf("localized duplicate names: %+v", repeated)
 	}
 	request.DuplicateMode = "skip"
@@ -132,7 +142,7 @@ func TestBuiltinPackImportUsesLocalizedNamesAndWholePack(t *testing.T) {
 		t.Fatal("all duplicates should be skipped")
 	}
 	request.DuplicateMode = "copy"
-	if result := requireGenerationResult(t, service.CommitImportPack(ctx, request)); len(result.SetIDs) != 19 {
+	if result := requireGenerationResult(t, service.CommitImportPack(ctx, request)); len(result.SetIDs) != 20 {
 		t.Fatal("copy should import the whole pack")
 	}
 	locales.SetActive(locales.Chinese)
